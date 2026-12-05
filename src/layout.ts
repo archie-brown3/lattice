@@ -1,0 +1,59 @@
+import ELK, { type ElkNode, type ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js'
+import type { Graph } from './graph.ts'
+
+const elk = new ELK()
+export const LOOP_HEADER = 76
+
+type Dir = 'DOWN' | 'RIGHT'
+const container = (g: Graph, id: string) => g.parentOf[id] ?? 'root'
+
+// The routine flows down; a loop's steps run across; a loop inside a loop flows down again.
+function direction(g: Graph, id: string): Dir {
+  let depth = 0
+  for (let p = id; p !== 'root'; p = container(g, p)) depth++
+  return depth % 2 === 0 ? 'DOWN' : 'RIGHT'
+}
+
+const chain = (g: Graph, id: string) => { const c = [id]; while (c[0] !== 'root') c.unshift(container(g, c[0])); return c }
+
+/** The deepest container holding both ends, and the children of it that contain them. */
+function common(g: Graph, s: string, t: string) {
+  const a = chain(g, s), b = chain(g, t)
+  let i = 0
+  while (a[i + 1] !== undefined && a[i + 1] === b[i + 1]) i++
+  return { box: a[i], from: a[i + 1], to: b[i + 1] }
+}
+
+/** The container an edge lives in decides which sides it leaves and enters by. */
+export const edgeAxis = (g: Graph, s: string, t: string): Dir => direction(g, common(g, s, t).box)
+
+/** Lays the graph out from measured node sizes; each loop's frame grows exactly as much as its contents need. */
+export async function layout(g: Graph, sizes: Record<string, { width: number; height: number }>) {
+  const local: Record<string, ElkExtendedEdge[]> = {}
+  for (const { source, target } of g.edges) {
+    const { box, from, to } = common(g, source, target)
+    ;(local[box] ??= []).push({ id: `${source}-${target}`, sources: [from], targets: [to] })
+  }
+  const opts = (id: string, padded: boolean) => ({
+    'elk.algorithm': 'layered',
+    'elk.direction': direction(g, id),
+    'elk.layered.spacing.nodeNodeBetweenLayers': direction(g, id) === 'RIGHT' ? '72' : '48',
+    'elk.spacing.nodeNode': '24',
+    'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+    'elk.alignment': 'CENTER',
+    ...(padded ? { 'elk.padding': `[top=${LOOP_HEADER},left=20,bottom=20,right=20]` } : {}),
+  })
+  const build = (id: string): ElkNode[] => g.order.filter((n) => container(g, n) === id).map((n) =>
+    g.loops.some((l) => l.id === n)
+      ? { id: n, layoutOptions: opts(n, true), children: build(n), edges: local[n] ?? [] }
+      : { id: n, ...sizes[n] })
+
+  const graph = await elk.layout({ id: 'root', layoutOptions: opts('root', false), children: build('root'), edges: local.root ?? [] })
+  const out: Record<string, { x: number; y: number; width: number; height: number }> = {}
+  const walk = (n: ElkNode) => n.children?.forEach((c) => {
+    out[c.id] = { x: c.x ?? 0, y: c.y ?? 0, width: c.width ?? 0, height: c.height ?? 0 }
+    walk(c)
+  })
+  walk(graph)
+  return out
+}

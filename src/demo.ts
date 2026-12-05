@@ -1,0 +1,116 @@
+import { useEffect, useReducer, useRef, useState } from 'react'
+import type { Routine, RunState, Verdict } from './core/model.ts'
+import { run, type Executor, type RunEvent } from './core/run.ts'
+
+// A scripted world for the demo: two procedures to migrate, CI fails the first
+// attempt so the feedback path shows, and the human gate waits for a click.
+// The real runner drives everything the canvas shows.
+
+export type Live = {
+  states: Record<string, RunState>
+  verdicts: Record<string, Verdict>
+  iterations: Record<string, number>
+  outputs: Record<string, Record<string, unknown>>
+  feedback: Record<string, string>
+  exits: Record<string, { state: string; reason: string }>
+  log: string[]
+  usd: number
+  started: number
+  finished?: string
+}
+
+const fresh = (): Live => ({ states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], usd: 0, started: Date.now() })
+
+type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'done'; state: string } | { type: 'reset' }
+
+function reduce(s: Live, a: Action): Live {
+  switch (a.type) {
+    case 'reset': return fresh()
+    case 'step': return { ...s, states: { ...s.states, [a.id]: a.state }, log: a.state === 'running' && a.id === 'actuator' ? [] : s.log }
+    case 'iteration': {
+      // A new round clears the last round's verdict and outcome; its feedback stays visible until a verdict replaces it.
+      const { [a.loop]: _v, ...verdicts } = s.verdicts
+      const { [a.loop]: _e, ...exits } = s.exits
+      return { ...s, iterations: { ...s.iterations, [a.loop]: a.n }, verdicts, exits }
+    }
+    case 'verdict': return { ...s, verdicts: { ...s.verdicts, [a.at]: a.verdict }, feedback: { ...s.feedback, [a.at]: a.verdict.pass ? '' : a.verdict.detail } }
+    case 'exit': return { ...s, exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } }, states: { ...s.states, [a.at]: a.state === 'done' ? 'done' : a.state === 'limit' ? 'limit' : a.state === 'waiting' ? 'waiting' : 'failed' } }
+    case 'log': return { ...s, log: [...s.log, a.line].slice(-4) }
+    case 'output': return { ...s, outputs: { ...s.outputs, [a.id]: a.output }, usd: s.usd + a.usd }
+    case 'done': return { ...s, finished: a.state }
+  }
+}
+
+const agentLog = [
+  'read the procedure and its tests',
+  'read golden/effect-rpc.ts',
+  'plan: wrap the handler in Effect.gen',
+  'edit the handler and its test',
+  'run the procedure tests',
+  'claims the migration is done',
+]
+
+export function useDemoRun(routine: Routine) {
+  const [live, dispatch] = useReducer(reduce, undefined, fresh)
+  const [paused, setPaused] = useState(false)
+  const [generation, setGeneration] = useState(0)
+  const approval = useRef<((ok: boolean) => void) | null>(null)
+  const [waitingOn, setWaitingOn] = useState<string | null>(null)
+  const pausedRef = useRef(paused)
+  useEffect(() => { pausedRef.current = paused }, [paused])
+
+  useEffect(() => {
+    let cancelled = false
+    // Waits ms of unpaused time, so Pause freezes the run mid-step.
+    const sleep = async (ms: number) => {
+      for (let t = 0; t < ms; ) {
+        if (cancelled) throw new Error('cancelled')
+        await new Promise((r) => setTimeout(r, 100))
+        if (!pausedRef.current) t += 100
+      }
+    }
+    let left = 2
+    let ciRuns = 0
+    let gate: string | null = null
+    const exec: Executor = {
+      command: async () => { await sleep(1200); ciRuns++; return { code: ciRuns === 1 ? 1 : 0, output: '' } },
+      // The judge runs only once CI passes (cheapest check first), so a pass here finishes the item.
+      judge: async () => { await sleep(1500); left--; return { score: 0.91, reason: 'matches the golden pattern' } },
+      approve: () => new Promise<boolean>((resolve) => {
+        setWaitingOn(gate)
+        dispatch({ type: 'step', id: gate ?? '', state: 'waiting' })
+        approval.current = (ok) => { setWaitingOn(null); resolve(ok) }
+      }),
+      step: async (s) => {
+        let output: Record<string, unknown> = {}
+        let usd = 0
+        if (s.run.kind === 'agent') {
+          for (const line of agentLog) { await sleep(700); dispatch({ type: 'log', line }) }
+          output = { diff: left === 2 ? '+42 −31 in 2 files' : '+18 −11 in 1 file' }
+          usd = 0.42
+        } else {
+          await sleep(1100)
+          if (s.id === 'sensor') output = { count: left }
+          if (s.id === 'controller') output = { item: left === 2 ? 'users.getProfile' : 'billing.getInvoice' }
+          if (s.id === 'publisher') output = { pr: '#212' }
+        }
+        dispatch({ type: 'output', id: s.id, output, usd })
+        return { output, usd }
+      },
+    }
+    dispatch({ type: 'reset' })
+    run(routine, exec, (e) => {
+      if (cancelled) return
+      if (e.type === 'step' && e.state === 'running') gate = e.id
+      dispatch(e)
+    }).then((r) => { if (!cancelled) dispatch({ type: 'done', state: r.state }) }).catch(() => {})
+    return () => { cancelled = true; approval.current?.(false) }
+  }, [routine, generation])
+
+  return {
+    live, paused, waitingOn,
+    togglePause: () => setPaused((p) => !p),
+    approve: () => approval.current?.(true),
+    restart: () => { setPaused(false); setGeneration((g) => g + 1) },
+  }
+}

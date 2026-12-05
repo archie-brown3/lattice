@@ -1,0 +1,198 @@
+import { useLayoutEffect, useRef, type MouseEvent } from 'react'
+import { Handle, Position, useViewport, type NodeProps, type Node } from '@xyflow/react'
+import type { Authority, RunState } from './core/model.ts'
+
+type Sized = { onSize: (id: string, width: number, height: number) => void }
+
+export type StepData = Sized & {
+  id: string
+  kind: string
+  title: string
+  meta: string
+  state: RunState
+  result?: string
+  params: [string, string][]
+  expanded: boolean
+  highlighted: boolean
+  toggle: () => void
+  approve?: () => void
+  log?: string[]
+  stats?: [string, string][]
+}
+
+export type ExitRow = { label: string; authority: Authority; status: 'pass' | 'fail' | 'pending'; detail?: string; refs: string[] }
+export type ExitData = Sized & {
+  id: string
+  rows: ExitRow[]
+  mode: 'all' | 'any' | 'one'
+  checkAfter?: string
+  feedback?: string
+  outcome?: { state: string; reason: string }
+  hover: (refs: string[] | null) => void
+}
+
+export type LoopData = {
+  title: string
+  round: string
+  meters: { label: string; value: string; fill: number }[]
+  outcome?: string
+}
+
+const stateLabel: Record<RunState, string> = {
+  idle: 'Idle', running: 'Running', waiting: 'Needs you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit limit', failed: 'Failed',
+}
+const authorityLabel: Record<Authority, string> = { deterministic: 'test', llm: 'judge', human: 'person', count: 'count' }
+
+// Semantic zoom: below 60% nodes drop to title and status only.
+const useZoomedOut = () => useViewport().zoom < 0.6
+
+/** Reports the element's rendered size, so the layout can grow with what nodes show. */
+function useReportSize(id: string, onSize: Sized['onSize']) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const report = () => onSize(id, el.offsetWidth, el.offsetHeight)
+    report()
+    const ro = new ResizeObserver(report)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [id, onSize])
+  return ref
+}
+
+function PixelBar({ fill, cells = 16 }: { fill: number; cells?: number }) {
+  const f = Math.min(1, fill) * cells
+  return (
+    <span className="pixels" aria-hidden="true">
+      {Array.from({ length: cells }, (_, i) => <span key={i} data-on={i < f - 1 || (i < f + 1 && i % 2 === 0) || undefined} />)}
+    </span>
+  )
+}
+
+const Chevron = ({ open }: { open: boolean }) => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" style={{ transform: open ? 'rotate(180deg)' : undefined }}>
+    <path d="M3 4.5 6 7.5 9 4.5" />
+  </svg>
+)
+
+// Clicks anywhere on a card toggle it, except on controls and inside the open body, where people edit.
+const fromCard = (e: MouseEvent) => !(e.target as HTMLElement).closest('input, button, a, textarea, select, .step-body')
+
+export function StepNode({ data }: NodeProps<Node<StepData>>) {
+  const ref = useReportSize(data.id, data.onSize)
+  const compact = useZoomedOut()
+  const open = data.expanded && !compact
+  const busy = data.state === 'running'
+  return (
+    <div ref={ref} className="step" data-state={data.state} data-open={open || undefined} data-lit={data.highlighted || undefined}
+      onClick={(e) => { if (fromCard(e)) data.toggle() }}>
+      <Handle id="l" type="target" position={Position.Left} />
+      <Handle id="t" type="target" position={Position.Top} />
+      <div className="step-head">
+        <span className="dot" aria-hidden="true" />
+        <span className="step-title">{data.title}</span>
+        <span className="step-state">{stateLabel[data.state]}</span>
+        {!compact && (
+          <button className="icon-btn nodrag" onClick={data.toggle} aria-expanded={open} aria-label={open ? `Collapse ${data.title}` : `Expand ${data.title}`}>
+            <Chevron open={open} />
+          </button>
+        )}
+      </div>
+      {!compact && <div className="step-meta">{data.kind} · {data.meta}</div>}
+      {!compact && data.result && <div className="step-result"><code>{data.result}</code></div>}
+      {!compact && busy && <div className="step-pad"><span className="pixels busy" aria-hidden="true">{Array.from({ length: 32 }, (_, i) => <span key={i} style={{ animationDelay: `${i * 45}ms` }} />)}</span></div>}
+
+      {open && (
+        <div className="step-body">
+          <dl className="params">
+            {data.params.map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd><input className="nodrag" defaultValue={v} aria-label={k} /></dd>
+              </div>
+            ))}
+          </dl>
+          {data.log && busy && (
+            <div className="live">
+              {data.stats && <div className="stats">{data.stats.map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>)}</div>}
+              <ol role="log" aria-live="polite">
+                {data.log.map((l, i) => <li key={l} data-last={i === data.log!.length - 1 || undefined}>{l}</li>)}
+              </ol>
+            </div>
+          )}
+        </div>
+      )}
+      {!compact && data.approve && (
+        <div className="actions">
+          <button className="btn primary nodrag" onClick={data.approve}>Approve</button>
+          <span className="hint">The run is paused here until you decide.</span>
+        </div>
+      )}
+      <Handle id="r" type="source" position={Position.Right} />
+      <Handle id="b" type="source" position={Position.Bottom} />
+    </div>
+  )
+}
+
+/** A loop's exit: the entities it is judged against, each with its live verdict. */
+export function ExitNode({ data }: NodeProps<Node<ExitData>>) {
+  const ref = useReportSize(data.id, data.onSize)
+  const compact = useZoomedOut()
+  const joiner = data.mode === 'any' ? 'Exit when any holds' : data.mode === 'all' ? 'Exit when all hold' : 'Exit when'
+  return (
+    <div ref={ref} className="exit" data-outcome={data.outcome?.state}>
+      <Handle id="l" type="target" position={Position.Left} />
+      <Handle id="t" type="target" position={Position.Top} />
+      <div className="exit-head">
+        <span>{joiner}</span>
+        {data.checkAfter && !compact && <span className="exit-note">checked after {data.checkAfter}</span>}
+      </div>
+      <ul className="conditions">
+        {data.rows.map((r) => (
+          <li key={r.label} data-status={r.status} onMouseEnter={() => data.hover(r.refs)} onMouseLeave={() => data.hover(null)}>
+            <span className="mark" aria-hidden="true" />
+            <span className="cond">{r.label}</span>
+            <span className="authority">{authorityLabel[r.authority]}</span>
+            {!compact && r.refs.length > 0 && <span className="reads">reads {r.refs.join(', ')}</span>}
+          </li>
+        ))}
+      </ul>
+      {!compact && data.feedback && <p className="feedback">Not yet: {data.feedback}</p>}
+      {!compact && data.outcome && <p className="outcome">{data.outcome.state === 'done' ? 'Exited: ' : 'Stopped: '}{data.outcome.reason}</p>}
+      <Handle id="r" type="source" position={Position.Right} />
+      <Handle id="b" type="source" position={Position.Bottom} />
+    </div>
+  )
+}
+
+export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
+  const compact = useZoomedOut()
+  return (
+    <div className="loop" data-outcome={data.outcome}>
+      <Handle id="t" type="target" position={Position.Top} />
+      <Handle id="l" type="target" position={Position.Left} />
+      <Handle id="b" type="source" position={Position.Bottom} />
+      <Handle id="r" type="source" position={Position.Right} />
+      <header className="loop-head">
+        <div className="loop-title">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M11 5.5A4.5 4.5 0 1 0 11.5 9" /><path d="M11.5 2.5v3h-3" />
+          </svg>
+          <span>{data.title}</span>
+          <span className="loop-label">{data.round}</span>
+        </div>
+        {!compact && data.meters.length > 0 && (
+          <div className="loop-sub">
+            {data.meters.map((m) => (
+              <span className="meter" key={m.label}>
+                <span>{m.label} <b>{m.value}</b></span>
+                <PixelBar fill={m.fill} />
+              </span>
+            ))}
+          </div>
+        )}
+      </header>
+    </div>
+  )
+}

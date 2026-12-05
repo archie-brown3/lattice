@@ -1,0 +1,132 @@
+import type { Authority, Condition, Op, Verdict } from './model.ts'
+
+// Constructors, so a routine reads like its intent: until: all(tests('pnpm test'), judge([...]))
+export const tests = (command: string, label?: string): Condition => ({ kind: 'tests', command, label })
+export const check = (ref: string, op: Op, value: number | string | boolean, label?: string): Condition => ({ kind: 'check', ref, op, value, label })
+export const judge = (criteria: string[], sees: string[], threshold = 0.8, label?: string): Condition => ({ kind: 'judge', criteria, sees, threshold, label })
+export const turns = (n: number, label?: string): Condition => ({ kind: 'turns', n, label })
+export const approval = (who: string, label?: string): Condition => ({ kind: 'approval', who, label })
+export const all = (...of: Condition[]): Condition => ({ kind: 'all', of })
+export const any = (...of: Condition[]): Condition => ({ kind: 'any', of })
+
+/** What evaluating a condition may call out to. Injected, so the core never shells out or calls a model itself. */
+export type Effects = {
+  command: (command: string) => Promise<{ code: number; output: string }>
+  judge: (criteria: string[], seen: Record<string, unknown>) => Promise<{ score: number; reason: string }>
+  approve: (who: string) => Promise<boolean>
+}
+
+export type EvalContext = {
+  iteration: number
+  outputs: Record<string, Record<string, unknown>>
+  effects: Effects
+}
+
+/** Resolves "step.field" (or "step" for a step's whole output) against outputs so far. */
+export function resolve(ref: string, outputs: EvalContext['outputs']): unknown {
+  const [step, ...path] = ref.split('.')
+  let v: unknown = outputs[step]
+  for (const k of path) v = v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined
+  return v
+}
+
+const compare = (a: unknown, op: Op, b: unknown) => {
+  switch (op) {
+    case '==': return a === b
+    case '!=': return a !== b
+    case '<': return (a as number) < (b as number)
+    case '<=': return (a as number) <= (b as number)
+    case '>': return (a as number) > (b as number)
+    case '>=': return (a as number) >= (b as number)
+  }
+}
+
+export async function evaluate(c: Condition, ctx: EvalContext): Promise<Verdict> {
+  return { ...(await decide(c, ctx)), label: describe(c) }
+}
+
+async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
+  switch (c.kind) {
+    case 'tests': {
+      const r = await ctx.effects.command(c.command)
+      return { pass: r.code === 0, authority: 'deterministic', detail: r.code === 0 ? `${describe(c)} passed` : `${describe(c)} failed (exit ${r.code})` }
+    }
+    case 'check': {
+      const v = resolve(c.ref, ctx.outputs)
+      if (v === undefined) return { pass: false, authority: 'deterministic', detail: `${c.ref} has no value yet` }
+      return { pass: compare(v, c.op, c.value), authority: 'deterministic', detail: `${c.ref} is ${JSON.stringify(v)}, needs ${c.op} ${JSON.stringify(c.value)}` }
+    }
+    case 'judge': {
+      const seen = Object.fromEntries(c.sees.map((r) => [r, resolve(r, ctx.outputs)]))
+      if (Object.values(seen).every((v) => v === undefined)) {
+        return { pass: false, authority: 'llm', detail: 'insufficient evidence: nothing to judge yet' }
+      }
+      const { score, reason } = await ctx.effects.judge(c.criteria, seen)
+      const t = c.threshold ?? 0.8
+      return { pass: score >= t, authority: 'llm', detail: `judge scored ${score.toFixed(2)} (needs ${t}): ${reason}` }
+    }
+    case 'turns':
+      return { pass: ctx.iteration >= c.n, authority: 'count', detail: `iteration ${ctx.iteration} of ${c.n}` }
+    case 'approval': {
+      const ok = await ctx.effects.approve(c.who)
+      return { pass: ok, authority: 'human', detail: ok ? `approved by ${c.who}` : `not approved by ${c.who}` }
+    }
+    case 'all':
+    case 'any': {
+      // Cheapest authority first, and stop early: a failing test should not cost a judge call or a human's time.
+      const children: Verdict[] = []
+      for (const child of [...c.of].sort((a, b) => cost(a) - cost(b))) {
+        const v = await evaluate(child, ctx)
+        children.push(v)
+        if (c.kind === 'all' ? !v.pass : v.pass) break
+      }
+      const pass = c.kind === 'all' ? children.length === c.of.length && children.every((v) => v.pass) : children.some((v) => v.pass)
+      return { pass, authority: strongest(children), detail: `${c.kind === 'all' ? 'all of' : 'any of'} ${c.of.length}`, children }
+    }
+  }
+}
+
+/** Order checks by what they spend: counts and comparisons, then commands, then models, then people. */
+function cost(c: Condition): number {
+  switch (c.kind) {
+    case 'turns': case 'check': return 0
+    case 'tests': return 1
+    case 'judge': return 2
+    case 'approval': return 3
+    case 'all': case 'any': return Math.max(...c.of.map(cost))
+  }
+}
+
+function strongest(vs: Verdict[]): Authority {
+  const rank: Authority[] = ['count', 'llm', 'deterministic', 'human']
+  return vs.reduce<Authority>((a, v) => (rank.indexOf(v.authority) > rank.indexOf(a) ? v.authority : a), 'count')
+}
+
+/** The steps a condition depends on: what the canvas links a loop's exit to. */
+export function refsOf(c: Condition): string[] {
+  switch (c.kind) {
+    case 'check': return [c.ref.split('.')[0]]
+    case 'judge': return c.sees.map((r) => r.split('.')[0])
+    case 'all': case 'any': return [...new Set(c.of.flatMap(refsOf))]
+    default: return []
+  }
+}
+
+/** One short human sentence per condition, for the canvas and CLI. */
+export function describe(c: Condition): string {
+  if (c.label) return c.label
+  switch (c.kind) {
+    case 'tests': return `\`${c.command}\` passes`
+    case 'check': return `${c.ref} ${c.op} ${JSON.stringify(c.value)}`
+    case 'judge': return `judge: ${c.criteria.join('; ')}`
+    case 'turns': return `${c.n} iteration${c.n === 1 ? '' : 's'}`
+    case 'approval': return `${c.who} approves`
+    case 'all': return c.of.map(describe).join(' and ')
+    case 'any': return c.of.map(describe).join(' or ')
+  }
+}
+
+/** Leaf conditions, flattened, for showing each one as its own chip. */
+export function leaves(c: Condition): Condition[] {
+  return c.kind === 'all' || c.kind === 'any' ? c.of.flatMap(leaves) : [c]
+}
