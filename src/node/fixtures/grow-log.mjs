@@ -32,6 +32,7 @@ const events = [
     step('actuator', 'running'), attempt(n), step('actuator', 'claimed'), fail(n),
   ]),
   { type: 'exit', at: 'loop-review', state: 'limit', reason: 'hit its limit of 5 iterations without CI passes and checker approves the diff' },
+  { type: 'end', state: 'limit' },
 ]
 
 let seq = 0

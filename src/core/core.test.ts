@@ -224,3 +224,39 @@ test('an attempt the executor reports is logged between running and claimed', as
   assert.deepEqual(forBuild, ['running', 'attempt', 'claimed'])
   assert.deepEqual(events.find((e) => e.type === 'attempt'), { type: 'attempt', step: 'build', attempt })
 })
+
+test('judge spend and failed-attempt spend count toward a loop usd limit', async () => {
+  let builds = 0
+  const exec: Executor = {
+    ...effects({ command: async () => ({ code: 1, output: '' }), judge: async () => ({ score: 0, reason: 'no', usd: 0.6 }) }),
+    step: async () => { builds++; return { output: {}, usd: 0 } },
+  }
+  const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [
+    { kind: 'loop', id: 'fix', body: [agent('build')], until: judge(['good'], ['files']), limits: { iterations: 5, usd: 1 } },
+  ] }
+  const res = await run(r, exec)
+  assert.equal(res.state, 'limit')
+  assert.equal(builds, 2, 'two judge calls of $0.6 reach the $1 limit')
+  assert.equal(res.usd, 1.2)
+
+  const failing: Executor = { ...effects(), step: async () => { throw Object.assign(new Error('hit its turn budget'), { usd: 0.7 }) } }
+  const lost = await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, failing)
+  assert.equal(lost.state, 'failed')
+  assert.equal(lost.usd, 0.7, 'a failed attempt still spent money')
+})
+
+test('the run log ends with an explicit end event, whatever the outcome', async () => {
+  const states: [Routine, string][] = [
+    [{ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, 'done'],
+    [{ name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', body: [agent('build')], until: tests('t'), limits: { iterations: 1 } }] }, 'limit'],
+  ]
+  for (const [r, state] of states) {
+    const events: RunEvent[] = []
+    await run(r, { ...effects({ command: async () => ({ code: 1, output: '' }) }), step: async () => ({ output: {} }) }, (e) => events.push(e))
+    assert.deepEqual(events.at(-1), { type: 'end', state })
+    assert.equal(events.filter((e) => e.type === 'end').length, 1)
+  }
+  const events: RunEvent[] = []
+  await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, { ...effects(), step: async () => { throw new Error('x') } }, (e) => events.push(e))
+  assert.deepEqual(events.at(-1), { type: 'end', state: 'failed' })
+})

@@ -42,7 +42,8 @@ export function createExecutor(d: ExecutorDeps): Executor {
   async function agent(s: Step, a: AgentRun, ctx: Parameters<Executor['step']>[1]) {
     const n = (attempts.get(s.id) ?? 0) + 1
     attempts.set(s.id, n)
-    const fail = (why: string) => new Error(`step ${s.id} attempt ${n}: ${why}`)
+    let spent = 0 // a failed attempt still spent money, so its error carries it
+    const fail = (why: string) => Object.assign(new Error(`step ${s.id} attempt ${n}: ${why}`), { usd: spent })
     const dir = d.run.attemptDir(s.id, n)
     const rel = (f: string) => path.join(path.relative(d.run.dir, dir), f)
 
@@ -61,6 +62,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     }
     const out = prior ? await d.host.resume(prior, spec) : await d.host.start(spec)
     if (out.session) sessions.set(s.id, out.session)
+    spent = out.usd
 
     // Written before the result is checked, so a failed attempt has a manifest too.
     writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
@@ -127,7 +129,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       judge: n, criteria, inspects: cond?.inspects ?? [], session: out.session, settings: 'isolated', tools: JUDGE_TOOLS,
       model: cond?.model, budget: { usd: d.judgeUsd }, loaded: out.loaded, ended: out.ended, usd: out.usd, turns: out.turns,
     }, null, 2))
-    return verdictOf(out)
+    return { ...verdictOf(out), usd: out.usd }
   }
 
   return {

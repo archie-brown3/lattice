@@ -23,7 +23,7 @@ export type Live = {
 
 export const fresh = (): Live => ({ states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {}, usd: 0, started: Date.now() })
 
-export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'done'; state: string } | { type: 'reset' }
+export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'reset' }
 
 export function reduce(s: Live, a: Action): Live {
   switch (a.type) {
@@ -39,7 +39,7 @@ export function reduce(s: Live, a: Action): Live {
     case 'exit': return { ...s, exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } }, states: { ...s.states, [a.at]: a.state === 'done' ? 'done' : a.state === 'limit' ? 'limit' : a.state === 'waiting' ? 'waiting' : 'failed' } }
     case 'log': return { ...s, log: [...s.log, a.line].slice(-4) }
     case 'output': return { ...s, outputs: { ...s.outputs, [a.id]: a.output }, usd: s.usd + a.usd }
-    case 'done': return { ...s, finished: a.state }
+    case 'end': return { ...s, finished: a.state }
     case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
   }
 }
@@ -106,7 +106,7 @@ export function useDemoRun(routine: Routine) {
       if (cancelled) return
       if (e.type === 'step' && e.state === 'running') gate = e.id
       dispatch(e)
-    }).then((r) => { if (!cancelled) dispatch({ type: 'done', state: r.state }) }).catch(() => {})
+    }).catch(() => {})
     return () => { cancelled = true; approval.current?.(false) }
   }, [routine, generation])
 

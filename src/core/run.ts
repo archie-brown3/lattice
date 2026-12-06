@@ -18,6 +18,8 @@ export type RunEvent =
   | { type: 'attempt'; step: string; attempt: Attempt }
   | { type: 'verdict'; at: string; verdict: Verdict }
   | { type: 'exit'; at: string; state: 'done' | 'limit' | 'failed' | 'waiting'; reason: string }
+  /** The run log's last line, whatever the outcome. */
+  | { type: 'end'; state: 'done' | 'limit' | 'failed' | 'waiting' }
 
 type Signal = 'ok' | 'retry' | 'exit' | 'limit' | 'failed' | 'waiting'
 
@@ -37,8 +39,11 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
   let iteration = 0
   const claimed = new Set<string>()
 
+  // All spend counts toward a loop's usd limit, so the judge's goes through the same tally as a step's.
+  const effects: Effects = { ...exec, judge: async (criteria, seen) => { const j = await exec.judge(criteria, seen); usd += j.usd ?? 0; return j } }
+
   const verdict = async (at: string, c: Parameters<typeof evaluate>[0]) => {
-    const v = await evaluate(c, { iteration, outputs, effects: exec })
+    const v = await evaluate(c, { iteration, outputs, effects })
     emit({ type: 'verdict', at, verdict: v })
     if (v.pass && (v.authority === 'deterministic' || v.authority === 'human')) {
       for (const id of claimed) emit({ type: 'step', id, state: 'verified' })
@@ -77,6 +82,8 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
       outputs[s.id] = res.output ?? {}
       usd += res.usd ?? 0
     } catch (e) {
+      // A failed attempt still spent money: the executor's error carries it.
+      usd += typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0
       emit({ type: 'step', id: s.id, state: 'failed' })
       emit({ type: 'exit', at: s.id, state: 'failed', reason: String(e) })
       return 'failed'
@@ -137,5 +144,6 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
 
   const s = await seq(r.blocks)
   const state = s === 'ok' ? 'done' : s === 'retry' ? 'failed' : s === 'exit' ? 'done' : s
+  emit({ type: 'end', state })
   return { state, outputs, usd }
 }

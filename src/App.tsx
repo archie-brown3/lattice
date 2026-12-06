@@ -185,7 +185,7 @@ function DemoCanvas() {
 }
 
 function RunCanvas({ runId, routine }: { runId: string; routine: Routine }) {
-  return <Canvas routine={routine} source={{ live: useRunLog(runId, routine), runId }} />
+  return <Canvas routine={routine} source={{ live: useRunLog(runId), runId }} />
 }
 
 /** `?run=<id>` shows that run from .gw/runs/<id>/; without it the scripted demo plays. */

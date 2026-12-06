@@ -177,6 +177,7 @@ test('a turn cap hit fails the step with the budget named', async () => {
   const t = setup({ script: () => ({ outcome: { ended: 'max_turns' } }) })
   const { reason } = await failure(t)
   assert.match(reason, /step work attempt 1: hit its turn budget/)
+  assert.equal((await t.go()).usd, 0.5, 'the failed attempt still counts as spend')
   assert.equal(JSON.parse(t.read('work', '1', 'manifest.json')).ended, 'max_turns')
 })
 
@@ -196,6 +197,7 @@ test('a judge scores through a read-only structured session', async () => {
   const v = await evaluate(cond, { iteration: 1, outputs: { work: { a: 1 } }, effects: t.exec })
   assert.equal(v.pass, true)
   assert.match(v.detail, /0\.90/)
+  assert.equal((await t.exec.judge(['is correct'], {})).usd, 0.5, 'the judge reports its spend')
   const spec = t.calls[0].spec
   assert.deepEqual(spec.tools, ['Read', 'Grep', 'Glob'])
   assert.equal(spec.budget?.usd, 0.2)

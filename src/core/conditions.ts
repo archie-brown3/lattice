@@ -12,7 +12,7 @@ export const any = (...of: Condition[]): Condition => ({ kind: 'any', of })
 /** What evaluating a condition may call out to. Injected, so the core never shells out or calls a model itself. */
 export type Effects = {
   command: (command: string) => Promise<{ code: number; output: string }>
-  judge: (criteria: string[], seen: Record<string, unknown>) => Promise<{ score: number; reason: string }>
+  judge: (criteria: string[], seen: Record<string, unknown>) => Promise<{ score: number; reason: string; usd?: number }>
   approve: (who: string) => Promise<boolean>
 }
 

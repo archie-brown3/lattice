@@ -23,12 +23,9 @@ export function parseLog(text: string): LogLine[] {
   return lines
 }
 
-/** Log lines after `after`, as the demo's actions. Any loop or step exit that is not 'done' ends the run, so the canvas hears that too. */
+/** Log lines after `after`, as the demo's actions. The run's own `end` line finishes it. */
 export function toActions(lines: LogLine[], after: number): Action[] {
-  return lines.filter((l) => l.seq > after).flatMap((l): Action[] => {
-    const e = l.event
-    return e.type === 'exit' && e.state !== 'done' ? [e, { type: 'done', state: e.state }] : [e]
-  })
+  return lines.filter((l) => l.seq > after).map((l) => l.event)
 }
 
 export async function fetchRoutine(runId: string): Promise<Routine> {
@@ -56,11 +53,8 @@ export function follow(runId: string, onAction: (a: Action) => void): () => void
 }
 
 /** The canvas's state for a run, from its log. */
-export function useRunLog(runId: string, routine: Routine): Live {
+export function useRunLog(runId: string): Live {
   const [live, dispatch] = useReducer(reduce, undefined, fresh)
   useEffect(() => follow(runId, dispatch), [runId])
-  // The log has no end-of-run line for a run that succeeds: it is over once its last block has finished.
-  const last = routine.blocks.at(-1)
-  const lastDone = last && ['done', 'claimed', 'verified'].includes(live.states[last.id] ?? '')
-  return !live.finished && lastDone ? { ...live, finished: 'done' } : live
+  return live
 }

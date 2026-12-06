@@ -14,20 +14,22 @@ Early prototype, December 2026. Nothing here is stable.
 
 | Part | State |
 | --- | --- |
-| Core model (`src/core`) | Built and tested. Routines, the four block types, condition objects, a validator, a loop runner and a software factory template. |
-| Canvas (`src/App.tsx`, `src/nodes.tsx`) | Working. Draws a routine from the model, lays it out automatically and animates a run of the real runner against a scripted demo world. |
-| CLI (`gw`) | Not started. |
-| Routine files (YAML) | Not started. Routines are TypeScript objects in `src/core/examples.ts` for now. |
-| Running real agents | Not started. The runner takes an injected executor; only the demo executor exists. |
+| Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate and parallel. A validator, conditions, a cost ceiling and a software factory template. |
+| Run shell (`src/node`) | Built and tested against a fake `claude`. One Node process per run: a run folder and run log, a headless Claude Code host, and the executor that gives each step an attempt folder and a validated result. |
+| CLI (`gw`) | `gw validate` and `gw run`. The routine-editing commands (`new`, `add`, `wrap`, `set`) come later. |
+| Canvas (`src/App.tsx`, `src/nodes.tsx`) | Working. Animates a scripted demo, or watches a real run at `?run=<id>`. It only reads the run's files. |
+| Routine files | TypeScript files with a default `Routine` export (no YAML). Examples are in `src/core/examples.ts` and `.gw/routines/`. |
+| Real agents | Wired up and tested with a fake. The one paid run that proves it against Claude Code (`.gw/routines/smoke.ts`) has not been done yet. |
 
 ### The model
 
-A routine is a structured program, not a free-form graph. Four block types nest, and order inside a block is the edge:
+A routine is a structured program, not a free-form graph. Seven block types nest, and order inside a block is the edge:
 
-- `step` runs an agent, a command or a person.
-- `loop` repeats a body until a condition holds, within hard limits.
-- `gate` checks a condition mid-flow; failing sends the work round again or stops the run.
-- `parallel` fans out.
+- `step` runs an agent, a command or a person. Runnable.
+- `loop` repeats a body until a condition holds, within hard limits. Runnable.
+- `gate` checks a condition mid-flow; failing sends the work round again or stops the run. Runnable.
+- `parallel` fans out, and joins when all branches finish. Runnable.
+- `branch`, `map` and `call` are typed but rejected by `gw validate` with the phase they arrive in.
 
 A loop's `until` is a condition object it is judged against, never the agent's own say-so:
 
@@ -35,16 +37,18 @@ A loop's `until` is a condition object it is judged against, never the agent's o
 | --- | --- | --- |
 | `tests(command)` | the command exits 0 | deterministic |
 | `check(ref, op, value)` | an earlier step's output compares true, e.g. `sensor.count == 0` | deterministic |
-| `judge(criteria, sees)` | an LLM scores the named outputs above a threshold | LLM |
-| `turns(n)` | the loop has run n times | count |
+| `judge(criteria, inspects, sees)` | an LLM scores the named outputs above a threshold | LLM |
+| `iterations(n)` | the loop has run n times | count |
 | `approval(who)` | a person approves | human |
 | `all(...)`, `any(...)` | every one or any one holds, evaluated cheapest first | strongest child |
 
 The runner enforces the loop's contract:
 
 - **Exit.** A loop ends only when its `until` holds. Hitting a limit is flagged as such, never reported as done.
+- **Limits.** A loop is capped by iterations, minutes and dollars. All spend counts toward the dollar limit: agent steps, judges and failed attempts.
 - **Feedback.** A failing exit's reason is handed to the next round as `<loop>.feedback`.
 - **Claimed versus verified.** An agent's work stays claimed until a test, a check or a person verifies it.
+- **Cost ceiling.** Before a run starts, `gw run` adds up every cap (each step's budget times the iterations that can reach it) and asks first if it is above $5 or unbounded.
 
 The software factory template (`softwareFactory` in `src/core/factory.ts`) follows the pipeline described by Dex Horthy and Zach Lloyd: intake, plan, build until checks pass, human review, ship, learn. The validator turns its seven principles into warnings.
 
@@ -53,18 +57,49 @@ The software factory template (`softwareFactory` in `src/core/factory.ts`) follo
 ```bash
 npm install
 npm run dev     # the canvas at http://localhost:5173
-npm test        # core tests, Node's built-in runner (Node 22.18+ for TypeScript)
+npm test        # Node's built-in runner (Node 22.18+ for TypeScript)
+npm run lint
 npm run build
+```
+
+A routine is a TypeScript file whose default export is a `Routine`. See `.gw/routines/smoke.ts`. An agent step names a role, a markdown file in `.gw/roles/`.
+
+```bash
+npm run gw -- validate <routine.ts> [--json]
+npm run gw -- run <routine.ts> [--yes] [--json] [--claude-bin <path>]
+```
+
+- `validate` prints the validator's issues and exits 1 on any error. `--json` prints them as one object, for agents.
+- `run` validates, shows the cost ceiling, runs the routine in the current directory's repo, and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--yes` skips the cost confirmation (approvals and human steps still ask). `--claude-bin` swaps in another binary, such as a test fake. `--json` prints the run id, folder, state and ceiling.
+- Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 1 failed or refused.
+- A real run starts headless Claude Code sessions and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
+
+A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log is its checkpoint and the canvas's only source:
+
+```
+.gw/runs/<id>/
+  routine.json        the routine as it ran
+  log.jsonl           the run log: one writer, the runner; ends with an `end` line
+  <step>/<n>/         one folder per attempt
+    instructions.md   role, global layer, context, and the result contract
+    manifest.json     what the session was given and what loaded, spend, how it ended
+    result.json       what the agent reported
+    transcript.jsonl  the inner harness's stream, byte for byte
+  judges/<n>/         the same, for each judge session
 ```
 
 ## Layout
 
 ```
-src/core/      routine model, conditions, validator, runner, factory template, examples, tests
+src/core/      pure: model, conditions, validator, runner, cost ceiling, factory template, examples, tests
+src/node/      the I/O shell: gw CLI, executor, Claude Code host, run folder (fake claude in fixtures/)
 src/graph.ts   routine tree → canvas nodes and edges (edges are derived, never stored)
 src/layout.ts  ELK layout; each loop is laid out on its own and grows with its contents
 src/demo.ts    scripted world that drives the real runner for the canvas
+src/live.ts    the run log → canvas actions, for ?run=<id>
 src/nodes.tsx  step, loop and exit nodes
+.gw/roles/     roles: markdown instructions an agent step takes on
+.gw/routines/  routine files
 ```
 
 ## Research and planning docs
@@ -86,7 +121,7 @@ Published prototypes (private claude.ai artifacts):
 
 ## Next
 
-- The `gw` CLI on top of `src/core`: `new`, `add`, `wrap`, `set`, `validate`, `run`, `watch`, `propose`, `approve`, all with JSON output.
-- YAML routine files as the source of truth.
-- Real executors for Claude Code and Codex, and an append-only run log.
+- The paid acceptance run of `.gw/routines/smoke.ts` against real Claude Code, then guardrails (phase 2).
+- Routine-editing commands on the CLI (`new`, `add`, `wrap`, `set`), sharing one design with canvas editing.
+- Real executors for Codex, and the remaining blocks (`branch`, `map`, `call`).
 - Folding loop frames on the canvas, and settings edits that write back to the routine.
