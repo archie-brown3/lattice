@@ -39,7 +39,9 @@ before(async () => { base = await listen(createApi({ launcher: fake, configDir: 
 after(() => { for (const s of servers) s.close() })
 
 const call = async (method: string, url: string, body?: unknown, b = base) => {
-  const res = await fetch(b + url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) })
+  // Writes always say they are JSON, even without a body: the server refuses anything a web page could send cross-site.
+  const write = method === 'POST' || method === 'DELETE'
+  const res = await fetch(b + url, { method, ...(write ? { headers: { 'content-type': 'application/json' } } : {}), ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const text = await res.text()
   return { status: res.status, text, json: () => JSON.parse(text) }
 }
@@ -199,4 +201,38 @@ test('anything else under /api is 404, and outside /api goes to next', async () 
   assert.equal((await call('GET', '/api/nope')).status, 404)
   assert.equal((await call('PUT', '/api/projects')).status, 404)
   assert.equal((await call('GET', '/index.html')).text, 'next')
+})
+
+/** Sends a request with exactly these headers; fetch will not let a test choose Host. */
+const send = (method: string, p: string, headers: Record<string, string>, body = '') => new Promise<number>((done, fail) => {
+  const u = new URL(base)
+  const req = http.request({ host: u.hostname, port: u.port, path: p, method, headers }, (res) => { res.resume(); done(res.statusCode!) })
+  req.on('error', fail)
+  req.end(body)
+})
+
+test('a POST or DELETE that is not application/json is refused with 415', async () => {
+  const { id } = project('csrf')
+  const start = JSON.stringify({ file: 'tidy.json' })
+  const launched = calls.length
+  // What a web page can send cross-site without a preflight.
+  for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x']) {
+    assert.equal(await send('POST', `/api/projects/${id}/runs`, { 'content-type': type }, start), 415, type)
+  }
+  assert.equal(await send('POST', `/api/projects/${id}/runs`, {}, start), 415, 'no content-type')
+  assert.equal(await send('DELETE', `/api/projects/${id}`, { 'content-type': 'text/plain' }), 415)
+  assert.equal(calls.length, launched, 'nothing reached the launcher')
+  // JSON, with a charset, still goes through.
+  assert.equal(await send('POST', `/api/projects/${id}/runs/x/stop`, { 'content-type': 'application/json; charset=utf-8' }), 404)
+})
+
+test('a Host that is not the local machine is refused with 403 (DNS rebinding)', async () => {
+  const json = { 'content-type': 'application/json' }
+  for (const host of ['evil.example', 'evil.example:4317', 'localhost.evil.example', '127.0.0.1.evil.example', '10.0.0.5:4317']) {
+    assert.equal(await send('GET', '/api/projects', { host }), 403, host)
+    assert.equal(await send('POST', '/api/projects', { host, ...json }, '{}'), 403, host)
+  }
+  for (const host of ['localhost', 'localhost:4317', '127.0.0.1:5173', '[::1]', '[::1]:8080', 'LOCALHOST:1']) {
+    assert.equal(await send('GET', '/api/projects', { host }), 200, host)
+  }
 })

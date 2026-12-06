@@ -136,6 +136,10 @@ _Avoid_: freeze, cache
 An agent or gate handing a decision it can't make to a person, another agent or a routine, with a fallback (pause, by default) if no one answers.
 _Avoid_: alert, interrupt
 
+**Question**:
+A decision a run is waiting on from a person: an approval, or an escalation's answer. It waits in the run's folder until it is answered, or until the run is stopped or paused.
+_Avoid_: prompt (reserve for what an agent is told), notification
+
 **Proposal**:
 A suggested change to a routine's building blocks or content (blocks, limits, conditions, instructions, rubrics, templates, a step's skills and hooks), carrying its evidence. It waits in a queue until approved by someone outside the routine it changes, and takes effect from the next run; a run in progress keeps the version it started with.
 _Avoid_: patch, suggestion, self-edit

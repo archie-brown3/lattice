@@ -18,6 +18,7 @@ type Ctx = { params: Record<string, string>; body: unknown; res: ServerResponse;
 type Route = [method: string, pattern: string[], handler: (c: Ctx) => unknown | Promise<unknown>]
 
 const MAX_BODY = 1_000_000
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
 
 function readBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((done, fail) => {
@@ -156,6 +157,11 @@ export function createApi(o: { launcher?: Launcher; configDir?: string } = {}): 
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
+    // A web page can reach this port from the browser. Host stops DNS rebinding; JSON-only writes stop a cross-site form or text/plain POST.
+    if (!LOCAL_HOST.test(req.headers.host ?? '')) throw new HttpError(403, 'this API answers only on localhost')
+    if ((req.method === 'POST' || req.method === 'DELETE') && !/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
+      throw new HttpError(415, 'writes must be sent as application/json')
+    }
     const pathname = rawPath(req)
     // Decode each segment on its own, so an encoded slash stays inside one segment and is then refused as unsafe.
     const segments = pathname.split('/').filter(Boolean).slice(1).map((s) => {

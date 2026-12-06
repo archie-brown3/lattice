@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { readLog } from './run-folder.ts'
@@ -186,4 +186,107 @@ test('gw run supports plain JSON routines and --harness agy', () => {
   const out = JSON.parse(r.stdout)
   assert.equal(out.state, 'done')
   assert.equal(out.harness, 'agy')
+})
+
+// ── App Shell Task C: --inbox, the pid file, stopping ─────────────
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+async function until<T>(fn: () => T | undefined | false, ms = 15_000): Promise<T> {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(25)) { const v = fn(); if (v) return v }
+  throw new Error('timed out waiting')
+}
+
+/** `gw run --inbox` as a live process the test can talk to through the run folder. `detached` makes it a process group leader, as the app's launcher does. */
+function inboxRun(t: ReturnType<typeof repo>, file: string, env: Record<string, string> = {}, detached = false) {
+  const child = spawn('node', [gw, 'run', file, '--yes', '--json', '--inbox', ...withFake], {
+    cwd: t.dir, detached, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FAKE_SCENARIO: 'success', ...env },
+  })
+  let out = ''
+  child.stdout.on('data', (d) => { out += d })
+  const exited = new Promise<number | null>((r) => child.on('close', (c) => r(c)))
+  const started = () => until(() => out.includes('\n') && (JSON.parse(out.split('\n')[0]) as { started: string; dir: string }))
+  const lines = (name: string) => {
+    const f = path.join(started_dir, name)
+    return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+  }
+  let started_dir = ''
+  const ready = async () => { started_dir = (await started()).dir; return started_dir }
+  const reply = (r: object) => appendFileSync(path.join(started_dir, 'answers.jsonl'), JSON.stringify(r) + '\n')
+  return { child, exited, out: () => out, ready, lines, reply }
+}
+
+const humanRoutine = (t: ReturnType<typeof repo>) => {
+  const file = path.join(t.dir, 'human.json')
+  writeFileSync(file, JSON.stringify({ name: 'h', trigger: { kind: 'manual' }, blocks: [{ kind: 'step', id: 'ask', run: { kind: 'human', who: '@a', ask: 'ship it?' }, out: ['approved'] }] }))
+  return file
+}
+const escalate = JSON.stringify({ status: 'escalate', summary: 'need answer', escalate: { reason: 'which db?' } })
+
+test('--inbox prints the run id first and writes the pid', async () => {
+  const t = repo()
+  const r = inboxRun(t, humanRoutine(t))
+  const dir = await r.ready()
+  const first = JSON.parse(r.out().split('\n')[0])
+  assert.equal(path.basename(dir), first.started)
+  assert.equal(readFileSync(path.join(dir, 'pid'), 'utf8').trim(), String(r.child.pid))
+  r.child.kill('SIGTERM')
+  await r.exited
+})
+
+test('an approval is asked through the inbox and answered by a reply line', async () => {
+  const t = repo()
+  const r = inboxRun(t, humanRoutine(t))
+  await r.ready()
+  const q = await until(() => r.lines('questions.jsonl')[0])
+  assert.deepEqual({ ...q, text: undefined }, { id: 'q1', kind: 'approve', at: 'run', text: undefined })
+  assert.match(q.text, /ship it\?/)
+  r.reply({ id: 'q1', kind: 'approve', approved: true })
+  assert.equal(await r.exited, 0)
+  const out = JSON.parse(r.out().trim().split('\n').at(-1) as string)
+  assert.equal(out.state, 'done')
+})
+
+test('an answer written after the asker starts is read', async () => {
+  const t = repo()
+  const r = inboxRun(t, fixture('guardrails-escalate'), { FAKE_RESULT: escalate })
+  await r.ready()
+  const q = await until(() => r.lines('questions.jsonl')[0])
+  assert.deepEqual(q, { id: 'q1', kind: 'escalation', at: 'work', reason: 'which db?', to: { person: 'owner' } })
+  await wait(1000)
+  r.reply({ id: 'q1', kind: 'escalation', decision: 'continue', note: 'sqlite', by: 'owner' })
+  assert.equal(await r.exited, 0)
+  const ans = readLog(await r.ready()).map((l) => l.event).find((e) => e.type === 'answer')
+  assert.deepEqual(ans && ans.type === 'answer' && ans.answer, { decision: 'continue', note: 'sqlite', by: 'owner' })
+})
+
+test('a later reply pauses the run', async () => {
+  const t = repo()
+  const r = inboxRun(t, fixture('guardrails-escalate'), { FAKE_RESULT: escalate })
+  await r.ready()
+  await until(() => r.lines('questions.jsonl')[0])
+  r.reply({ id: 'q1', kind: 'escalation', decision: 'later', by: 'owner' })
+  assert.equal(await r.exited, 4)
+})
+
+test('SIGTERM logs a stop and ends failed', async () => {
+  const t = repo()
+  const pidFile = path.join(t.dir, 'agent.pid')
+  const r = inboxRun(t, fixture('one-step'), { FAKE_SCENARIO: 'sleep', FAKE_PID: pidFile }, true)
+  const dir = await r.ready()
+  const agent = Number(await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8')))
+  r.child.kill('SIGTERM')
+  assert.equal(await r.exited, 1)
+  const log = readLog(dir).map((l) => l.event)
+  assert.deepEqual(log.at(-2), { type: 'exit', at: 'one-step', state: 'failed', reason: 'stopped from the app' })
+  assert.deepEqual(log.at(-1), { type: 'end', state: 'failed' })
+  // Its session process went with it.
+  await until(() => { try { process.kill(agent, 0); return false } catch { return true } })
+})
+
+test('without --inbox nothing changes', () => {
+  const t = repo()
+  const r = t.gwRun(['run', fixture('limit-loop'), '--json', ...withFake])
+  assert.equal(r.stdout.trim().split('\n').length, 1)
+  const dir = t.runDir(r.stdout)
+  assert.ok(!existsSync(path.join(dir, 'pid')) && !existsSync(path.join(dir, 'questions.jsonl')))
 })

@@ -1,0 +1,96 @@
+// Starts, stops and prompts for the app: the server-side half of `Launcher` (src/api-types.ts).
+// A run is still one `gw run` process, started detached so it outlives the server (no daemon).
+import { spawn, type ChildProcess } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import type { Socket } from 'node:net'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Launcher } from '../api-types.ts'
+
+const GW = fileURLToPath(new URL('./gw.ts', import.meta.url))
+const START_TIMEOUT_MS = 10_000
+const SAFE = /^[A-Za-z0-9][\w.-]*$/ // a file or run id, never a path
+
+const tail = (s: string) => s.trim().split('\n').slice(-5).join('\n')
+
+/** `claudeBin` points the run and the prompt agent at another binary; tests use fakes. */
+export function createLauncher(o: { claudeBin?: string } = {}): Launcher {
+  const claude = o.claudeBin ?? 'claude'
+  return {
+    start(project, file, { harness }) {
+      if (!SAFE.test(file)) return Promise.reject(new Error(`"${file}" is not a routine file name`))
+      const args = [GW, 'run', path.join(project, '.gw/routines', file), '--yes', '--json', '--inbox', '--harness', harness, ...(o.claudeBin ? ['--claude-bin', o.claudeBin] : [])]
+      const child = spawn(process.execPath, args, { cwd: project, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      return new Promise((resolve, reject) => {
+        let out = ''
+        let err = ''
+        let settled = false
+        const done = (fail?: string, run?: string) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          if (fail !== undefined) return reject(new Error(fail))
+          // Keep draining so the run never meets a closed pipe, but let the server exit without it.
+          child.stdout.removeAllListeners('data'); child.stdout.resume(); child.stderr.removeAllListeners('data'); child.stderr.resume()
+          ;(child.stdout as Socket).unref(); (child.stderr as Socket).unref(); child.unref()
+          resolve({ run: run as string })
+        }
+        const timer = setTimeout(() => {
+          try { process.kill(-(child.pid as number), 'SIGTERM') } catch { /* already gone */ }
+          done(`the run did not start within ${START_TIMEOUT_MS / 1000} s: ${tail(err)}`)
+        }, START_TIMEOUT_MS)
+        child.stderr.on('data', (d) => { err += d })
+        child.stdout.on('data', (d) => {
+          out += d
+          const line = out.split('\n')[0]
+          if (!out.includes('\n')) return
+          try { const j = JSON.parse(line); if (typeof j.started === 'string') return done(undefined, j.started) } catch { /* not the start line */ }
+          done(tail(err) || line)
+        })
+        child.on('error', (e) => done(e.message))
+        child.on('close', () => done(tail(err) || tail(out) || 'gw exited before the run started'))
+      })
+    },
+
+    stop(project, run) {
+      const notRunning = { stopped: false, reason: 'not running' }
+      if (!SAFE.test(run) || run.includes('..')) return notRunning
+      let pid: number
+      try { pid = Number(readFileSync(path.join(project, '.gw/runs', run, 'pid'), 'utf8')) } catch { return notRunning }
+      if (!Number.isInteger(pid) || pid <= 0) return notRunning
+      // The group, so Claude sessions stop with the run; the process alone if it was started by hand.
+      for (const target of [-pid, pid]) {
+        try { process.kill(target, 'SIGTERM'); return { stopped: true } } catch { /* try the next */ }
+      }
+      return notRunning
+    },
+
+    prompt(project, text, file) {
+      const gw = `node ${GW}`
+      const brief =
+        `You edit this project's routines, and only through \`${gw} new|show|add|wrap|set|rm\` on files under .gw/routines/.` +
+        (file ? ` Work on .gw/routines/${file}.` : '') +
+        ` Run \`${gw} show\` after each edit to check it. Finish with one sentence on what changed, and the routine's file name on its own last line.\n\nRequest: ${text}`
+      const args = ['-p', brief, '--model', 'sonnet', '--safe-mode', '--max-turns', '40', '--max-budget-usd', '0.50', '--allowedTools', `Bash(${gw} *)`, '--output-format', 'json']
+      return new Promise((resolve) => {
+        let out = ''
+        let err = ''
+        const child: ChildProcess = spawn(claude, args, { cwd: project, stdio: ['ignore', 'pipe', 'pipe'] })
+        child.stdout?.on('data', (d) => { out += d })
+        child.stderr?.on('data', (d) => { err += d })
+        child.on('error', (e) => resolve({ ok: false, summary: e.message, usd: 0 }))
+        child.on('close', () => {
+          try {
+            const r = JSON.parse(out) as { is_error?: boolean; result?: string; total_cost_usd?: number }
+            const lines = (r.result ?? '').trim().split('\n')
+            const last = lines.at(-1)?.trim() ?? ''
+            const named = SAFE.test(last) && last.endsWith('.json')
+            resolve({ ok: !r.is_error, summary: (named ? lines.slice(0, -1) : lines).join('\n').trim(), ...(named ? { file: last } : {}), usd: r.total_cost_usd ?? 0 })
+          } catch { resolve({ ok: false, summary: tail(err) || tail(out) || 'the agent returned nothing', usd: 0 }) }
+        })
+      })
+    },
+  }
+}
+
+export const launcher: Launcher = createLauncher()

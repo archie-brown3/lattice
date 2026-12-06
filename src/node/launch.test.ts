@@ -1,0 +1,79 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createLauncher } from './launch.ts'
+
+const here = (p: string) => new URL(p, import.meta.url).pathname
+const fakeAgent = here('./fixtures/fake-agent.mjs')
+
+/** A temp project holding the example role and a routine whose only step asks a person, so a started run waits on the inbox. */
+function project() {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'gw-launch-')))
+  mkdirSync(path.join(dir, '.gw/roles'), { recursive: true })
+  mkdirSync(path.join(dir, '.gw/routines'), { recursive: true })
+  copyFileSync(here('../../.gw/roles/example.md'), path.join(dir, '.gw/roles/example.md'))
+  writeFileSync(path.join(dir, '.gw/routines/h.json'), JSON.stringify({
+    name: 'h', trigger: { kind: 'manual' },
+    blocks: [{ kind: 'step', id: 'ask', run: { kind: 'human', who: '@a', ask: 'ship it?' }, out: ['approved'] }],
+  }))
+  return dir
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+const gone = async (pid: number) => { for (let i = 0; i < 200 && alive(pid); i++) await new Promise((r) => setTimeout(r, 25)); return !alive(pid) }
+
+test('start resolves with the run id and leaves the run going', async () => {
+  const dir = project()
+  const launcher = createLauncher({ claudeBin: fakeAgent })
+  const { run } = await launcher.start(dir, 'h.json', { harness: 'claude' })
+  const runDir = path.join(dir, '.gw/runs', run)
+  assert.ok(existsSync(path.join(runDir, 'routine.json')))
+  const pid = Number(readFileSync(path.join(runDir, 'pid'), 'utf8'))
+  assert.ok(alive(pid), 'the run outlives start')
+  assert.deepEqual(launcher.stop(dir, run), { stopped: true })
+  assert.ok(await gone(pid))
+})
+
+test('start rejects with the reason when the routine does not load', async () => {
+  const dir = project()
+  await assert.rejects(createLauncher().start(dir, 'nope.json', { harness: 'claude' }), /nope\.json/)
+})
+
+test('stop on a dead pid reports not running', async () => {
+  const dir = project()
+  const dead = spawnSync('node', ['-e', '0'])
+  const run = 'r1'
+  mkdirSync(path.join(dir, '.gw/runs', run), { recursive: true })
+  writeFileSync(path.join(dir, '.gw/runs', run, 'pid'), String(dead.pid))
+  const launcher = createLauncher()
+  assert.deepEqual(launcher.stop(dir, run), { stopped: false, reason: 'not running' })
+  assert.deepEqual(launcher.stop(dir, 'no-such-run'), { stopped: false, reason: 'not running' })
+  assert.deepEqual(launcher.stop(dir, '../..'), { stopped: false, reason: 'not running' })
+})
+
+test('prompt passes only gw to the agent and returns its summary', async () => {
+  const dir = project()
+  const argvFile = path.join(dir, 'argv.json')
+  const bin = path.join(dir, 'fake-claude')
+  writeFileSync(bin, `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }))
+process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'Added a gate.\\nh.json', total_cost_usd: 0.12 }))
+`)
+  chmodSync(bin, 0o755)
+  const out = await createLauncher({ claudeBin: bin }).prompt(dir, 'add a gate', 'h.json')
+  assert.deepEqual(out, { ok: true, summary: 'Added a gate.', file: 'h.json', usd: 0.12 })
+  const { argv, cwd } = JSON.parse(readFileSync(argvFile, 'utf8'))
+  assert.equal(cwd, dir)
+  const flag = (f: string) => argv[argv.indexOf(f) + 1]
+  assert.ok(argv.includes('--safe-mode'))
+  assert.equal(flag('--allowedTools'), `Bash(node ${here('./gw.ts')} *)`)
+  assert.equal(flag('--model'), 'sonnet')
+  assert.equal(flag('--max-turns'), '40')
+  assert.equal(flag('--max-budget-usd'), '0.50')
+  assert.equal(flag('--output-format'), 'json')
+  const brief = argv[argv.indexOf('-p') + 1]
+  assert.match(brief, /add a gate/)
+  assert.match(brief, /\.gw\/routines\/h\.json/)
+})
