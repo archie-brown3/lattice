@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block, Routine, Step } from './model.ts'
-import { apply, ROUTINE, type Edit } from './edit.ts'
+import { apply, tryEdit, ROUTINE, type Edit } from './edit.ts'
 
 const step = (id: string, extra: Partial<Step> = {}): Step => ({ kind: 'step', id, run: { kind: 'agent', role: 'builder' }, ...extra })
 const until = { kind: 'iterations', n: 2 } as const
@@ -171,4 +171,16 @@ test('apply never mutates its input', () => {
   assert.deepEqual(block, step('x'), 'the block passed in is not changed or shared')
   const added = apply(r, { op: 'add', block }).blocks.at(-1)
   assert.notEqual(added, block)
+})
+
+test('tryEdit lists only the errors the edit introduced', () => {
+  const r = routine(step('a', { in: ['later.out'] }))
+  const branch = { kind: 'branch', id: 'br', on: 'a.k', cases: {} } as unknown as Block
+  const got = tryEdit(r, { op: 'add', block: branch })
+  assert.ok(got.issues.some((i) => i.rule === 'unknown-ref' && i.at === 'a'), 'the old error is still reported')
+  assert.deepEqual(got.introduced.map((i) => `${i.rule}:${i.at}`), ['not-yet:br'])
+  assert.equal(tree(got.routine.blocks), 'a br{}')
+  assert.deepEqual(tryEdit(r, { op: 'set', target: 'a', path: 'title', value: 'T' }).introduced, [], 'a harmless edit introduces nothing')
+  assert.deepEqual(tryEdit(r, { op: 'rm', id: 'a' }).introduced, [], 'removing the broken block introduces nothing')
+  refuses(() => tryEdit(r, { op: 'rm', id: 'nope' }), /no block "nope"/)
 })

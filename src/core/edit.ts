@@ -3,6 +3,7 @@
 // references resolve or the block is well formed: `validate` does that.
 
 import type { Block, Routine } from './model.ts'
+import { validate, type Issue } from './validate.ts'
 
 /** Where a new block goes. At most one of in, after and before; none means the end of the routine's blocks. */
 export type Place = { in?: string; branch?: number; after?: string; before?: string }
@@ -23,6 +24,15 @@ export function apply(r: Routine, e: Edit): Routine {
   else if (e.op === 'rm') rm(out, e.id)
   else throw new Error(`unknown edit "${(e as { op: string }).op}"; use add, wrap, set or rm`)
   return out
+}
+
+/** apply, then validate. introduced: errors present after the edit and not before, matched on rule, at and message. Throws what apply throws. */
+export function tryEdit(r: Routine, e: Edit): { routine: Routine; issues: Issue[]; introduced: Issue[] } {
+  const routine = apply(r, e)
+  const key = (i: Issue) => JSON.stringify([i.rule, i.at, i.message])
+  const had = new Set(validate(r).filter((i) => i.level === 'error').map(key))
+  const issues = validate(routine)
+  return { routine, issues, introduced: issues.filter((i) => i.level === 'error' && !had.has(key(i))) }
 }
 
 /** Every list of blocks a block holds: loop and map body, parallel branches, branch cases and else. */
