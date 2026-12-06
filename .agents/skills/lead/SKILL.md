@@ -53,7 +53,8 @@ design document is not a request to build.
   - the paths it may write, and the paths that other agents own
   - acceptance checks
   - "stop and report if the spec is ambiguous or contradicts the code"
-  - "no paid or live LLM calls without the Lead's go-ahead"
+  - "no paid or live LLM calls without the Lead's go-ahead" (the Lead may give it for a small Haiku
+    experiment; tests never call the real `claude`)
   - the skills to load first, by name, and a request to report which ones it loaded. Defaults:
     - plans: `superpowers:writing-plans`, `ponytail`, `brain`, `codebase-design`
     - core and `src/node` code: `mattpocock-skills:tdd`, `codebase-design`,
@@ -100,10 +101,12 @@ design document is not a request to build.
   plausible ones with a reason.
 - When a slice settles a question, update `CONTEXT.md` or add an ADR in the same commit, so the
   docs stay true.
+- **Push `main` to `origin` after each landed slice**, without asking (Archie, 2026-12-06).
+- **Small experiments on a tiny model (Haiku) need no sign-off** (Archie, 2026-12-06): smoke
+  runs and probes with a dollar budget of cents. The Lead runs them or tells an agent to.
 - **Ask Archie before you:**
-  - push to `origin`
   - delete or overwrite anyone's work
-  - spend real money on LLM runs beyond small smoke tests
+  - spend real money on LLM runs beyond small Haiku experiments
 
 ## Ending a session
 
