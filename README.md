@@ -1,12 +1,12 @@
-# Graph Wizard
+# Lattice
 
-Graph Wizard (working name) is an open-source framework for building agent loops, called routines. It has three parts:
+**OPEN-SOURCE AGENT ORCHESTRATION**
 
-- a visual editor that shows what each agent is doing and what it produced;
-- modular parts whose settings you edit in place;
-- a CLI so agents can create and edit routines themselves.
+*Compose. Execute. Observe.*
 
-This repository is the first prototype: the core routine model, a runner that drives real Claude Code sessions, a CLI, and an app to design, run and watch routines.
+Lattice is an open-source framework for building agent-powered workflows, loops and graph-based systems. It provides the building blocks to compose complex routines from individual agents, with built-in context management, memory and guardrails to keep execution controlled and reliable.
+
+Whether you're building a simple agent loop or a complex system of interconnected workflows, Lattice gives you the tools to design, run and observe them. It also includes ready-to-use templates to help you get started.
 
 ## Start here
 
