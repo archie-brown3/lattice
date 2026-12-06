@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
-import type { Routine, RunState, Verdict } from './core/model.ts'
+import type { Answer, Routine, RunState, Verdict } from './core/model.ts'
 import { run, type Attempt, type Executor, type RunEvent } from './core/run.ts'
 
 // A scripted world for the demo: two procedures to migrate, CI fails the first
@@ -16,12 +16,17 @@ export type Live = {
   log: string[]
   /** The latest attempt of each step, from the run log. */
   attempts: Record<string, Attempt>
+  pins: Record<string, { files: number; missing: string[]; changed: string[] }>
+  escalations: Record<string, { reason: string; answer?: Answer | null }>
   usd: number
   started: number
   finished?: string
 }
 
-export const fresh = (): Live => ({ states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {}, usd: 0, started: Date.now() })
+export const fresh = (): Live => ({
+  states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {},
+  pins: {}, escalations: {}, usd: 0, started: Date.now(),
+})
 
 export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'reset' }
 
@@ -36,10 +41,27 @@ export function reduce(s: Live, a: Action): Live {
       return { ...s, iterations: { ...s.iterations, [a.loop]: a.n }, verdicts, exits }
     }
     case 'verdict': return { ...s, verdicts: { ...s.verdicts, [a.at]: a.verdict }, feedback: { ...s.feedback, [a.at]: a.verdict.pass ? '' : a.verdict.detail } }
-    case 'exit': return { ...s, exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } }, states: { ...s.states, [a.at]: a.state === 'done' ? 'done' : a.state === 'limit' ? 'limit' : a.state === 'waiting' ? 'waiting' : 'failed' } }
+    case 'exit': return {
+      ...s,
+      exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } },
+      states: { ...s.states, [a.at]: a.state === 'done' ? 'done' : a.state === 'limit' ? 'limit' : a.state === 'waiting' ? 'waiting' : a.state === 'paused' ? 'paused' : 'failed' },
+    }
     case 'log': return { ...s, log: [...s.log, a.line].slice(-4) }
     case 'output': return { ...s, outputs: { ...s.outputs, [a.id]: a.output }, usd: s.usd + a.usd }
-    case 'pinned': case 'pin-changed': case 'escalation': case 'answer': return s // Task D shows these
+    case 'pinned': return { ...s, pins: { ...s.pins, [a.loop]: { files: a.files.length, missing: a.missing, changed: [] } } }
+    case 'pin-changed': {
+      const prev = s.pins[a.loop] ?? { files: 0, missing: [], changed: [] }
+      return { ...s, pins: { ...s.pins, [a.loop]: { ...prev, changed: a.changed } } }
+    }
+    case 'escalation': return {
+      ...s,
+      states: { ...s.states, [a.at]: 'waiting' },
+      escalations: { ...s.escalations, [a.at]: { reason: a.reason } },
+    }
+    case 'answer': {
+      const prev = s.escalations[a.at] ?? { reason: '' }
+      return { ...s, escalations: { ...s.escalations, [a.at]: { ...prev, answer: a.answer } } }
+    }
     case 'end': return { ...s, finished: a.state }
     case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
   }

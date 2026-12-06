@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { fresh, reduce } from './demo.ts'
 import { parseLog, toActions, type LogLine } from './live.ts'
 
 const at = '2026-12-06T10:00:00.000Z'
@@ -39,4 +40,28 @@ test('a torn last line is not read yet', () => {
 
 test('a page that is not a log (the dev server fallback) reads as no lines', () => {
   assert.deepEqual(parseLog('<!doctype html>\n<html></html>'), [])
+})
+
+test('guardrail events reach the canvas state', () => {
+  const gLines: LogLine[] = [
+    { seq: 0, at, event: { type: 'pinned', loop: 'fix', files: ['routine.json', 'tests/a.test.ts'], missing: ['nope/**'] } },
+    { seq: 1, at, event: { type: 'pin-changed', loop: 'fix', changed: ['tests/a.test.ts'] } },
+    { seq: 2, at, event: { type: 'escalation', at: 'work', reason: 'which db?', to: { person: 'owner' } } },
+    { seq: 3, at, event: { type: 'answer', at: 'work', answer: { decision: 'continue', note: 'sqlite', by: 'owner' } } },
+  ]
+  const live = toActions(gLines, -1).reduce(reduce, fresh())
+  assert.deepEqual(live.pins.fix, { files: 2, missing: ['nope/**'], changed: ['tests/a.test.ts'] })
+  assert.deepEqual(live.escalations.work, { reason: 'which db?', answer: { decision: 'continue', note: 'sqlite', by: 'owner' } })
+  assert.equal(live.states.work, 'waiting')
+})
+
+test('a paused exit leaves the loop paused, not failed, and end finishes the run paused', () => {
+  const pLines: LogLine[] = [
+    { seq: 0, at, event: { type: 'exit', at: 'fix', state: 'paused', reason: 'escalation unanswered' } },
+    { seq: 1, at, event: { type: 'end', state: 'paused' } },
+  ]
+  const live = toActions(pLines, -1).reduce(reduce, fresh())
+  assert.equal(live.states.fix, 'paused')
+  assert.equal(live.exits.fix.state, 'paused')
+  assert.equal(live.finished, 'paused')
 })

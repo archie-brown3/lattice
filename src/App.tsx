@@ -16,7 +16,10 @@ const nodeTypes = { step: StepNode, loop: LoopNode, exit: ExitNode }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
 function describeBlock(b: Block): { kind: string; meta: string; params: [string, string][] } {
-  if (b.kind === 'gate') return { kind: 'Gate', meta: describe(b.pass), params: [['Passes when', describe(b.pass)], ['On fail', b.onFail === 'stop' ? 'stop the run' : 'go round again']] }
+  if (b.kind === 'gate') {
+    const onFail = b.onFail === 'stop' ? 'stop the run' : typeof b.onFail === 'object' ? `escalate to ${'person' in b.onFail.to ? b.onFail.to.person : 'step' in b.onFail.to ? b.onFail.to.step : b.onFail.to.routine}` : 'go round again'
+    return { kind: 'Gate', meta: describe(b.pass), params: [['Passes when', describe(b.pass)], ['On fail', onFail]] }
+  }
   if (b.kind !== 'step') return { kind: b.kind, meta: '', params: [] }
   const r = b.run
   if (r.kind === 'agent') return {
@@ -74,6 +77,7 @@ function Canvas({ routine, source: demo }: { routine: Routine; source: Source })
           result: state === 'running' ? undefined : [attempt && `#${attempt.n} · $${attempt.usd.toFixed(2)}`, summary(live.outputs[b.id])].filter(Boolean).join(' · ') || undefined,
           highlighted: !!lit?.includes(b.id), toggle: toggle(b.id, expanded), onSize,
           approve: demo.waitingOn === b.id ? demo.approve : undefined,
+          escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
           stats: agent ? [['spent', `$${live.usd.toFixed(2)}`], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
         } satisfies StepData
@@ -84,7 +88,11 @@ function Canvas({ routine, source: demo }: { routine: Routine; source: Source })
         const rows: ExitRow[] = leaves(l.until).map((c) => {
           const cv = byLabel.get(describe(c))
           const authority = c.kind === 'judge' ? 'llm' : c.kind === 'approval' ? 'human' : c.kind === 'iterations' ? 'count' : 'deterministic'
-          return { label: describe(c), authority, status: cv ? (cv.pass ? 'pass' : 'fail') : 'pending', detail: cv?.detail, refs: refsOf(c) }
+          return {
+            label: describe(c), authority, status: cv ? (cv.pass ? 'pass' : 'fail') : 'pending', detail: cv?.detail, refs: refsOf(c),
+            inspects: cv?.inspects ?? (c.kind === 'judge' ? c.inspects : undefined),
+            citations: cv?.citations ? cv.citations.length : undefined,
+          }
         })
         const outcome = live.exits[l.id]
         const after = l.checkAfter ? find(routine, l.checkAfter) : undefined
@@ -104,6 +112,7 @@ function Canvas({ routine, source: demo }: { routine: Routine; source: Source })
           ...(l.limits.usd ? [{ label: 'Spend', value: `$${live.usd.toFixed(2)} of $${l.limits.usd}`, fill: live.usd / l.limits.usd }] : []),
           ...(l.limits.minutes ? [{ label: 'Time', value: `${clock(elapsed)} of ${l.limits.minutes}:00`, fill: elapsed / (l.limits.minutes * 60) }] : []),
         ],
+        pinned: live.pins[l.id],
         outcome: live.exits[l.id]?.state,
       } satisfies LoopData
     }
@@ -147,10 +156,10 @@ function Canvas({ routine, source: demo }: { routine: Routine; source: Source })
   }, [key, fonts]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const status = live.finished
-    ? (live.finished === 'done' ? (demo.runId ? 'Run finished' : 'Run finished, all items migrated') :`Run stopped: ${live.finished}`)
+    ? (live.finished === 'done' ? (demo.runId ? 'Run finished' : 'Run finished, all items migrated') : live.finished === 'paused' ? 'Paused' : `Run stopped: ${live.finished}`)
     : demo.waitingOn ? 'Waiting on your review'
     : `${demo.paused ? 'Paused' : 'Running'}, ${clock(elapsed)}`
-  const statusState = live.finished === 'done' ? 'done' : live.finished ? 'failed' : demo.waitingOn ? 'waiting' : demo.paused ? 'idle' : 'running'
+  const statusState = live.finished === 'done' ? 'done' : live.finished === 'paused' ? 'paused' : live.finished ? 'failed' : demo.waitingOn ? 'waiting' : demo.paused ? 'idle' : 'running'
   const warnings = issues.filter((i) => i.level === 'warning').length
   const errors = issues.length - warnings
 

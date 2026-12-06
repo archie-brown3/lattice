@@ -50,7 +50,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 [data-state='claimed'] .dot { background: var(--accent); }
 [data-state='verified'] .dot { background: var(--ok); }
 [data-state='limit'] .dot, [data-state='failed'] .dot { background: #ff6b6b; }
-[data-state='waiting'] .dot { background: var(--wait); }
+[data-state='waiting'] .dot, [data-state='paused'] .dot { background: var(--wait); }
 [data-state='done'] .dot { background: var(--ok); }
 
 /* Step node */
@@ -60,7 +60,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .step[data-state='idle'] { background: var(--s0); border-color: var(--line); }
 .step[data-state='idle'] .step-title { color: var(--t2); }
 .step[data-state='running'], .step[data-state='claimed'] { border-color: var(--accent); }
-.step[data-state='waiting'] { border-color: var(--wait); }
+.step[data-state='waiting'], .step[data-state='paused'] { border-color: var(--wait); }
 .step { cursor: pointer; }
 .step[data-open] { cursor: default; }
 .step-head { display: flex; align-items: center; gap: 10px; padding: 12px 10px 0 14px; }
@@ -73,7 +73,9 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .step-state { font-size: 12px; color: var(--t3); }
 [data-state='running'] .step-state, [data-state='claimed'] .step-state { color: var(--accent); }
 [data-state='verified'] .step-state { color: var(--ok); }
-[data-state='waiting'] .step-state { color: var(--wait); }
+[data-state='waiting'] .step-state, [data-state='paused'] .step-state { color: var(--wait); }
+.escalation { display: flex; flex-direction: column; gap: 3px; padding: 8px 14px 0 32px; font-size: 12px; color: var(--wait); }
+.escalation-answer { color: var(--t2); font-family: var(--mono); font-size: 11.5px; }
 .step-meta { padding: 2px 14px 0 32px; color: var(--t3); font-size: 12px; }
 .step-result { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 14px 0 32px; color: var(--t2); max-width: 100%; }
 .step-result code { font-size: 11.5px; color: var(--t2); background: var(--s3); padding: 2px 6px; border-radius: 4px; }
@@ -97,6 +99,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .exit { width: 268px; border: 1px dashed var(--line-2); border-radius: var(--r-node); background: var(--s0); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .exit[data-outcome='done'] { border-style: solid; border-color: rgb(166 221 91 / 0.45); }
 .exit[data-outcome='limit'], .exit[data-outcome='failed'] { border-style: solid; border-color: #ff6b6b; }
+.exit[data-outcome='paused'] { border-style: solid; border-color: var(--wait); }
 .exit-head { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--t2); font-weight: 500; }
 .exit-note { color: var(--t3); font-weight: 400; }
 .conditions { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
@@ -111,7 +114,10 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .feedback { margin: 0; font-size: 12px; color: var(--accent); }
 .outcome { margin: 0; font-size: 12px; color: var(--t2); }
 .loop[data-outcome='done'] { border-color: rgb(166 221 91 / 0.35); }
-.loop[data-outcome='limit'], .loop[data-outcome='failed'] { border-color: #ff6b6b; }
+.loop[data-outcome='limit'], .loop[data-outcome='failed'], .loop[data-flagged] { border-color: #ff6b6b; }
+.loop[data-outcome='paused'] { border-color: var(--wait); }
+.pin-alert { padding-left: 22px; font: 11.5px var(--mono); color: #ff6b6b; }
+.pin-missing { padding-left: 22px; font: 11.5px var(--mono); color: var(--accent); }
 
 /* Busy bar: pixels light up in a wave while a step runs */
 .pixels.busy span { animation: pulse 1.4s ease-in-out infinite; background: var(--s3); }

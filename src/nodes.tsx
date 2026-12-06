@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type MouseEvent } from 'react'
 import { Handle, Position, useViewport, type NodeProps, type Node } from '@xyflow/react'
-import type { Authority, RunState } from './core/model.ts'
+import type { Answer, Authority, Evidence, RunState } from './core/model.ts'
 
 type Sized = { onSize: (id: string, width: number, height: number) => void }
 
@@ -16,11 +16,15 @@ export type StepData = Sized & {
   highlighted: boolean
   toggle: () => void
   approve?: () => void
+  escalation?: { reason: string; answer?: Answer | null }
   log?: string[]
   stats?: [string, string][]
 }
 
-export type ExitRow = { label: string; authority: Authority; status: 'pass' | 'fail' | 'pending'; detail?: string; refs: string[] }
+export type ExitRow = {
+  label: string; authority: Authority; status: 'pass' | 'fail' | 'pending'; detail?: string; refs: string[]
+  inspects?: Evidence[]; citations?: number
+}
 export type ExitData = Sized & {
   id: string
   rows: ExitRow[]
@@ -35,6 +39,7 @@ export type LoopData = {
   title: string
   round: string
   meters: { label: string; value: string; fill: number }[]
+  pinned?: { files: number; missing: string[]; changed: string[] }
   outcome?: string
 }
 
@@ -101,6 +106,17 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
       </div>
       {!compact && <div className="step-meta">{data.kind} · {data.meta}</div>}
       {!compact && data.result && <div className="step-result"><code>{data.result}</code></div>}
+      {!compact && data.escalation && (
+        <div className="escalation" data-answered={data.escalation.answer !== undefined || undefined}>
+          <span>Escalated: {data.escalation.reason}</span>
+          {data.escalation.answer && (
+            <span className="escalation-answer">
+              {data.escalation.answer.by}: {data.escalation.answer.decision}{data.escalation.answer.note ? ` — ${data.escalation.answer.note}` : ''}
+            </span>
+          )}
+          {data.escalation.answer === null && <span className="escalation-answer">No answer (paused)</span>}
+        </div>
+      )}
       {!compact && busy && <div className="step-pad"><span className="pixels busy" aria-hidden="true">{Array.from({ length: 32 }, (_, i) => <span key={i} style={{ animationDelay: `${i * 45}ms` }} />)}</span></div>}
 
       {open && (
@@ -155,6 +171,11 @@ export function ExitNode({ data }: NodeProps<Node<ExitData>>) {
             <span className="cond">{r.label}</span>
             <span className="authority">{authorityLabel[r.authority]}</span>
             {!compact && r.refs.length > 0 && <span className="reads">reads {r.refs.join(', ')}</span>}
+            {!compact && r.inspects && r.inspects.length > 0 && (
+              <span className="reads">
+                inspects {r.inspects.join(', ')}{r.citations !== undefined ? ` · ${r.citations} citation${r.citations === 1 ? '' : 's'}` : ''}
+              </span>
+            )}
           </li>
         ))}
       </ul>
@@ -168,8 +189,9 @@ export function ExitNode({ data }: NodeProps<Node<ExitData>>) {
 
 export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
   const compact = useZoomedOut()
+  const pinChanged = (data.pinned?.changed.length ?? 0) > 0
   return (
-    <div className="loop" data-outcome={data.outcome}>
+    <div className="loop" data-outcome={data.outcome} data-flagged={pinChanged || undefined}>
       <Handle id="t" type="target" position={Position.Top} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="b" type="source" position={Position.Bottom} />
@@ -181,7 +203,14 @@ export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
           </svg>
           <span>{data.title}</span>
           <span className="loop-label">{data.round}</span>
+          {data.pinned && <span className="loop-label">{data.pinned.files} pinned</span>}
         </div>
+        {!compact && pinChanged && (
+          <div className="pin-alert">Pinned changed: {data.pinned!.changed.join(', ')}</div>
+        )}
+        {!compact && (data.pinned?.missing.length ?? 0) > 0 && (
+          <div className="pin-missing">Unmatched pin: {data.pinned!.missing.join(', ')}</div>
+        )}
         {!compact && data.meters.length > 0 && (
           <div className="loop-sub">
             {data.meters.map((m) => (
