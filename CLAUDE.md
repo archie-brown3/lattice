@@ -32,6 +32,7 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 3. **Phase 6 (Remaining blocks: `branch`, `map`, `call`, joins)** landing directly into the app and CLI.
 4. **In-app visual editing** on top of the shared pure `edit` engine.
 5. **Deferred:** Phase 3 (Memory / `--resume`), Phase 4 (Orchestration), Phase 5 (Self-improvement / proposals), and a persistent daemon for cloud/VPS execution (respected via the HTTP API boundary).
+6. **Guardrails backlog** (after a basic loop is proven with default agents; Archie, 2026-12-06): v1 sessions run with Archie's full Claude Code setup (CLAUDE.md, plugins, hooks, MCP) plus the role's skills, with no `--safe-mode`. Later: isolation as per-part switches (`--setting-sources project,local`, `--strict-mcp-config`, `claudeMdExcludes`; all checked to work on 2.1.337), and blocking MCP apps that act (Slack, Stripe, calendar, deploys) for unattended builder steps.
 
 ## Gotchas
 

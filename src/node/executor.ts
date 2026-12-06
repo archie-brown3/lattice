@@ -211,7 +211,8 @@ export function createExecutor(d: ExecutorDeps): Executor {
   async function assemble(kit: RoleKit, a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs'], dir: string, settings: 'isolated' | 'inherit') {
     const parts: { name: string; text: string }[] = [{ name: `role ${kit.name}`, text: kit.rules }]
     if (d.routine.global?.instructions) parts.push({ name: 'global instructions', text: d.routine.global.instructions })
-    // Under isolated (--safe-mode), Claude Code drops the repo's CLAUDE.md/AGENTS.md, so inject them as context sources.
+    // Injects the repo's CLAUDE.md/AGENTS.md under isolated. ponytail: Claude Code now loads them natively too (no safe mode),
+    // so claude sessions see them twice; drop this once the agy host is checked for native AGENTS.md loading.
     const gathered = [...(settings === 'isolated' ? repoDocs(d.repo) : []), ...(d.routine.global?.context?.sources ?? []), ...(a.context?.sources ?? [])]
     for (const src of gathered) parts.push({ name: describeSource(src), text: await read(src, outputs) })
 

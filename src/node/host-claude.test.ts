@@ -61,7 +61,7 @@ test('start passes the full flag set', async () => {
   assert.deepEqual(a, {
     '-p': 'do the work', '--output-format': 'stream-json', '--verbose': true, '--include-hook-events': true,
     '--append-system-prompt-file': spec.instructionsFile, '--dangerously-skip-permissions': true,
-    '--safe-mode': true, '--plugin-dir': '/tmp/plug',
+    '--plugin-dir': '/tmp/plug',
     '--session-id': a['--session-id'],
     '--model': 'haiku', '--effort': 'low', '--max-turns': '3', '--max-budget-usd': '0.1',
     '--json-schema': JSON.stringify(schema), '--tools': 'Read,Grep',
@@ -77,11 +77,11 @@ test('resume passes --resume and no --session-id', async () => {
   assert.equal(out.session, 'abc-123')
 })
 
-test('isolated passes safe mode and the plugin dir', async () => {
+test('isolated adds the role plugin to the full setup, without safe mode', async () => {
   const iso = setup('success', { pluginDir: '/tmp/role-plugin' })
   await start(iso.spec)
   const a = iso.argv()
-  assert.ok(a.includes('--safe-mode'))
+  assert.ok(!a.includes('--safe-mode'))
   assert.equal(pairs(a)['--plugin-dir'], '/tmp/role-plugin')
   assert.ok(!a.includes('--setting-sources'))
   assert.ok(!a.includes('project,local'))

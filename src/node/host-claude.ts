@@ -52,11 +52,9 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   } else {
     args.push('--dangerously-skip-permissions')
   }
-  // isolated: --safe-mode drops every user/repo customization (including CLAUDE.md); role skills enter via --plugin-dir.
-  if (spec.settings === 'isolated') {
-    args.push('--safe-mode')
-    if (spec.pluginDir) args.push('--plugin-dir', spec.pluginDir)
-  }
+  // isolated: the user's full Claude Code setup (CLAUDE.md, plugins, hooks, MCP) plus the role's skills via --plugin-dir.
+  // ponytail: no isolation for v1 (Archie, 2026-12-06); safe mode and per-part switches are on the guardrails backlog.
+  if (spec.settings === 'isolated' && spec.pluginDir) args.push('--plugin-dir', spec.pluginDir)
   const settingsObj: Record<string, unknown> = {}
   if (spec.hooks && Object.keys(spec.hooks).length > 0) settingsObj.hooks = spec.hooks
   if (spec.readonly?.deny.length) settingsObj.permissions = { deny: spec.readonly.deny }
