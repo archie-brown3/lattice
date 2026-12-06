@@ -46,6 +46,10 @@ _Avoid_: output (reserve for a step's named fields), response
 The outcome of evaluating a condition: pass or fail, who decided it, and why.
 _Avoid_: score, grade
 
+**Citation**:
+A quote a judge gives for its verdict, with the file or transcript it came from. The runner checks that the quote is there before the verdict counts.
+_Avoid_: evidence (reserve for what a judge inspects), source
+
 **Manifest**:
 The record of exactly what a step's session was given and loaded: its instructions, tools, skills, plugins and servers.
 _Avoid_: context dump
@@ -113,8 +117,12 @@ A cap on one step's session: agent turns, minutes or dollars.
 _Avoid_: limit (reserve for loops), quota
 
 **Pinned**:
-Fixed for the duration of a loop and checked at every exit of that loop. By default the routine, the loop's conditions, its limits and everything they read are pinned when it starts; the routine's author can change what is pinned.
+Fixed for the duration of a loop and checked at every exit of that loop. By default the routine's snapshot, the loop's conditions and its limits are pinned when it starts, along with the paths the author lists; the author adds paths, since what a command reads can't be seen.
 _Avoid_: locked, frozen, read-only
+
+**Snapshot**:
+The run's own copy of its routine and roles (with their skills and hooks), taken when the run starts. A run reads only its snapshot, so edits made during a run take effect from the next one.
+_Avoid_: freeze, cache
 
 **Escalation**:
 An agent or gate handing a decision it can't make to a person, another agent or a routine, with a fallback (pause, by default) if no one answers.
