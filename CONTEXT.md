@@ -1,0 +1,117 @@
+# Graph Wizard
+
+An outer harness: users compose loops of agent sessions from a small set of blocks, and Graph Wizard steers those sessions within guardrails while inner harnesses (Claude Code, Codex) do the work.
+
+## Routines
+
+**Routine**:
+A loop design: a nested tree of blocks, stored as a file, that Graph Wizard runs.
+_Avoid_: workflow, pipeline, graph (for the stored design)
+
+**Block**:
+One unit of a routine: a step, loop, gate, branch, parallel, map or call. Order inside a block is the edge between its children.
+_Avoid_: node (reserve for the canvas), stage
+
+**Condition**:
+An entity a loop or gate is judged against: tests, a check on an output, a judge, a turn count or an approval.
+_Avoid_: criterion, stop rule
+
+**Machinery**:
+The parts of Graph Wizard itself: blocks, conditions, limits, pinning, sessions, the runner, the run log, proposals, the CLI and the canvas.
+_Avoid_: engine, platform
+
+**Content**:
+The user's versioned material that drives the work: roles, rubrics, templates, the wiki and skills.
+_Avoid_: config, assets
+
+## Runs
+
+**Run**:
+One execution of a routine, from start to finish or pause, with its own id and folder.
+_Avoid_: job, execution, instance
+
+**Runner**:
+The part of Graph Wizard that walks a routine during a run, starts sessions, evaluates conditions and writes the run log.
+_Avoid_: engine, executor; never the inner harness
+
+**Run log**:
+The append-only record of everything that happened in a run. It is the run's checkpoint and the canvas's only source.
+_Avoid_: history, trace
+
+**Result**:
+What a step reports back, written to a file the runner names. The runner reads results, never terminal text.
+_Avoid_: output (reserve for a step's named fields), response
+
+**Verdict**:
+The outcome of evaluating a condition: pass or fail, who decided it, and why.
+_Avoid_: score, grade
+
+**Manifest**:
+The record of exactly what a step's session was given and loaded: its instructions, tools, skills, plugins and servers.
+_Avoid_: context dump
+
+## Agents
+
+**Inner harness**:
+The agent program a session runs in, such as Claude Code or Codex. Graph Wizard wraps it and never reimplements it.
+_Avoid_: runner, agent runtime
+
+**Role**:
+A reusable, named set of instructions an agent takes on for its part in a routine: operating rules, skills and hooks. Steps reference roles; a role can serve several steps and routines, so it says nothing about who it may message.
+_Avoid_: persona, agent type, AGENTS.md (the repo's own file, which Graph Wizard never edits)
+
+**Session**:
+One conversation with an inner harness, with a recorded id. A step's attempt runs in a session; a resumed attempt continues one.
+_Avoid_: agent (for the running thing), thread, chat
+
+**Session host**:
+Where a step's agent session runs: headless, as a background process, or later in a terminal multiplexer such as Herdr.
+_Avoid_: runner (the core component), backend, environment
+
+**Orchestrator**:
+A step whose agent controls other sessions in the run: it starts, messages, reads and hands off workers. Optional in any routine.
+_Avoid_: manager, conductor, supervisor
+
+**Worker**:
+A step declared in the routine whose sessions an orchestrator controls. The orchestrator decides when a worker runs and what it is told, never whether it exists.
+_Avoid_: sub-agent, spawned agent
+
+**Message channel**:
+A declared permission, set by the routine, for one step's agent to message another's. Hub (workers and orchestrator) and mesh (everyone) are presets.
+_Avoid_: link, connection
+
+## Memory between attempts
+
+**Attempt**:
+One try at a step. A loop's next iteration or a retry is a new attempt, which resumes the previous session or starts fresh with a handoff.
+_Avoid_: iteration (reserve for one pass of a loop's body), try
+
+**Handoff**:
+What one attempt of a step passes to the next when the next starts in a fresh session: the runner's facts (verdict, changed files, failing output) and the agent's own note, labelled as its claim.
+_Avoid_: summary (too general), memory (reserve for knowledge that outlives a run)
+
+**Handoff threshold**:
+The share of a session's context window at which the runner hands it off to a fresh session, whether or not an orchestrator is present.
+_Avoid_: context limit, compaction point
+
+## Guardrails
+
+**Limit**:
+A cap on a loop: iterations, minutes or dollars. Hitting one is flagged, never reported as done.
+_Avoid_: budget (reserve for a step's caps)
+
+**Budget**:
+A cap on one step's session: agent turns, minutes or dollars.
+_Avoid_: limit (reserve for loops), quota
+
+**Pinned**:
+Fixed for the duration of a loop and checked at every exit of that loop. By default the routine, the loop's conditions, its limits and everything they read are pinned when it starts; the routine's author can change what is pinned.
+_Avoid_: locked, frozen, read-only
+
+**Escalation**:
+An agent or gate handing a decision it can't make to a person, another agent or a routine, with a fallback (pause, by default) if no one answers.
+_Avoid_: alert, interrupt
+
+**Proposal**:
+A suggested change to a routine's building blocks or content (blocks, limits, conditions, instructions, rubrics, templates, a step's skills and hooks), carrying its evidence. It waits in a queue until approved by someone outside the routine it changes, and takes effect from the next run; a run in progress keeps the version it started with.
+_Avoid_: patch, suggestion, self-edit
