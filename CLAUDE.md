@@ -30,6 +30,8 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 - Node 26 runs `.ts` directly and `tsconfig` sets `erasableSyntaxOnly`: write types that erase (unions over enums, no namespaces or parameter properties).
 - `@xyflow/react` 13 differs from v12: use `useNodesState` and `useViewport`; nodes measure themselves; non-draggable nodes get `pointer-events: none`.
 - `claude -p` accepts `--append-system-prompt-file` and `--max-turns` though `--help` omits them.
+- `--setting-sources project,local` does not stop `~/.claude/CLAUDE.md` loading; `--safe-mode` drops every customization (both `CLAUDE.md` files included) and keeps the login. `--bare` also drops them but needs an API key.
+- Small Haiku experiments (cents) need no sign-off; tests never call the real `claude`.
 
 ## Working with Archie
 

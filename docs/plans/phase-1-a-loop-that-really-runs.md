@@ -2,7 +2,10 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo the Lead dispatches each task to an agent in Herdr. Agents never commit: the Lead reviews each task and commits it.
 
-**Status: In build.** Archie approved architecture v3 and asked for the build phase by phase on 2026-12-06; this plan covers phase 1. Tasks A to E landed 2026-12-06.
+**Status: Done, 2026-12-06.** Accepted on real Haiku runs (git-ignored, under `.gw/runs/`):
+- `2026-12-06T14-22-31-200Z-6a89` (smoke): two attempts, each with instructions, manifest, result and transcript; the loop stopped flagged at its iteration limit; the log ends `exit limit`, `end limit`; about $0.006.
+- `2026-12-06T14-33-11-589Z-3178` (isolation probe): watched live on the canvas with `?run=` mid-session, then at its end.
+- Finding: `isolated` (`--setting-sources project,local --strict-mcp-config`) does **not** keep the user's `~/.claude/CLAUDE.md` out; run `2026-12-06T14-33-40-748Z-4173` quoted a tool name only that file contains. `claude -p --safe-mode` drops both the user's and the repo's `CLAUDE.md` and keeps the login. Phase 2's isolation uses it.
 
 **Goal:** `gw run <routine.ts>` runs a routine whose agent steps are real headless Claude Code sessions. It writes a run folder, stays within its budgets and limits, and shows the run live on the canvas.
 
