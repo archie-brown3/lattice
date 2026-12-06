@@ -6,6 +6,7 @@ import { fetchRoutine, legacyBase, useRunLog } from './live.ts'
 import { effectMigration } from './core/examples.ts'
 import { validate } from './core/validate.ts'
 import type { Routine } from './core/model.ts'
+import Shell from './shell/Shell.tsx'
 
 /** The legacy header bar, now around the shared canvas, so the demo and `?run=` look as they always did. */
 function Legacy({ routine, source }: { routine: Routine; source: Source }) {
@@ -58,7 +59,10 @@ function RunLoader({ runId }: { runId: string }) {
   )
 }
 
+/** The shell is the app. `?demo` plays the scripted demo, and `?run=<id>` (with no `project`) opens that run from .gw/runs/ as it always did. */
 export default function App() {
-  const runId = new URLSearchParams(location.search).get('run')
-  return <ReactFlowProvider>{runId ? <RunLoader runId={runId} /> : <DemoCanvas />}</ReactFlowProvider>
+  const q = new URLSearchParams(location.search)
+  const runId = q.get('run')
+  const view = q.has('demo') ? <DemoCanvas /> : runId && !q.has('project') ? <RunLoader runId={runId} /> : <Shell />
+  return <ReactFlowProvider>{view}</ReactFlowProvider>
 }

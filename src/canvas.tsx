@@ -160,7 +160,7 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         className={phase === 'settled' ? 'settled' : phase === 'loading' ? 'loading' : undefined}
         nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange as never}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-        onNodeClick={(_, n) => onSelect?.(n.id)} onPaneClick={() => onSelect?.(null)}
+        onNodeClick={(_, n) => { if (find(routine, n.id)) onSelect?.(n.id) }} onPaneClick={() => onSelect?.(null)}
         minZoom={0.25} maxZoom={1.5}
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#34312d" />

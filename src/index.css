@@ -1,12 +1,12 @@
-/* Tokens: warm dark surfaces stepped by tint, one accent, two status hues used only as dots. */
+/* Tokens: graphite surfaces stepped by tint, one accent, two status hues used only as dots. */
 :root {
-  --s0: #131211; --s1: #1a1917; --s2: #211f1d; --s3: #292724;
-  --line: #2e2b28; --line-2: #3b3834;
-  --t1: #ece8e1; --t2: #aca69c; --t3: #8b857b;
+  --s0: #1b1c1e; --s1: #222326; --s2: #2a2b2e; --s3: #333438;
+  --line: #333438; --line-2: #404145; --line-3: #52545a;
+  --t1: #e6e7e9; --t2: #a4a6ab; --t3: #82858b;
   --accent: #f2662e; --accent-tint: rgb(242 102 46 / 0.12);
-  --ok: #a6dd5b; --wait: #8c9bff; --wait-tint: rgb(140 155 255 / 0.12);
-  --sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
-  --mono: 'Geist Mono', ui-monospace, monospace;
+  --ok: #a6dd5b; --wait: #8c9bff; --wait-tint: rgb(140 155 255 / 0.12); --bad: #ff6b6b;
+  --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   --r-input: 6px; --r-node: 10px; --r-loop: 14px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   color-scheme: dark;
@@ -19,7 +19,7 @@ b { font-weight: 500; color: var(--t1); }
 code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 .app { height: 100vh; display: flex; flex-direction: column; }
-.react-flow { flex: 1; background: var(--s0); }
+.react-flow { flex: 1; --xy-background-color: var(--s0); } /* xyflow's base.css sets its own dark grey; its variable is the one that wins */
 .react-flow__node { transition: opacity 240ms ease-out; }
 /* Positions animate only after the first layout, so later growth glides instead of the first paint flying in. */
 .settled .react-flow__node { transition: transform 320ms var(--ease), opacity 240ms ease-out; }
@@ -51,7 +51,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 [data-state='running'] .dot { background: var(--accent); }
 [data-state='claimed'] .dot { background: var(--accent); }
 [data-state='verified'] .dot { background: var(--ok); }
-[data-state='limit'] .dot, [data-state='failed'] .dot { background: #ff6b6b; }
+[data-state='limit'] .dot, [data-state='failed'] .dot { background: var(--bad); }
 [data-state='waiting'] .dot, [data-state='paused'] .dot { background: var(--wait); }
 [data-state='done'] .dot { background: var(--ok); }
 
@@ -69,7 +69,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .icon-btn { all: unset; flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--t3); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .icon-btn:hover { background: var(--s3); color: var(--t1); }
 .icon-btn svg { transition: transform 180ms var(--ease); }
-.step:hover:not([data-open]) { border-color: #4a4640; }
+.step:hover:not([data-open]) { border-color: var(--line-3); }
 .step[data-lit] { box-shadow: 0 0 0 2px var(--t1); }
 .step-title { font-size: 14px; font-weight: 500; letter-spacing: -0.005em; flex: 1; min-width: 0; }
 .step-state { font-size: 12px; color: var(--t3); }
@@ -88,7 +88,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .params dt { color: var(--t3); font-size: 12px; margin-bottom: 4px; }
 .params dd { margin: 0; }
 .params input { width: 100%; font-size: 12px; color: var(--t1); background: var(--s0); border: 1px solid var(--line-2); border-radius: var(--r-input); padding: 6px 8px; }
-.params input:hover { border-color: #4a4640; }
+.params input:hover { border-color: var(--line-3); }
 .live { background: var(--s0); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .stats { display: flex; gap: 16px; font-size: 11.5px; color: var(--t3); }
 .live ol { margin: 0; padding: 0; list-style: none; font: 12px/1.6 var(--mono); color: var(--t3); }
@@ -100,7 +100,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 /* Exit node: the entities a loop is judged against */
 .exit { width: 268px; border: 1px dashed var(--line-2); border-radius: var(--r-node); background: var(--s0); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .exit[data-outcome='done'] { border-style: solid; border-color: rgb(166 221 91 / 0.45); }
-.exit[data-outcome='limit'], .exit[data-outcome='failed'] { border-style: solid; border-color: #ff6b6b; }
+.exit[data-outcome='limit'], .exit[data-outcome='failed'] { border-style: solid; border-color: var(--bad); }
 .exit[data-outcome='paused'] { border-style: solid; border-color: var(--wait); }
 .exit-head { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--t2); font-weight: 500; }
 .exit-note { color: var(--t3); font-weight: 400; }
@@ -117,8 +117,8 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .outcome { margin: 0; font-size: 12px; color: var(--t2); }
 .loop[data-outcome='done'] { border-color: rgb(166 221 91 / 0.35); }
 .loop[data-outcome='paused'] { border-color: var(--wait); }
-.loop[data-outcome='limit'], .loop[data-outcome='failed'], .loop[data-flagged] { border-color: #ff6b6b; }
-.pin-alert { font: 11.5px var(--mono); color: #ff6b6b; }
+.loop[data-outcome='limit'], .loop[data-outcome='failed'], .loop[data-flagged] { border-color: var(--bad); }
+.pin-alert { font: 11.5px var(--mono); color: var(--bad); }
 .pin-missing { font: 11.5px var(--mono); color: var(--accent); }
 
 /* Busy bar: pixels light up in a wave while a step runs */
@@ -131,8 +131,8 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .pixels [data-on] { background: var(--t2); }
 
 /* Loop frames */
-.loop { width: 100%; height: 100%; border-radius: var(--r-loop); border: 1px solid var(--line-2); background: rgb(26 25 23 / 0.6); }
-.loop[data-inner] { background: rgb(33 31 29 / 0.55); border-style: dashed; }
+.loop { width: 100%; height: 100%; border-radius: var(--r-loop); border: 1px solid var(--line-2); background: rgb(34 35 38 / 0.6); }
+.loop[data-inner] { background: rgb(42 43 46 / 0.55); border-style: dashed; }
 .loop-head { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .loop-title { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; }
 .loop-title svg { color: var(--t3); }
@@ -144,6 +144,9 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .runs button { all: unset; min-width: 22px; height: 20px; text-align: center; border-radius: 6px; font: 11.5px/20px var(--mono); color: var(--t3); cursor: pointer; }
 .runs button[aria-selected='true'] { background: var(--s3); color: var(--t1); }
 .runs button[data-live]::after { content: ''; display: inline-block; width: 4px; height: 4px; border-radius: 1px; background: var(--accent); margin-left: 3px; vertical-align: 2px; }
+
+/* The canvas dots follow the theme (the component's own colour is an attribute, which this overrides). */
+.react-flow__background-pattern circle, .react-flow__background-pattern { fill: var(--line-2); }
 
 /* Edges */
 .react-flow__edge-path { stroke: var(--line-2); stroke-width: 1.25; }
