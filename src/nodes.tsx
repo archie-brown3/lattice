@@ -39,7 +39,7 @@ export type LoopData = {
 }
 
 const stateLabel: Record<RunState, string> = {
-  idle: 'Idle', running: 'Running', waiting: 'Needs you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit limit', failed: 'Failed',
+  idle: 'Idle', running: 'Running', waiting: 'Needs you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit limit', failed: 'Failed', paused: 'Paused',
 }
 const authorityLabel: Record<Authority, string> = { deterministic: 'test', llm: 'judge', human: 'person', count: 'count' }
 

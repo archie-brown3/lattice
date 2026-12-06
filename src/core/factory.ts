@@ -29,7 +29,6 @@ export type FactoryOptions = {
   checks: string[]
   /** Criteria for a separate, read-only reviewer in fresh context. */
   reviewCriteria?: string[]
-  reviewer?: string
   approver: string
   ship: string
   /** File that failures are written to and every build reads. */
@@ -41,12 +40,12 @@ export type FactoryOptions = {
 
 export function softwareFactory(o: FactoryOptions): Routine {
   const plan: Block[] = o.plan === 'none' || !o.plan ? [] : [
-    { kind: 'step', id: 'plan', title: 'Plan the change', run: { kind: 'agent', runner: o.builder.runner, skill: 'plan', readonly: true, context: 'fresh' }, in: ['intake.item'], out: ['spec'] },
-    ...(o.plan === 'full' ? [{ kind: 'gate' as const, id: 'plan-review', title: 'Approve the plan', pass: approval(o.approver, 'plan approved'), onFail: 'fail' as const }] : []),
+    { kind: 'step', id: 'plan', title: 'Plan the change', run: { kind: 'agent', role: 'plan', readonly: true, session: 'fresh' }, in: ['intake.item'], out: ['spec'] },
+    ...(o.plan === 'full' ? [{ kind: 'gate' as const, id: 'plan-review', title: 'Approve the plan', pass: approval(o.approver, 'plan approved'), onFail: 'stop' as const }] : []),
   ]
 
   const exit: Condition[] = o.checks.map((c) => tests(c))
-  if (o.reviewCriteria?.length) exit.push(judge(o.reviewCriteria, ['build.diff'], 0.8, 'reviewer approves the diff'))
+  if (o.reviewCriteria?.length) exit.push(judge(o.reviewCriteria, ['files'], ['build.diff'], 0.8, 'reviewer approves the diff'))
 
   return {
     name: o.name,
@@ -65,12 +64,12 @@ export function softwareFactory(o: FactoryOptions): Routine {
           until: all(...exit),
           limits: { iterations: o.maxRounds ?? 5 },
           body: [
-            { kind: 'step', id: 'build', title: 'Build the change', run: { ...o.builder, context: o.builder.context ?? 'carry' }, in: ['intake.item', ...(plan.length ? ['plan.spec'] : []), 'build-loop.feedback'], out: ['diff'] },
+            { kind: 'step', id: 'build', title: 'Build the change', run: { ...o.builder, session: o.builder.session ?? 'resume' }, in: ['intake.item', ...(plan.length ? ['plan.spec'] : []), 'build-loop.feedback'], out: ['diff'] },
           ],
         },
         { kind: 'gate', id: 'review', title: 'Review the change', pass: approval(o.approver, 'change approved'), onFail: 'retry' },
         { kind: 'step', id: 'ship', title: 'Ship it', run: { kind: 'command', command: o.ship }, in: ['build.diff'] },
-        ...(o.lessons ? [{ kind: 'step' as const, id: 'learn', title: 'Record what failed', run: { kind: 'agent' as const, runner: o.reviewer ?? o.builder.runner, skill: 'lessons', readonly: false }, in: ['build-loop.feedback'], out: [o.lessons] }] : []),
+        ...(o.lessons ? [{ kind: 'step' as const, id: 'learn', title: 'Record what failed', run: { kind: 'agent' as const, role: 'lessons' }, in: ['build-loop.feedback'], out: [o.lessons] }] : []),
       ],
     }],
   }

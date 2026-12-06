@@ -38,6 +38,7 @@ function reduce(s: Live, a: Action): Live {
     case 'log': return { ...s, log: [...s.log, a.line].slice(-4) }
     case 'output': return { ...s, outputs: { ...s.outputs, [a.id]: a.output }, usd: s.usd + a.usd }
     case 'done': return { ...s, finished: a.state }
+    case 'attempt': return s
   }
 }
 

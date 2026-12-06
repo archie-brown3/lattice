@@ -1,9 +1,12 @@
-import type { Block, Gate, Loop, Parallel, Routine, RunState, Step, Verdict } from './model.ts'
+import type { Block, Gate, Loop, Parallel, Result, Routine, RunState, Step, Verdict } from './model.ts'
 import { describe, evaluate, type Effects, type EvalContext } from './conditions.ts'
+
+/** One try at a step, as the executor reports it: its session, spend and the folder its files are in. */
+export type Attempt = { n: number; session?: string; usd: number; dir: string; ended: string; status?: Result['status'] }
 
 /** Everything a run may do to the outside world, injected so the runner stays pure and testable. */
 export type Executor = Effects & {
-  step: (step: Step, ctx: { iteration: number; outputs: EvalContext['outputs'] }) => Promise<{ output?: Record<string, unknown>; usd?: number }>
+  step: (step: Step, ctx: { iteration: number; outputs: EvalContext['outputs'] }) => Promise<{ output?: Record<string, unknown>; usd?: number; attempt?: Attempt }>
   /** Outputs awaiting human review, for backpressure. */
   open?: () => number
   now?: () => number
@@ -12,6 +15,7 @@ export type Executor = Effects & {
 export type RunEvent =
   | { type: 'iteration'; loop: string; n: number }
   | { type: 'step'; id: string; state: RunState }
+  | { type: 'attempt'; step: string; attempt: Attempt }
   | { type: 'verdict'; at: string; verdict: Verdict }
   | { type: 'exit'; at: string; state: 'done' | 'limit' | 'failed' | 'waiting'; reason: string }
 
@@ -58,6 +62,10 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
       case 'gate': return gate(b)
       case 'loop': return loop(b)
       case 'parallel': return parallel(b)
+      // Rejected by validate until the runner supports them.
+      case 'branch': case 'map': case 'call':
+        emit({ type: 'exit', at: b.id, state: 'failed', reason: `a ${b.kind} block cannot run yet` })
+        return 'failed'
     }
   }
 
@@ -65,6 +73,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     emit({ type: 'step', id: s.id, state: s.run.kind === 'human' ? 'waiting' : 'running' })
     try {
       const res = await exec.step(s, { iteration, outputs })
+      if (res.attempt) emit({ type: 'attempt', step: s.id, attempt: res.attempt })
       outputs[s.id] = res.output ?? {}
       usd += res.usd ?? 0
     } catch (e) {
@@ -83,18 +92,19 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     const v = await verdict(g.id, g.pass)
     emit({ type: 'step', id: g.id, state: v.pass ? 'done' : 'failed' })
     if (v.pass) return 'ok'
-    if (g.onFail === 'fail') { emit({ type: 'exit', at: g.id, state: 'failed', reason: v.detail }); return 'failed' }
+    if (g.onFail && g.onFail !== 'retry') { emit({ type: 'exit', at: g.id, state: 'failed', reason: v.detail }); return 'failed' }
     return 'retry'
   }
 
   async function loop(l: Loop): Promise<Signal> {
     const started = now()
+    const usdAtStart = usd
     const outer = iteration
     let result: Signal = 'limit'
     let reason = `hit its limit of ${l.limits.iterations} iterations without ${describe(l.until)}`
     for (let i = 1; i <= l.limits.iterations; i++) {
       if (l.limits.minutes !== undefined && now() - started >= l.limits.minutes * 60_000) { reason = `hit its ${l.limits.minutes}-minute limit`; break }
-      if (l.limits.usd !== undefined && usd >= l.limits.usd) { reason = `hit its $${l.limits.usd} spending limit`; break }
+      if (l.limits.usd !== undefined && usd - usdAtStart >= l.limits.usd) { reason = `hit its $${l.limits.usd} spending limit`; break }
       if (l.backpressure && (exec.open?.() ?? 0) >= l.backpressure.maxOpen) {
         emit({ type: 'exit', at: l.id, state: 'waiting', reason: `${l.backpressure.maxOpen} output(s) already await review` })
         iteration = outer

@@ -56,6 +56,10 @@ _Avoid_: context dump
 The agent program a session runs in, such as Claude Code or Codex. Graph Wizard wraps it and never reimplements it.
 _Avoid_: runner, agent runtime
 
+**Global layer**:
+Instructions and context a routine adds to every agent step after its role.
+_Avoid_: system prompt, preamble
+
 **Role**:
 A reusable, named set of instructions an agent takes on for its part in a routine: operating rules, skills and hooks. Steps reference roles; a role can serve several steps and routines, so it says nothing about who it may message.
 _Avoid_: persona, agent type, AGENTS.md (the repo's own file, which Graph Wizard never edits)
@@ -99,6 +103,10 @@ _Avoid_: context limit, compaction point
 **Limit**:
 A cap on a loop: iterations, minutes or dollars. Hitting one is flagged, never reported as done.
 _Avoid_: budget (reserve for a step's caps)
+
+**Cost ceiling**:
+The worst-case spend of a run, computed before it starts as the sum of every cap: each step's budget times the iterations that can reach it.
+_Avoid_: estimate, forecast
 
 **Budget**:
 A cap on one step's session: agent turns, minutes or dollars.

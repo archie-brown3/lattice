@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo the Lead dispatches each task to an agent in Herdr. Agents never commit: the Lead reviews each task and commits it.
 
-**Status: Draft, pending Archie's approval.** Archie approved architecture v3 and asked for the build phase by phase on 2026-12-06. This plan is the gate: no phase 1 code is written until it is approved.
+**Status: In build.** Archie approved architecture v3 and asked for the build phase by phase on 2026-12-06; this plan covers phase 1. Task A landed 2026-12-06.
 
 **Goal:** `gw run <routine.ts>` runs a routine whose agent steps are real headless Claude Code sessions. It writes a run folder, stays within its budgets and limits, and shows the run live on the canvas.
 

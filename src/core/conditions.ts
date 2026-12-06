@@ -1,10 +1,10 @@
-import type { Authority, Condition, Op, Verdict } from './model.ts'
+import type { Authority, Condition, Evidence, Op, Verdict } from './model.ts'
 
 // Constructors, so a routine reads like its intent: until: all(tests('pnpm test'), judge([...]))
 export const tests = (command: string, label?: string): Condition => ({ kind: 'tests', command, label })
 export const check = (ref: string, op: Op, value: number | string | boolean, label?: string): Condition => ({ kind: 'check', ref, op, value, label })
-export const judge = (criteria: string[], sees: string[], threshold = 0.8, label?: string): Condition => ({ kind: 'judge', criteria, sees, threshold, label })
-export const turns = (n: number, label?: string): Condition => ({ kind: 'turns', n, label })
+export const judge = (criteria: string[], inspects: Evidence[], sees?: string[], threshold = 0.8, label?: string): Condition => ({ kind: 'judge', criteria, inspects, sees, threshold, label })
+export const iterations = (n: number, label?: string): Condition => ({ kind: 'iterations', n, label })
 export const approval = (who: string, label?: string): Condition => ({ kind: 'approval', who, label })
 export const all = (...of: Condition[]): Condition => ({ kind: 'all', of })
 export const any = (...of: Condition[]): Condition => ({ kind: 'any', of })
@@ -57,15 +57,16 @@ async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
       return { pass: compare(v, c.op, c.value), authority: 'deterministic', detail: `${c.ref} is ${JSON.stringify(v)}, needs ${c.op} ${JSON.stringify(c.value)}` }
     }
     case 'judge': {
-      const seen = Object.fromEntries(c.sees.map((r) => [r, resolve(r, ctx.outputs)]))
-      if (Object.values(seen).every((v) => v === undefined)) {
+      const seen = Object.fromEntries((c.sees ?? []).map((r) => [r, resolve(r, ctx.outputs)]))
+      // Named outputs that are all missing mean nothing to judge; with none named, the judge inspects its evidence itself.
+      if (c.sees?.length && Object.values(seen).every((v) => v === undefined)) {
         return { pass: false, authority: 'llm', detail: 'insufficient evidence: nothing to judge yet' }
       }
       const { score, reason } = await ctx.effects.judge(c.criteria, seen)
       const t = c.threshold ?? 0.8
       return { pass: score >= t, authority: 'llm', detail: `judge scored ${score.toFixed(2)} (needs ${t}): ${reason}` }
     }
-    case 'turns':
+    case 'iterations':
       return { pass: ctx.iteration >= c.n, authority: 'count', detail: `iteration ${ctx.iteration} of ${c.n}` }
     case 'approval': {
       const ok = await ctx.effects.approve(c.who)
@@ -89,7 +90,7 @@ async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
 /** Order checks by what they spend: counts and comparisons, then commands, then models, then people. */
 function cost(c: Condition): number {
   switch (c.kind) {
-    case 'turns': case 'check': return 0
+    case 'iterations': case 'check': return 0
     case 'tests': return 1
     case 'judge': return 2
     case 'approval': return 3
@@ -106,7 +107,7 @@ function strongest(vs: Verdict[]): Authority {
 export function refsOf(c: Condition): string[] {
   switch (c.kind) {
     case 'check': return [c.ref.split('.')[0]]
-    case 'judge': return c.sees.map((r) => r.split('.')[0])
+    case 'judge': return (c.sees ?? []).map((r) => r.split('.')[0])
     case 'all': case 'any': return [...new Set(c.of.flatMap(refsOf))]
     default: return []
   }
@@ -119,7 +120,7 @@ export function describe(c: Condition): string {
     case 'tests': return `\`${c.command}\` passes`
     case 'check': return `${c.ref} ${c.op} ${JSON.stringify(c.value)}`
     case 'judge': return `judge: ${c.criteria.join('; ')}`
-    case 'turns': return `${c.n} iteration${c.n === 1 ? '' : 's'}`
+    case 'iterations': return `${c.n} iteration${c.n === 1 ? '' : 's'}`
     case 'approval': return `${c.who} approves`
     case 'all': return c.of.map(describe).join(' and ')
     case 'any': return c.of.map(describe).join(' or ')

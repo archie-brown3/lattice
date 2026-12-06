@@ -18,12 +18,12 @@ const issues = validate(routine)
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
 function describeBlock(b: Block): { kind: string; meta: string; params: [string, string][] } {
-  if (b.kind === 'gate') return { kind: 'Gate', meta: describe(b.pass), params: [['Passes when', describe(b.pass)], ['On fail', b.onFail === 'fail' ? 'stop the run' : 'go round again']] }
+  if (b.kind === 'gate') return { kind: 'Gate', meta: describe(b.pass), params: [['Passes when', describe(b.pass)], ['On fail', b.onFail === 'stop' ? 'stop the run' : 'go round again']] }
   if (b.kind !== 'step') return { kind: b.kind, meta: '', params: [] }
   const r = b.run
   if (r.kind === 'agent') return {
-    kind: 'Agent', meta: [r.runner, r.skill].filter(Boolean).join(' · '),
-    params: [['Runner', r.runner], ['Skill', r.skill ?? ''], ['Context', r.context ?? 'fresh'], ['Budget', r.budget?.usd ? `$${r.budget.usd}` : 'none'], ['Max turns', String(r.budget?.turns ?? '')], ['Reads', (b.in ?? []).join(', ')]],
+    kind: 'Agent', meta: r.role,
+    params: [['Role', r.role], ['Session', r.session ?? 'fresh'], ['Budget', r.budget?.usd ? `$${r.budget.usd}` : 'none'], ['Max turns', String(r.budget?.turns ?? '')], ['Reads', (b.in ?? []).join(', ')]],
   }
   if (r.kind === 'command') return { kind: 'Command', meta: 'deterministic', params: [['Command', r.command], ['Outputs', (b.out ?? []).join(', ')]] }
   return { kind: 'Person', meta: r.who, params: [['Who', r.who], ['Asks', r.ask]] }
@@ -80,7 +80,7 @@ function Canvas() {
         const byLabel = new Map((v?.children ?? (v ? [v] : [])).map((c) => [c.label, c]))
         const rows: ExitRow[] = leaves(l.until).map((c) => {
           const cv = byLabel.get(describe(c))
-          const authority = c.kind === 'judge' ? 'llm' : c.kind === 'approval' ? 'human' : c.kind === 'turns' ? 'count' : 'deterministic'
+          const authority = c.kind === 'judge' ? 'llm' : c.kind === 'approval' ? 'human' : c.kind === 'iterations' ? 'count' : 'deterministic'
           return { label: describe(c), authority, status: cv ? (cv.pass ? 'pass' : 'fail') : 'pending', detail: cv?.detail, refs: refsOf(c) }
         })
         const outcome = live.exits[l.id]

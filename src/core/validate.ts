@@ -17,7 +17,10 @@ export function validate(r: Routine): Issue[] {
   // Ids are unique, and a reference may only point at a step that runs earlier.
   const seen = new Set<string>()
   const before = new Map<string, Set<string>>()
+  // Ids name folders in a run, so they may never climb out of it.
+  const safe = (id: string) => /^[A-Za-z0-9][\w.-]*$/.test(id) && !id.includes('..')
   for (const { block } of walk(r.blocks)) {
+    if (!safe(block.id)) err(block.id, 'id-format', `"${block.id}" must be letters, digits, '.', '_' or '-', start with a letter or digit, and hold no '..'`)
     if (seen.has(block.id)) err(block.id, 'unique-id', `"${block.id}" is used twice`)
     before.set(block.id, new Set(seen))
     seen.add(block.id)
@@ -27,6 +30,18 @@ export function validate(r: Routine): Issue[] {
     // A loop's exit may read anything inside its own body, since it is checked after the body runs.
     const ok = before.get(at)?.has(id) || inside.some((b) => [...walk([b])].some((w) => w.block.id === id))
     if (!ok) err(at, 'unknown-ref', `"${ref}" does not name a step that runs before this point`)
+  }
+
+  // Typed in full, run in stages: what the runner cannot do yet is an error naming the phase it arrives in.
+  const notYet = (at: string, what: string, phase: number) => err(at, 'not-yet', `${what} arrives in phase ${phase}`)
+  if (r.escalation) notYet(r.name, 'a routine escalation target', 2)
+  if (r.channels) notYet(r.name, 'message channels', 4)
+  for (const { block: b } of walk(r.blocks)) {
+    if (b.kind === 'branch' || b.kind === 'map' || b.kind === 'call') notYet(b.id, `a ${b.kind} block`, 6)
+    if (b.kind === 'parallel' && b.join && b.join !== 'all') notYet(b.id, "a join other than 'all'", 6)
+    if (b.kind === 'gate' && typeof b.onFail === 'object') notYet(b.id, 'a gate that escalates', 2)
+    if (b.kind === 'loop' && b.pin) notYet(b.id, 'extra pinned paths', 2)
+    if (b.kind === 'step' && b.run.kind === 'agent' && b.run.workers) notYet(b.id, 'an orchestrator with workers', 4)
   }
 
   for (const { block } of walk(r.blocks)) {
@@ -73,7 +88,7 @@ export function validate(r: Routine): Issue[] {
     if (ls.every((x) => x.kind === 'judge')) {
       warn(at, 'judge-only', 'an LLM judge is the only exit; pair it with a test, a check or an approval')
     }
-    if (hasAgent && ls.every((x) => x.kind === 'turns')) {
+    if (hasAgent && ls.every((x) => x.kind === 'iterations')) {
       warn(at, 'count-only', 'this loop stops on a count, not an outcome; its result is never verified')
     }
   }

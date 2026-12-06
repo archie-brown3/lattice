@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test src/core/*.test.ts"
+    "test": "node --test \"src/**/*.test.ts\"",
+    "gw": "node src/node/gw.ts"
   },
   "dependencies": {
     "@xyflow/react": "^13.0.3",

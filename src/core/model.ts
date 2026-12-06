@@ -1,113 +1,158 @@
-// The routine model: what a routine file holds. Plain, serialisable data, so the
-// canvas, the CLI and agents all read and write the same thing.
-//
-// A routine is a structured program, not a free graph: four block types nest,
-// and order inside a block is the edge.
+// src/core/model.ts for v3: the whole vocabulary, typed up front.
+// Phase 1 runs step, loop, gate and parallel (join 'all'); the validator
+// rejects the rest with "arrives in phase N" until the runner supports them.
 
 export type Routine = {
   name: string
   trigger: Trigger
+  /** The global layer: added to every agent step after its role. */
+  global?: { instructions?: string; context?: Context }
+  /** Who may message whom. Belongs to the routine, not the role. Default 'hub'. */
+  channels?: 'hub' | 'mesh' | [from: string, to: string][]
+  /** Where an escalation goes when its block names no target. */
+  escalation?: Escalation
   blocks: Block[]
 }
 
 export type Trigger =
   | { kind: 'manual' }
   | { kind: 'cron'; schedule: string }
-  | { kind: 'event'; source: string; filter?: string } // tracker issue, PR comment, webhook, incident
+  | { kind: 'event'; source: string; filter?: string }
 
-export type Block = Step | Loop | Gate | Parallel
+export type Block = Step | Loop | Gate | Branch | Parallel | MapBlock | Call
+type Base = { id: string; title?: string }
 
-/** Does one thing: an agent works, a command runs, or a person acts. */
-export type Step = {
+// ── step ──────────────────────────────────────────────────────────
+export type Step = Base & {
   kind: 'step'
-  id: string
-  title?: string
   run: AgentRun | CommandRun | HumanRun
   /** Outputs of earlier steps this step reads, as "stepId" or "stepId.field". */
   in?: string[]
-  /** Named outputs other steps and conditions can refer to. */
+  /** Named fields of its result that other blocks may read. */
   out?: string[]
 }
 
 export type AgentRun = {
   kind: 'agent'
-  runner: string // claude-code, codex, pi, opencode
-  skill?: string
+  /** A role file in .gw/roles/: operating rules, skills, hooks. */
+  role: string
   prompt?: string
   model?: string
-  /** Fresh context per iteration, or carry the previous one. */
-  context?: 'fresh' | 'carry'
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  /** Sources beyond the role, within a token budget. */
+  context?: Context
+  /** Next attempt: fresh with a handoff (default) or resume the session. */
+  session?: 'fresh' | 'resume'
+  budget?: Budget
+  /** 'isolated' (default) loads only what the role declares. */
+  settings?: 'isolated' | 'inherit'
+  /** Read-only agents report; their work is never "claimed". */
   readonly?: boolean
-  budget?: { usd?: number; turns?: number }
+  /** Makes this step an orchestrator over these declared steps (ADR 0001). */
+  workers?: string[]
 }
 export type CommandRun = { kind: 'command'; command: string }
 export type HumanRun = { kind: 'human'; who: string; ask: string }
 
-/** Repeats its body until a condition holds, within hard limits. */
-export type Loop = {
+export type Context = { sources: Source[]; maxTokens?: number }
+export type Source =
+  | { kind: 'file'; path: string }
+  | { kind: 'output'; ref: string }
+  | { kind: 'command'; command: string }
+
+/** Caps on one step's session. */
+export type Budget = { turns?: number; usd?: number; minutes?: number }
+
+// ── loop ──────────────────────────────────────────────────────────
+export type Loop = Base & {
   kind: 'loop'
-  id: string
-  title?: string
   body: Block[]
-  /** The exit: an entity the loop is judged against, never the agent's own say-so. */
   until: Condition
   /** Check the exit right after this step instead of at the end of the body. */
   checkAfter?: string
   limits: Limits
-  /** What hitting a limit means. Default: stop and flag it, never a silent finish. */
   onLimit?: 'flag' | 'fail'
-  /** Flow control: stop starting iterations while this many outputs await review. */
+  /** Extra paths to pin. The routine, `until`, `limits` and every file they read are always pinned. */
+  pin?: string[]
   backpressure?: { maxOpen: number }
 }
+/** Caps on a loop. Hitting one is flagged, never reported as done. */
+export type Limits = { iterations: number; minutes?: number; usd?: number }
 
-export type Limits = {
-  iterations: number
-  minutes?: number
-  usd?: number
-}
-
-/** Checks a condition mid-flow. Failing ends the current iteration (the return edge) or fails the run. */
-export type Gate = {
+// ── gate ──────────────────────────────────────────────────────────
+export type Gate = Base & {
   kind: 'gate'
-  id: string
-  title?: string
   pass: Condition
-  onFail?: 'retry' | 'fail'
+  onFail?: 'retry' | 'stop' | Escalation
 }
 
-export type Parallel = {
-  kind: 'parallel'
-  id: string
-  title?: string
-  branches: Block[][]
-  join?: 'all' | 'any'
+// ── branch ────────────────────────────────────────────────────────
+export type Branch = Base & {
+  kind: 'branch'
+  /** A condition (cases 'pass' | 'fail') or a ref to a value (cases are its values). */
+  on: Condition | string
+  cases: Record<string, Block[]>
+  else?: Block[]
 }
 
-// Conditions are entities a loop or gate is judged against. Each one points at
-// other parts of the routine (a step's output, a command, a reviewer), which is
-// what lets the canvas draw a loop's exit as links to the things it depends on.
+// ── parallel and map ──────────────────────────────────────────────
+export type Parallel = Base & { kind: 'parallel'; branches: Block[][]; join?: Join }
+
+export type MapBlock = Base & {
+  kind: 'map'
+  /** Ref to a list produced at run time. */
+  over: string
+  /** Name each item is bound to inside the body. */
+  as: string
+  body: Block[]
+  /** Hard cap on items, so the cost ceiling is computable before the run. */
+  max: number
+  concurrency?: number
+  join?: Join
+}
+
+export type Join = 'all' | 'any' | 'first' | { best: Condition }
+
+// ── call ──────────────────────────────────────────────────────────
+export type Call = Base & {
+  kind: 'call'
+  /** Another routine file; its cost ceiling is added to this one's. */
+  routine: string
+  with?: Record<string, string>
+}
+
+// ── conditions and verdicts ───────────────────────────────────────
 export type Condition =
   | { kind: 'tests'; command: string; label?: string }
   | { kind: 'check'; ref: string; op: Op; value: number | string | boolean; label?: string }
-  | { kind: 'judge'; criteria: string[]; sees: string[]; threshold?: number; model?: string; label?: string }
-  | { kind: 'turns'; n: number; label?: string }
+  | { kind: 'judge'; criteria: string[]; inspects: Evidence[]; sees?: string[]; threshold?: number; role?: string; model?: string; label?: string }
+  | { kind: 'iterations'; n: number; label?: string }
   | { kind: 'approval'; who: string; label?: string }
   | { kind: 'all'; of: Condition[]; label?: string }
   | { kind: 'any'; of: Condition[]; label?: string }
 
+export type Evidence = 'transcript' | 'files' | 'app'
 export type Op = '==' | '!=' | '<' | '<=' | '>' | '>='
-
-/** Who decided a verdict. Deterministic beats LLM beats nothing; human approval is its own kind. */
 export type Authority = 'deterministic' | 'llm' | 'human' | 'count'
+export type Verdict = { label?: string; pass: boolean; authority: Authority; detail: string; children?: Verdict[] }
 
-export type Verdict = {
-  /** The condition this verdict is for, as `describe` words it. */
-  label?: string
-  pass: boolean
-  authority: Authority
-  detail: string
-  children?: Verdict[]
+// ── escalation ────────────────────────────────────────────────────
+export type Escalation = {
+  to: { person: string } | { step: string } | { routine: string }
+  /** If no one answers. Default 'pause'. */
+  fallback?: 'pause' | 'stop'
 }
 
-/** Every state a step, loop or run can be in, shared by the canvas, CLI output and the inbox. */
-export type RunState = 'idle' | 'running' | 'waiting' | 'claimed' | 'verified' | 'done' | 'limit' | 'failed'
+// ── what a step writes back (result.json) ─────────────────────────
+export type Result = {
+  status: 'done' | 'blocked' | 'escalate'
+  summary: string
+  /** The fields named in the step's `out`. */
+  outputs?: Record<string, unknown>
+  escalate?: { reason: string; to?: Escalation['to'] }
+}
+
+// ── roles (a markdown file with frontmatter, parsed to this) ──────
+export type Role = { name: string; rules: string; skills?: string[]; hooks?: string[] }
+
+export type RunState = 'idle' | 'running' | 'waiting' | 'claimed' | 'verified' | 'done' | 'limit' | 'failed' | 'paused'

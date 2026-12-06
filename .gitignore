@@ -23,5 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
+# Graph Wizard run folders
+.gw/runs/
+
 # Local tool caches
 .impeccable

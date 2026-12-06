@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Routine, Step } from './model.ts'
-import { all, approval, check, evaluate, judge, tests, turns, type Effects } from './conditions.ts'
+import { all, approval, check, evaluate, iterations, judge, tests, type Effects } from './conditions.ts'
 import { validate } from './validate.ts'
 import { run, type Executor, type RunEvent } from './run.ts'
 import { effectMigration, featureFactory } from './examples.ts'
@@ -12,7 +12,7 @@ const effects = (over: Partial<Effects> = {}): Effects => ({
   approve: async () => true,
   ...over,
 })
-const agent = (id: string, extra: Partial<Step> = {}): Step => ({ kind: 'step', id, run: { kind: 'agent', runner: 'claude-code' }, ...extra })
+const agent = (id: string, extra: Partial<Step> = {}): Step => ({ kind: 'step', id, run: { kind: 'agent', role: 'builder' }, ...extra })
 const rules = (r: Routine) => validate(r).map((i) => `${i.level}:${i.rule}:${i.at}`)
 
 test('the shipped examples have no errors', () => {
@@ -38,18 +38,18 @@ test('references must name an earlier step, and ids are unique', () => {
 })
 
 test('factory principles show up as warnings', () => {
-  const loop = (until: ReturnType<typeof turns>, body: Step[] = [agent('a')]): Routine =>
+  const loop = (until: ReturnType<typeof iterations>, body: Step[] = [agent('a')]): Routine =>
     ({ name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', body, until, limits: { iterations: 3 } }] })
-  assert.ok(rules(loop(judge(['good'], ['a']))).includes('warning:judge-only:l'))
-  assert.ok(rules(loop(turns(3))).includes('warning:count-only:l'))
-  assert.ok(rules(loop(turns(3))).includes('warning:back-pressure:l'))
+  assert.ok(rules(loop(judge(['good'], ['files'], ['a']))).includes('warning:judge-only:l'))
+  assert.ok(rules(loop(iterations(3))).includes('warning:count-only:l'))
+  assert.ok(rules(loop(iterations(3))).includes('warning:back-pressure:l'))
   assert.ok(rules(loop(all(tests('t'), approval('@me')))).includes('warning:flow-control:l'))
-  assert.ok(!rules(loop(all(tests('t'), judge(['good'], ['a'])))).some((r) => r.startsWith('warning')))
+  assert.ok(!rules(loop(all(tests('t'), judge(['good'], ['files'], ['a'])))).some((r) => r.startsWith('warning')))
 })
 
 test('all() checks the cheapest authority first and stops at the first failure', async () => {
   let judged = false
-  const v = await evaluate(all(judge(['good'], ['a']), tests('pnpm test')), {
+  const v = await evaluate(all(judge(['good'], ['files'], ['a']), tests('pnpm test')), {
     iteration: 1, outputs: { a: { diff: 'x' } },
     effects: effects({ command: async () => ({ code: 1, output: '' }), judge: async () => { judged = true; return { score: 1, reason: '' } } }),
   })
@@ -59,7 +59,7 @@ test('all() checks the cheapest authority first and stops at the first failure',
 })
 
 test('a judge with nothing to look at reports insufficient evidence', async () => {
-  const v = await evaluate(judge(['good'], ['a.diff']), { iteration: 1, outputs: {}, effects: effects() })
+  const v = await evaluate(judge(['good'], ['files'], ['a.diff']), { iteration: 1, outputs: {}, effects: effects() })
   assert.equal(v.pass, false)
   assert.match(v.detail, /insufficient evidence/)
 })
@@ -113,16 +113,16 @@ test('hitting a limit is flagged, not reported as done', async () => {
 test('a judge alone never verifies an agent: its work stays claimed', async () => {
   const w = world()
   const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [
-    { kind: 'loop', id: 'fix', body: [agent('build')], until: judge(['good'], ['build.diff']), limits: { iterations: 2 } },
+    { kind: 'loop', id: 'fix', body: [agent('build')], until: judge(['good'], ['files'], ['build.diff']), limits: { iterations: 2 } },
   ] }
   await run(r, w.exec, w.emit)
   assert.ok(!w.events.some((e) => e.type === 'step' && e.state === 'verified'))
 })
 
-test('turns stops after a set number of iterations', async () => {
+test('iterations stops after a set number of iterations', async () => {
   const w = world()
   const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [
-    { kind: 'loop', id: 'l', body: [agent('build')], until: turns(3), limits: { iterations: 10 } },
+    { kind: 'loop', id: 'l', body: [agent('build')], until: iterations(3), limits: { iterations: 10 } },
   ] }
   assert.equal((await run(r, w.exec, w.emit)).state, 'done')
   assert.equal(w.events.filter((e) => e.type === 'iteration').length, 3)
@@ -169,4 +169,58 @@ test('the migration example runs end to end with a scripted world', async () => 
   const res = await run(effectMigration, exec, (e) => events.push(e))
   assert.equal(res.state, 'done')
   assert.ok(events.some((e) => e.type === 'exit' && e.at === 'loop-main' && e.state === 'done'))
+})
+
+test('blocks phase 1 cannot run are rejected with their phase', () => {
+  const r = {
+    name: 'r', trigger: { kind: 'manual' },
+    escalation: { to: { person: '@me' } },
+    channels: 'mesh',
+    blocks: [
+      { kind: 'branch', id: 'br', on: tests('t'), cases: { pass: [] } },
+      { kind: 'map', id: 'mp', over: 'x', as: 'item', body: [], max: 3 },
+      { kind: 'call', id: 'cl', routine: 'other.ts' },
+      { kind: 'parallel', id: 'pa', branches: [[agent('a1')]], join: 'any' },
+      { kind: 'gate', id: 'ga', pass: tests('t'), onFail: { to: { person: '@me' } } },
+      { kind: 'loop', id: 'lo', body: [agent('a2', { run: { kind: 'agent', role: 'lead', workers: ['a1'] } })], until: tests('t'), limits: { iterations: 2 }, pin: ['x.md'] },
+    ],
+  } as unknown as Routine
+  const issues = validate(r).filter((i) => i.rule === 'not-yet')
+  const phase = (at: string) => issues.filter((i) => i.at === at).map((i) => i.message.match(/arrives in phase (\d)/)?.[1])
+  for (const id of ['br', 'mp', 'cl', 'pa']) assert.deepEqual(phase(id), ['6'], id)
+  for (const id of ['ga', 'lo']) assert.deepEqual(phase(id), ['2'], id)
+  assert.deepEqual(phase('a2'), ['4'])
+  assert.deepEqual(phase('r').sort(), ['2', '4'])
+  assert.ok(issues.every((i) => i.level === 'error'))
+})
+
+test('ids must be safe folder names', () => {
+  const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [agent('a/b'), agent('..'), agent('a..b'), agent('build-1')] }
+  const got = rules(r).filter((x) => x.includes(':id-format:'))
+  assert.deepEqual(got, ['error:id-format:a/b', 'error:id-format:..', 'error:id-format:a..b'])
+})
+
+test('a loop usd limit counts only spend since the loop started', async () => {
+  const ran: string[] = []
+  const exec: Executor = {
+    ...effects({ command: async () => ({ code: 1, output: '' }) }),
+    step: async (s) => { ran.push(s.id); return { output: {}, usd: s.id === 'big' ? 5 : 0.6 } },
+  }
+  const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [
+    agent('big'),
+    { kind: 'loop', id: 'fix', body: [agent('build')], until: tests('t'), limits: { iterations: 2, usd: 1 } },
+  ] }
+  const res = await run(r, exec)
+  assert.equal(res.state, 'limit')
+  assert.deepEqual(ran, ['big', 'build', 'build'], 'the loop spends its own $1, not the $5 spent before it')
+})
+
+test('an attempt the executor reports is logged between running and claimed', async () => {
+  const events: RunEvent[] = []
+  const attempt = { n: 1, session: 's-1', usd: 0.2, dir: 'build/1', ended: '2026-12-06T00:00:00Z', status: 'done' as const }
+  const exec: Executor = { ...effects(), step: async () => ({ output: {}, usd: 0.2, attempt }) }
+  await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, exec, (e) => events.push(e))
+  const forBuild = events.flatMap((e) => (e.type === 'step' && e.id === 'build' ? [e.state] : e.type === 'attempt' && e.step === 'build' ? ['attempt'] : []))
+  assert.deepEqual(forBuild, ['running', 'attempt', 'claimed'])
+  assert.deepEqual(events.find((e) => e.type === 'attempt'), { type: 'attempt', step: 'build', attempt })
 })
