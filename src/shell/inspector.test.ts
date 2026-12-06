@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Gate, Step } from '../core/model.ts'
 import { fresh } from '../demo.ts'
-import { inspect, loadedOf } from './inspect.ts'
+import { inspect, loadedOf, money, shapeErrors } from './inspect.ts'
 
 const agent: Step = { kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder', model: 'haiku', budget: { usd: 0.1, turns: 3 }, prompt: 'Write notes.md' }, in: ['plan'], out: ['file'] }
 const gate: Gate = { kind: 'gate', id: 'review', pass: { kind: 'tests', command: 'npm test' } }
@@ -30,7 +30,7 @@ test('details list the definition fields', () => {
   const rows = Object.fromEntries(inspect(agent).details)
   assert.equal(rows.Role, 'builder')
   assert.equal(rows.Model, 'haiku')
-  assert.equal(rows.Budget, '$0.1, 3 turns')
+  assert.equal(rows.Budget, '$0.10, 3 turns')
   assert.equal(rows.Prompt, 'Write notes.md')
   assert.equal(rows.Reads, 'plan')
   assert.equal(rows.Writes, 'file')
@@ -49,4 +49,18 @@ test('the manifest\'s loaded block is read defensively', () => {
   assert.deepEqual(loadedOf({ loaded: { model: 'm', tools: ['Bash'], plugins: [{ name: 'p' }] } }), { model: 'm', tools: ['Bash'], plugins: ['p'] })
   assert.equal(loadedOf(undefined), undefined)
   assert.equal(loadedOf({ loaded: 3 }), undefined)
+})
+
+test('money always has two decimals', () => {
+  const rows = Object.fromEntries(inspect({ ...agent, run: { ...agent.run, budget: { usd: 0.1 } } as Step['run'] }).details)
+  assert.equal(rows.Budget, '$0.10')
+  assert.equal(money(0.4), '$0.40')
+  assert.equal(money(5), '$5.00')
+})
+
+test('shape errors are the issues that keep a routine off the canvas', () => {
+  const shape = { level: 'error' as const, at: 'routine', rule: 'shape', message: 'routine: blocks must be an array of blocks' }
+  const other = { level: 'error' as const, at: 'x', rule: 'unknown-ref', message: 'x' }
+  assert.deepEqual(shapeErrors([other, shape]), [shape])
+  assert.deepEqual(shapeErrors([other]), [])
 })

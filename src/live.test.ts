@@ -2,9 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fresh, reduce } from './demo.ts'
-import { callHref, joinId, toGraph } from './graph.ts'
+import { callHref, joinId, roundLabel, toGraph } from './graph.ts'
 import type { Routine } from './core/model.ts'
-import { follow, legacyBase, parseLog, toActions, type LogLine } from './live.ts'
+import { follow, legacyBase, markWaiting, parseLog, runStatus, toActions, type LogLine } from './live.ts'
 
 const at = '2026-12-06T10:00:00.000Z'
 const attempt = { n: 2, session: 's1', usd: 0.42, dir: 'work/2', ended: at }
@@ -178,4 +178,35 @@ test('a called run links inside the project when the page is in one, else by run
   assert.equal(callHref('?project=p1&view=runs&run=parent&node=release', 'child 2'), '?project=p1&view=runs&run=child%202')
   assert.equal(callHref('?run=parent', 'child'), '?run=child')
   assert.equal(callHref('', 'child'), '?run=child')
+})
+
+test('when a run ends, a step still running reads cancelled: the log ended without it finishing', () => {
+  let s = fresh()
+  for (const a of [{ type: 'step', id: 'a', state: 'verified' }, { type: 'step', id: 'b', state: 'running' }, { type: 'step', id: 'c', state: 'waiting' }, { type: 'end', state: 'failed' }] as const) s = reduce(s, a)
+  assert.deepEqual(s.states, { a: 'verified', b: 'cancelled', c: 'waiting' })
+})
+
+test('a run stopped from the app reads Stopped, not "Run stopped: failed"', () => {
+  let s = fresh()
+  s = reduce(s, { type: 'exit', at: 'loop', state: 'failed', reason: 'stopped from the app' })
+  s = reduce(s, { type: 'end', state: 'failed' })
+  assert.deepEqual(runStatus(s, { runId: 'r' }, 5), { text: 'Stopped', state: 'idle' })
+  const failed = reduce(reduce(fresh(), { type: 'exit', at: 'loop', state: 'failed', reason: 'tests failed' }), { type: 'end', state: 'failed' })
+  assert.equal(runStatus(failed, { runId: 'r' }, 5).text, 'Run stopped: failed')
+})
+
+test('a gate with an open approval question shows waiting, and the run says it is waiting', () => {
+  const live = reduce(fresh(), { type: 'step', id: 'gate', state: 'running' })
+  assert.equal(markWaiting(live, 'gate').states.gate, 'waiting')
+  assert.equal(markWaiting(live, undefined), live)
+  const done = reduce(fresh(), { type: 'step', id: 'gate', state: 'done' })
+  assert.equal(markWaiting(done, 'gate').states.gate, 'done') // only a running block waits
+  assert.deepEqual(runStatus(live, { runId: 'r', waitingOn: 'gate' }, 30), { text: 'Waiting on your review', state: 'waiting' })
+})
+
+test('a loop whose exit held says so in its header', () => {
+  assert.equal(roundLabel(undefined, 3), 'up to 3 rounds')
+  assert.equal(roundLabel(1, 3), 'round 1 of 3')
+  assert.equal(roundLabel(1, 3, 'done'), 'Done · round 1 of 3')
+  assert.equal(roundLabel(3, 3, 'limit'), 'Hit limit · round 3 of 3')
 })

@@ -3,6 +3,9 @@ import type { Block, RunState, Verdict } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import { describe } from '../core/conditions.ts'
+import { money } from '../graph.ts'
+
+export { money }
 
 export type Inspection = {
   summary: { kind: string; title: string; state?: RunState; line?: string }
@@ -10,7 +13,8 @@ export type Inspection = {
   engineering: { attempts: { n: number; usd?: number; ended?: string; session?: string }[]; issues: Issue[] }
 }
 
-const money = (usd: number) => `$${usd}`
+/** The issues that mean the routine is not a routine at all, so the canvas must not try to draw it. */
+export const shapeErrors = (issues: Issue[]) => issues.filter((i) => i.level === 'error' && i.rule === 'shape')
 const who = (to: Record<string, string>) => Object.values(to)[0] ?? ''
 
 /** A verdict in words. Only a deterministic or human pass is "verified"; a model's pass and a count are not, and say so. */

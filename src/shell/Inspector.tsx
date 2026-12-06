@@ -4,7 +4,7 @@ import type { Block } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import { api } from './client.ts'
-import { inspect, loadedOf } from './inspect.ts'
+import { inspect, loadedOf, money } from './inspect.ts'
 
 const WORD = { idle: 'Not started', running: 'Running', waiting: 'Waiting on you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit its limit', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled' } as const
 
@@ -60,7 +60,7 @@ function Attempts({ step, attempts, project, run }: { step: string; attempts: Re
             <button className="attempt" aria-expanded={n === a.n} disabled={!run} onClick={() => setN(n === a.n ? undefined : a.n)}>
               <span className="mono">#{a.n}</span>
               <span className="grow">{a.ended ?? ''}</span>
-              <span className="mono">{a.usd === undefined ? '' : `$${a.usd.toFixed(4)}`}</span>
+              <span className="mono" title={a.usd === undefined ? undefined : `$${a.usd.toFixed(4)}`}>{a.usd === undefined ? '' : money(a.usd)}</span>
             </button>
             {n === a.n && run && <AttemptView project={project} run={run} step={step} n={a.n} session={a.session} />}
           </li>

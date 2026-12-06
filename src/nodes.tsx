@@ -127,10 +127,10 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
       {open && (
         <div className="step-body">
           <dl className="params">
-            {data.params.map(([k, v]) => (
+            {data.params.filter(([, v]) => v !== '').map(([k, v]) => (
               <div key={k}>
                 <dt>{k}</dt>
-                <dd><input className="nodrag" defaultValue={v} aria-label={k} /></dd>
+                <dd>{v}</dd>
               </div>
             ))}
           </dl>

@@ -9,7 +9,9 @@ const target = (to: Extract<QuestionItem, { kind: 'escalation' }>['to']) => 'per
  * The strip under a run's toolbar: the first open question, with a count when there are more.
  * `moved` changes whenever the run's log moves on; after a reply the strip says "Sent" until then.
  */
-export function Questions({ project, run, live, moved, onChange }: { project: string; run: string; live: boolean; moved: string; onChange: () => void }) {
+export function Questions({ project, run, live, moved, onChange, onOpen }: {
+  project: string; run: string; live: boolean; moved: string; onChange: () => void; onOpen?: (at: string | undefined) => void
+}) {
   const [items, setItems] = useState<QuestionItem[]>([])
   const [sent, setSent] = useState<{ id: string; at: string }>()
   const [note, setNote] = useState('')
@@ -32,6 +34,13 @@ export function Questions({ project, run, live, moved, onChange }: { project: st
 
   const shown = sent && sent.at === moved ? undefined : items[0]
   const waiting = sent && sent.at === moved
+  const openRef = useRef(onOpen)
+  useEffect(() => { openRef.current = onOpen })
+  const openAt = live ? shown?.at : undefined
+  useEffect(() => {
+    openRef.current?.(openAt)
+    return () => openRef.current?.(undefined)
+  }, [openAt])
   if (!shown && !waiting) return null
   const q = shown
   const reply = async (r: Parameters<typeof api.answer>[2]) => {

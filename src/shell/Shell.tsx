@@ -1,12 +1,13 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { RunSummary } from '../api-types.ts'
-import { Canvas, runStatus } from '../canvas.tsx'
+import { Canvas } from '../canvas.tsx'
 import { find } from '../core/walk.ts'
 import { fresh, type Live } from '../demo.ts'
-import { fetchRoutine, useRunLog } from '../live.ts'
+import { fetchRoutine, markWaiting, runStatus, useRunLog } from '../live.ts'
 import type { Routine, RunState } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
-import { api, runBase, useRoute, type Route } from './client.ts'
+import { api, firstOpenable, runBase, useRoute, type Route } from './client.ts'
+import { shapeErrors } from './inspect.ts'
 import { Inspector } from './Inspector.tsx'
 import { PromptBar } from './PromptBar.tsx'
 import { Questions } from './Questions.tsx'
@@ -76,7 +77,7 @@ export default function Shell() {
   const routines = usePoll(project && `routines:${project}`, () => api.routines(project!), SLOW_MS)
   const runs = usePoll(project && `runs:${project}`, () => api.runs(project!), (d) => (d?.some((r) => LIVE.has(r.status)) ? LIVE_MS : SLOW_MS))
 
-  const file = route.routine ?? routines.data?.[0]?.file
+  const file = route.routine ?? firstOpenable(routines.data)?.file
   const nav = (next: Partial<Route>) => go({ project, routine: undefined, run: undefined, node: undefined, view: 'design', ...next })
 
   /** The prompt bar finished: reload the list, and open the routine it named. */
@@ -120,11 +121,13 @@ function DesignView({ project, file, selected, onSelect, onStarted, onEdited }: 
   const detail = usePoll(`${project}/${file}`, () => api.routine(project, file), 5000)
   const d = detail.data
   const [live] = useState(fresh) // a routine at rest: every block idle
+  const badShape = d ? shapeErrors(d.issues) : []
   return (
     <>
       <DesignBar name={d?.routine?.name ?? d?.name ?? file} detail={d} onStart={async (harness) => onStarted((await api.start(project, file, harness)).run)} />
       {!d ? <Note mono={!!detail.error} bad={!!detail.error}>{detail.error ?? 'Loading…'}</Note>
         : d.loadError ? <Note mono bad>{d.loadError}</Note>
+        : badShape.length > 0 ? <Note mono bad>{d.issues.map((i) => `${i.level} [${i.rule}] ${i.message}`).join('\n')}</Note>
         : d.routine ? <div className="stage"><Boundary key={revision(d.routine)}><Canvas key={`${file}:${revision(d.routine)}`} routine={d.routine} source={{ live }} selected={selected} onSelect={onSelect} /></Boundary>
           <Panel routine={d.routine} id={selected} live={live} issues={d.issues} project={project} onClose={() => onSelect(null)} /></div>
         : null}
@@ -137,7 +140,9 @@ function RunView({ project, run, summary, selected, onSelect, onChanged }: {
   project: string; run: string; summary?: RunSummary; selected?: string; onSelect: (id: string | null) => void; onChanged: () => void
 }) {
   const base = runBase(project, run)
-  const live = useRunLog(base)
+  const rawLive = useRunLog(base)
+  const [waitingOn, setWaitingOn] = useState<string>()
+  const live = markWaiting(rawLive, waitingOn)
   const [found, setFound] = useState<{ routine: Routine } | { error: string }>()
   useEffect(() => {
     fetchRoutine(base).then(
@@ -148,10 +153,10 @@ function RunView({ project, run, summary, selected, onSelect, onChanged }: {
   }, [base, run])
   const now = useNow(1000)
 
-  const source = { live, runId: run }
+  const running = summary ? LIVE.has(summary.status) : !live.finished
+  const source = { live, runId: run, waitingOn: running ? waitingOn : undefined }
   const stopped = summary?.status === 'stopped' && !live.finished // its process died without ending the log
   const status: { text: string; state: RunState } = stopped ? { text: 'Stopped', state: 'idle' } : runStatus(live, source, Math.max(0, ((summary?.ended ? Date.parse(summary.ended) : now) - (summary ? Date.parse(summary.started) : live.started)) / 1000))
-  const running = summary ? LIVE.has(summary.status) : !live.finished
   const name = summary?.routine ?? (found && 'routine' in found ? found.routine.name : run)
 
   return (
@@ -159,7 +164,7 @@ function RunView({ project, run, summary, selected, onSelect, onChanged }: {
       <RunBar routine={name} runId={run} status={status} live={running} onStop={async () => {
         try { const r = await api.stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
       }} />
-      <Questions project={project} run={run} live={running} moved={JSON.stringify([live.states, live.finished, Object.keys(live.verdicts), live.usd])} onChange={onChanged} />
+      <Questions project={project} run={run} live={running} moved={JSON.stringify([rawLive.states, rawLive.finished, Object.keys(rawLive.verdicts), rawLive.usd])} onChange={onChanged} onOpen={setWaitingOn} />
       {!found ? <Note>Loading run…</Note>
         : 'error' in found ? <Note mono bad>{found.error}</Note>
         : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ProjectSummary, RoutineSummary, RunStatus, RunSummary } from '../api-types.ts'
-import { ago, type Route } from './client.ts'
+import { money } from '../graph.ts'
+import { ago, stem, type Route } from './client.ts'
 
 const WORD: Record<RunStatus, string> = {
   running: 'Running', 'waiting-on-you': 'Needs you', done: 'Done', limit: 'Hit its limit', failed: 'Failed', waiting: 'Waiting', paused: 'Paused', stopped: 'Stopped',
@@ -51,8 +52,8 @@ export function Sidebar(p: Props) {
               <ul>
                 {p.routines?.map((r) => (
                   <li key={r.file} className="row">
-                    <button className="row-main" aria-current={!inRuns && r.file === p.route.routine ? 'true' : undefined} onClick={() => p.onRoutine(r.file)} title={r.file}>
-                      <span className="row-name">{r.name}</span>
+                    <button className="row-main" aria-current={!inRuns && r.file === p.route.routine ? 'true' : undefined} onClick={() => p.onRoutine(r.file)} title={r.name}>
+                      <span className="row-name">{stem(r.file)}</span>
                       {/* A .ts routine lists with no errors until it is opened, so a count is only ever shown, never a clean bill. */}
                       {r.errors > 0 && <span className="tag bad">{r.errors} error{r.errors > 1 ? 's' : ''}</span>}
                       <span className="tag mono">{r.file.endsWith('.ts') ? 'ts' : 'json'}</span>
@@ -75,7 +76,7 @@ export function Sidebar(p: Props) {
                     <button className="row-main run" aria-current={inRuns && r.id === p.route.run ? 'true' : undefined} onClick={() => p.onRun(r.id)} data-state={DOT[r.status]}>
                       <span className="run-top"><span className="dot" aria-hidden="true" /><span className="row-name">{r.routine}</span></span>
                       <span className="run-meta">
-                        {r.status === 'waiting-on-you' || r.questions > 0 ? <span className="needs">Needs you{r.questions > 1 ? ` (${r.questions})` : ''}</span> : WORD[r.status]} · {ago(r.started)} · ${r.usd.toFixed(2)}
+                        {r.status === 'waiting-on-you' || r.questions > 0 ? <span className="needs">Needs you{r.questions > 1 ? ` (${r.questions})` : ''}</span> : WORD[r.status]} · {ago(r.started)} · {money(r.usd)}
                       </span>
                     </button>
                   </li>

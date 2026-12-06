@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, api, parseRoute, routeSearch, runBase } from './client.ts'
+import { ago, api, firstOpenable, parseRoute, routeSearch, runBase, stem } from './client.ts'
 
 test('useRoute reads and writes the search params', () => {
   assert.deepEqual(parseRoute(''), { view: 'design' })
@@ -54,4 +54,16 @@ test('ago says how long ago in coarse units', () => {
   assert.equal(ago(at(7200), now), '2h ago')
   assert.equal(ago(at(3 * 86400), now), '3d ago')
   assert.equal(ago('not a date', now), '')
+})
+
+test('routines list by file name without the extension', () => {
+  assert.equal(stem('fix-the-tests.json'), 'fix-the-tests')
+  assert.equal(stem('a.b.ts'), 'a.b')
+})
+
+test('a project opens on the first routine that loads and has no errors, else the first', () => {
+  const r = (file: string, errors = 0, loadError?: string) => ({ file, name: file, editable: true, errors, warnings: 0, ...(loadError ? { loadError } : {}) })
+  assert.equal(firstOpenable([r('a.json', 0, 'bad json'), r('b.json', 2), r('c.json')])?.file, 'c.json')
+  assert.equal(firstOpenable([r('a.json', 1), r('b.json', 2)])?.file, 'a.json')
+  assert.equal(firstOpenable([]), undefined)
 })

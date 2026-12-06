@@ -1,6 +1,6 @@
 import { useEffect, useReducer } from 'react'
 import { fresh, reduce, type Action, type Live } from './demo.ts'
-import type { Routine } from './core/model.ts'
+import type { Routine, RunState } from './core/model.ts'
 import type { RunEvent } from './core/run.ts'
 
 // The canvas on a real run: it only reads the run's files (.gw/runs/<id>/) and
@@ -59,4 +59,28 @@ export function useRunLog(base: string): Live {
   const [live, dispatch] = useReducer(reduce, undefined, fresh)
   useEffect(() => follow(base, dispatch), [base])
   return live
+}
+
+export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+
+/** Marks a running block as waiting when an open question sits at it; finished blocks keep their state. */
+export function markWaiting(live: Live, at?: string | null): Live {
+  if (!at || live.states[at] !== 'running') return live
+  return { ...live, states: { ...live.states, [at]: 'waiting' } }
+}
+
+/** The header's status words and state, shared by the app shell's toolbar and the legacy header. */
+export function runStatus(
+  live: Live,
+  source: { runId?: string; paused?: boolean; waitingOn?: string | null },
+  elapsedSeconds: number,
+): { text: string; state: RunState } {
+  const stoppedByUser = live.finished === 'stopped' || (live.finished === 'failed' && Object.values(live.exits).some((e) => e.reason === 'stopped from the app'))
+  if (stoppedByUser) return { text: 'Stopped', state: 'idle' }
+  const text = live.finished
+    ? (live.finished === 'done' ? (source.runId ? 'Run finished' : 'Run finished, all items migrated') : live.finished === 'paused' ? 'Paused' : `Run stopped: ${live.finished}`)
+    : source.waitingOn ? 'Waiting on your review'
+    : `${source.paused ? 'Paused' : 'Running'}, ${clock(elapsedSeconds)}`
+  const state: RunState = live.finished === 'done' ? 'done' : live.finished === 'paused' ? 'paused' : live.finished ? 'failed' : source.waitingOn ? 'waiting' : source.paused ? 'idle' : 'running'
+  return { text, state }
 }

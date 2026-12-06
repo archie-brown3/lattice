@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlow, Background, BackgroundVariant, useNodesState, useReactFlow, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
 import { ExitNode, JoinNode, LoopNode, StepNode, type ExitData, type ExitRow, type JoinData, type LoopData, type StepData } from './nodes'
-import { callHref, exitId, joinId, toGraph } from './graph.ts'
+import { callHref, exitId, joinId, money, roundLabel, toGraph } from './graph.ts'
+import { clock } from './live.ts'
 import { edgeAxis, layout } from './layout.ts'
 import type { Live } from './demo.ts'
 import { describe, leaves, refsOf } from './core/conditions.ts'
@@ -11,7 +12,6 @@ import type { Block, Join, Routine, RunState } from './core/model.ts'
 
 const none: Record<string, boolean> = {}
 const nodeTypes = { step: StepNode, loop: LoopNode, exit: ExitNode, join: JoinNode }
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
 const joinLabel = (j?: Join) => (typeof j === 'object' ? `best by ${describe(j.best)}` : j ?? 'all')
 
@@ -30,7 +30,7 @@ function describeBlock(b: Block): { kind: string; meta: string; params: [string,
   const r = b.run
   if (r.kind === 'agent') return {
     kind: 'Agent', meta: r.role,
-    params: [['Role', r.role], ['Session', r.session ?? 'fresh'], ['Budget', r.budget?.usd ? `$${r.budget.usd}` : 'none'], ['Max turns', String(r.budget?.turns ?? '')], ['Reads', (b.in ?? []).join(', ')]],
+    params: [['Role', r.role], ['Session', r.session ?? 'fresh'], ['Budget', r.budget?.usd ? money(r.budget.usd) : 'none'], ['Max turns', String(r.budget?.turns ?? '')], ['Reads', (b.in ?? []).join(', ')]],
   }
   if (r.kind === 'command') return { kind: 'Command', meta: 'deterministic', params: [['Command', r.command], ['Outputs', (b.out ?? []).join(', ')]] }
   return { kind: 'Person', meta: r.who, params: [['Who', r.who], ['Asks', r.ask]] }
@@ -84,13 +84,13 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         const child = live.calls[b.id]
         d[b.id] = {
           id: b.id, title: b.title ?? b.id, ...info, state, expanded,
-          result: state === 'running' ? undefined : [attempt && `#${attempt.n} · $${attempt.usd.toFixed(2)}`, summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
+          result: state === 'running' ? undefined : [attempt && `#${attempt.n} · ${money(attempt.usd)}`, summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
           link: child ? { href: callHref(location.search, child), text: `run ${child}` } : undefined,
           highlighted: !!lit?.includes(b.id), toggle: toggle(b.id, expanded), onSize,
           approve: demo.waitingOn === b.id ? demo.approve : undefined,
           escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
-          stats: agent ? [['spent', `$${live.usd.toFixed(2)}`], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
+          stats: agent ? [['spent', money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
         } satisfies StepData
       } else if (n.kind === 'join' && n.block && (n.block.kind === 'parallel' || n.block.kind === 'map')) {
         const b = n.block
@@ -127,9 +127,9 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
       const n = live.iterations[l.id]
       d[l.id] = {
         title: l.title ?? l.id,
-        round: n ? `round ${n} of ${l.limits.iterations}` : `up to ${l.limits.iterations} rounds`,
+        round: roundLabel(n, l.limits.iterations, live.exits[l.id]?.state),
         meters: [
-          ...(l.limits.usd ? [{ label: 'Spend', value: `$${live.usd.toFixed(2)} of $${l.limits.usd}`, fill: live.usd / l.limits.usd }] : []),
+          ...(l.limits.usd ? [{ label: 'Spend', value: `${money(live.usd)} of ${money(l.limits.usd)}`, fill: live.usd / l.limits.usd }] : []),
           ...(l.limits.minutes ? [{ label: 'Time', value: `${clock(elapsed)} of ${l.limits.minutes}:00`, fill: elapsed / (l.limits.minutes * 60) }] : []),
         ],
         pinned: live.pins[l.id],
@@ -198,14 +198,4 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#34312d" />
       </ReactFlow>
   )
-}
-
-/** The header's status words and state, so the app shell's toolbar shows the same thing the legacy header does. */
-export function runStatus(live: Live, source: Source, elapsedSeconds: number): { text: string; state: RunState } {
-  const text = live.finished
-    ? (live.finished === 'done' ? (source.runId ? 'Run finished' : 'Run finished, all items migrated') : live.finished === 'paused' ? 'Paused' : `Run stopped: ${live.finished}`)
-    : source.waitingOn ? 'Waiting on your review'
-    : `${source.paused ? 'Paused' : 'Running'}, ${clock(elapsedSeconds)}`
-  const state: RunState = live.finished === 'done' ? 'done' : live.finished === 'paused' ? 'paused' : live.finished ? 'failed' : source.waitingOn ? 'waiting' : source.paused ? 'idle' : 'running'
-  return { text, state }
 }

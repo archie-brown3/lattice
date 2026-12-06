@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { RoutineDetail } from '../api-types.ts'
 import type { RunState } from '../core/model.ts'
+import { money } from '../graph.ts'
 
-const money = (usd: number) => `$${usd.toFixed(2).replace(/\.00$/, '')}`
 const CONFIRM_ABOVE_USD = 5 // gw's rule: confirm when the ceiling is unbounded or above this
 
 type Harness = 'claude' | 'agy'

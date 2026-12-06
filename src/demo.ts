@@ -78,7 +78,13 @@ export function reduce(s: Live, a: Action): Live {
     case 'item': return { ...s, items: { ...s.items, [a.map]: { index: a.index, of: a.of } } }
     case 'join': return { ...s, joins: { ...s.joins, [a.at]: { join: a.join, ok: a.ok, of: a.of, ...(a.winner !== undefined ? { winner: a.winner } : {}) } } }
     case 'call': return { ...s, calls: { ...s.calls, [a.at]: a.run } }
-    case 'end': return { ...s, finished: a.state }
+    // A step still running when the log ends never finished: it reads cancelled.
+    case 'end': return {
+      ...s,
+      finished: a.state,
+      ...(a.usd !== undefined ? { usd: Math.max(s.usd, a.usd) } : {}),
+      states: Object.fromEntries(Object.entries(s.states).map(([id, st]) => [id, st === 'running' ? 'cancelled' : st])),
+    }
     case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
   }
 }

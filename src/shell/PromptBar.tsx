@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { money } from '../graph.ts'
 import { api } from './client.ts'
 
 type Done = { ok: boolean; summary: string; usd: number }
@@ -32,7 +33,7 @@ export function PromptBar({ project, file, onDone }: { project: string; file?: s
 
   return (
     <form className="prompt" onSubmit={submit}>
-      {done && <p className="prompt-done" data-bad={!done.ok || undefined} role="status"><span>{done.summary.split('\n')[0]}</span>{done.usd > 0 && <code>${done.usd.toFixed(2)}</code>}</p>}
+      {done && <p className="prompt-done" data-bad={!done.ok || undefined} role="status"><span>{done.summary.split('\n')[0]}</span>{done.usd > 0 && <code>{money(done.usd)}</code>}</p>}
       <div className="prompt-row">
         <input value={busy ? '' : text} onChange={(e) => setText(e.target.value)} disabled={busy} aria-label="Describe a routine, or a change to this one"
           placeholder={busy ? `Editing with gw… ${secs}s` : 'Describe a routine, or a change to this one'} autoComplete="off" spellCheck />

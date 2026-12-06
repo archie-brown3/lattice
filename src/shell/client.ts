@@ -77,6 +77,12 @@ export function useRoute(): [Route, (next: Partial<Route>) => void] {
   return [route, set]
 }
 
+/** A routine's file name without its extension: what the prompt bar and `gw` call it. */
+export const stem = (file: string) => file.replace(/\.(json|ts)$/, '')
+
+/** The routine a project opens on: the first that loads and has no errors, else the first. */
+export const firstOpenable = (list?: RoutineSummary[]) => list?.find((r) => !r.loadError && r.errors === 0) ?? list?.[0]
+
 /** "3m ago": how long since an ISO time. */
 export function ago(iso: string, now = Date.now()): string {
   const s = Math.max(0, (now - Date.parse(iso)) / 1000)

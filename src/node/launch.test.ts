@@ -87,3 +87,25 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: '
   chmodSync(bin, 0o755)
   assert.deepEqual(await createLauncher({ claudeBin: bin }).prompt(dir, 'make tidy'), { ok: true, summary: 'Made it.', file: 'tidy.json', usd: 0.06 })
 })
+
+test('the prompt brief makes a whole routine a new file, and gives every agent step and loop a ceiling', async () => {
+  const dir = project()
+  const argvFile = path.join(dir, 'argv.json')
+  const bin = path.join(dir, 'fake-claude')
+  writeFileSync(bin, `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify({ argv: process.argv.slice(2) }))
+process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'ok\\nx.json', total_cost_usd: 0 }))
+`)
+  chmodSync(bin, 0o755)
+  await createLauncher({ claudeBin: bin }).prompt(dir, 'a loop that fixes tests', 'h.json')
+  const { argv } = JSON.parse(readFileSync(argvFile, 'utf8'))
+  const brief: string = argv[argv.indexOf('-p') + 1]
+  assert.match(brief, /whole routine[^.]*new file/i)
+  assert.match(brief, /never overwrit[^.]*h\.json|never overwrit[^.]*open/i)
+  assert.match(brief, /usd 0\.10/)
+  assert.match(brief, /turns 6/)
+  assert.match(brief, /minutes 5/)
+  assert.match(brief, /limits\.iterations/)
+  assert.match(brief, /limits\.usd/)
+  assert.ok(brief.length < 1400, `brief stays short (${brief.length})`)
+})

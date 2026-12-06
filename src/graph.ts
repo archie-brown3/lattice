@@ -10,6 +10,16 @@ export type GraphNode = { id: string; parent?: string; kind: 'trigger' | 'block'
 export type GraphEdge = { source: string; target: string; label?: string }
 export type Graph = { loops: Loop[]; maps: MapBlock[]; nodes: GraphNode[]; edges: GraphEdge[]; order: string[]; parentOf: Record<string, string | undefined> }
 
+/** Money is always dollars and cents: "$0.40", never "$0.4". */
+export const money = (usd: number) => `$${usd.toFixed(2)}`
+
+/** A loop's header: where it is, and how it ended once its exit held or gave out. */
+export function roundLabel(n: number | undefined, of: number, outcome?: string): string {
+  if (!n) return `up to ${of} rounds`
+  const word = outcome === 'done' ? 'Done' : outcome === 'limit' ? 'Hit limit' : undefined
+  return `${word ? word + ' · ' : ''}round ${n} of ${of}`
+}
+
 export const exitId = (loopId: string) => `${loopId}:exit`
 export const joinId = (id: string) => `${id}:join`
 
