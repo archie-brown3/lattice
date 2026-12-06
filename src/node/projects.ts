@@ -18,7 +18,7 @@ const JUDGE_USD = 0.25 // default, review: matches `gw`'s cap on one judge sessi
 const SAFE_ID = /^[A-Za-z0-9][\w.-]*$/
 
 /** Ids and file names that reach the disk must be one safe path segment, so a URL can never climb out of `.gw/`. */
-function safe(id: string): string {
+export function safe(id: string): string {
   if (!SAFE_ID.test(id) || id.includes('..')) throw new Error(`"${id}" is not a safe name`)
   return id
 }
