@@ -150,7 +150,7 @@ function RunView({ project, run, summary, selected, onSelect, onChanged }: {
 
   const source = { live, runId: run }
   const stopped = summary?.status === 'stopped' && !live.finished // its process died without ending the log
-  const status: { text: string; state: RunState } = stopped ? { text: 'Stopped', state: 'idle' } : runStatus(live, source, Math.max(0, (now - live.started) / 1000))
+  const status: { text: string; state: RunState } = stopped ? { text: 'Stopped', state: 'idle' } : runStatus(live, source, Math.max(0, ((summary?.ended ? Date.parse(summary.ended) : now) - (summary ? Date.parse(summary.started) : live.started)) / 1000))
   const running = summary ? LIVE.has(summary.status) : !live.finished
   const name = summary?.routine ?? (found && 'routine' in found ? found.routine.name : run)
 

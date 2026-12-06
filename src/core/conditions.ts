@@ -126,7 +126,7 @@ export function describe(c: Condition): string {
     case 'check': return `${c.ref} ${c.op} ${JSON.stringify(c.value)}`
     case 'judge': return `judge: ${c.criteria.join('; ')}`
     case 'iterations': return `${c.n} iteration${c.n === 1 ? '' : 's'}`
-    case 'approval': return `${c.who} approves`
+    case 'approval': return c.who === 'you' ? 'you approve' : `${c.who} approves`
     case 'all': return c.of.map(describe).join(' and ')
     case 'any': return c.of.map(describe).join(' or ')
   }

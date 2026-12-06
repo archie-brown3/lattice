@@ -69,7 +69,7 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         d.trigger = {
           id: 'trigger', kind: 'Trigger', title: t.kind === 'cron' ? 'On a schedule' : t.kind === 'event' ? `On ${t.source}` : 'Run by hand',
           meta: t.kind === 'cron' ? t.schedule : t.kind === 'event' ? t.filter ?? '' : 'manual',
-          state: 'done', params: t.kind === 'cron' ? [['Schedule', t.schedule], ['If missed', 'run once on wake']] : [],
+          state: live.finished || Object.keys(live.states).length > 0 ? 'done' : 'idle', params: t.kind === 'cron' ? [['Schedule', t.schedule], ['If missed', 'run once on wake']] : [],
           expanded, highlighted: false, toggle: toggle('trigger', expanded), onSize,
         } satisfies StepData
       } else if (n.kind === 'block' && n.block) {
