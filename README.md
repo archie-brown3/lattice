@@ -1,12 +1,18 @@
-# Lattice
+<div align="center">
+
+# LATTICE
 
 **OPEN-SOURCE AGENT ORCHESTRATION**
 
 *Compose. Execute. Observe.*
 
-Lattice is an open-source framework for building agent-powered workflows, loops and graph-based systems. It provides the building blocks to compose complex routines from individual agents, with built-in context management, memory and guardrails to keep execution controlled and reliable.
+Lattice is an open-source framework for building agent-powered workflows, loops and graph-based systems.
 
-Whether you're building a simple agent loop or a complex system of interconnected workflows, Lattice gives you the tools to design, run and observe them. It also includes ready-to-use templates to help you get started.
+Compose complex routines from individual agents, with built-in context management, memory and guardrails to keep execution controlled and reliable.
+
+Design, run and observe everything from simple agent loops to interconnected workflows. Get started quickly with ready-to-use templates.
+
+</div>
 
 ## Start here
 
