@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import type { AgentRun, Condition, Routine, Step } from '../core/model.ts'
+import type { AgentRun, Answer, Condition, Escalation, Loop, Routine, Step } from '../core/model.ts'
 import { run, type RunEvent } from '../core/run.ts'
 import { evaluate, iterations, judge } from '../core/conditions.ts'
 import { createRun } from './run-folder.ts'
@@ -16,10 +16,26 @@ type Script = { result?: unknown; outcome?: Partial<SessionOutcome> }
 
 const ok = (outputs: Record<string, unknown> = {}) => ({ status: 'done', summary: 'did it', outputs })
 
-function setup(opts: { script?: (n: number, c: Call) => Script; routine?: Partial<Routine>; agent?: Partial<AgentRun>; stepOut?: string[]; judgeUsd?: number } = {}) {
+function setup(opts: {
+  script?: (n: number, c: Call) => Script
+  routine?: Partial<Routine>
+  agent?: Partial<AgentRun>
+  stepOut?: string[]
+  judgeUsd?: number
+  answer?: (q: { at: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
+  beforeCreate?: (repo: string) => void
+} = {}) {
   const repo = mkdtempSync(path.join(tmpdir(), 'gw-exec-'))
+  const home = mkdtempSync(path.join(tmpdir(), 'gw-home-'))
   mkdirSync(path.join(repo, '.gw/roles'), { recursive: true })
+  mkdirSync(path.join(repo, '.gw/skills/tdd'), { recursive: true })
+  mkdirSync(path.join(repo, '.gw/skills/review'), { recursive: true })
+  mkdirSync(path.join(repo, '.gw/hooks'), { recursive: true })
+  writeFileSync(path.join(repo, '.gw/skills/tdd/SKILL.md'), '# tdd\n')
+  writeFileSync(path.join(repo, '.gw/skills/review/SKILL.md'), '# review\n')
+  writeFileSync(path.join(repo, '.gw/hooks/lint.json'), JSON.stringify({ SessionStart: [{ hooks: [{ type: 'command', command: 'echo lint' }] }] }))
   writeFileSync(path.join(repo, '.gw/roles/work.md'), '---\nname: work\nskills: [tdd, review]\nhooks: [lint]\n---\nROLE-RULES do the work well.\n')
+  opts.beforeCreate?.(repo)
   const work: Step = {
     kind: 'step', id: 'work', out: opts.stepOut ?? ['done'],
     run: { kind: 'agent', role: 'work', prompt: 'build it', ...opts.agent },
@@ -34,19 +50,24 @@ function setup(opts: { script?: (n: number, c: Call) => Script; routine?: Partia
   const play = async (kind: Call['kind'], spec: SessionSpec, id?: string): Promise<SessionOutcome> => {
     const call: Call = { kind, id, spec }
     calls.push(call)
+    writeFileSync(spec.transcript, `{"type":"assistant","text":"transcript-${calls.length}"}\n`)
     const s = (opts.script ?? ((): Script => ({ result: ok({ done: true }) })))(calls.length, call)
     // A judge asks for structured output; an agent writes result.json beside its instructions.
     if (s.result !== undefined && !spec.jsonSchema) {
       writeFileSync(path.join(path.dirname(spec.instructionsFile), 'result.json'), typeof s.result === 'string' ? s.result : JSON.stringify(s.result))
     }
-    return { session: `S${calls.length}`, ended: 'success', usd: 0.5, turns: 2, loaded: { model: 'claude-fake', tools: ['Read'], mcp_servers: [], skills: [], plugins: [], claude_code_version: '0', permissionMode: 'x' }, ...s.outcome }
+    return {
+      session: `S${calls.length}`, ended: 'success', usd: 0.5, turns: 2, hooks: [],
+      loaded: { model: 'claude-fake', tools: ['Read'], mcp_servers: [], skills: [], plugins: [{ name: 'gw-role-work', path: '/p' }], claude_code_version: '0', permissionMode: 'x' },
+      ...s.outcome,
+    }
   }
   const host = { start: (spec: SessionSpec) => play('start', spec), resume: (id: string, spec: SessionSpec) => play('resume', spec, id) }
-  const exec = createExecutor({ repo, run: folder, routine, host, ask: async () => true, judgeUsd: opts.judgeUsd ?? 0.2 })
+  const exec = createExecutor({ repo, home, run: folder, routine, host, ask: async () => true, answer: opts.answer ?? (async () => undefined), judgeUsd: opts.judgeUsd ?? 0.2 })
   const events: RunEvent[] = []
   const go = () => run(routine, exec, (e) => { events.push(e); folder.append(e) })
   const read = (...p: string[]) => readFileSync(path.join(folder.dir, ...p), 'utf8')
-  return { repo, folder, calls, exec, events, go, read, work }
+  return { repo, home, folder, calls, exec, events, go, read, work }
 }
 
 test('each attempt gets its own folder with instructions, manifest and result', async () => {
@@ -63,8 +84,8 @@ test('each attempt gets its own folder with instructions, manifest and result', 
   assert.equal(m.ended, 'success')
   assert.equal(m.usd, 0.5)
   assert.equal(m.role, 'work')
-  assert.deepEqual(m.skills, ['tdd', 'review'])
-  assert.deepEqual(m.hooks, ['lint'])
+  assert.deepEqual(m.skills.map((s: { name: string }) => s.name), ['tdd', 'review'])
+  assert.deepEqual(m.hooks.map((h: { name: string }) => h.name), ['lint'])
   assert.equal(m.settings, 'isolated')
   assert.equal(t.calls[0].spec.settings, 'isolated')
   assert.equal(m.loaded.model, 'claude-fake')
@@ -193,18 +214,26 @@ const asJudge = (c: Condition) => c as Extract<Condition, { kind: 'judge' }>
 test('a judge scores through a read-only structured session', async () => {
   const t = setup({
     routine: { blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'work' } }] },
-    script: () => ({ outcome: { structured: { score: 0.9, reason: 'looks right' } } }),
+    beforeCreate: (repo) => writeFileSync(path.join(repo, 'notes.md'), 'The answer is 42.\n'),
+    script: () => ({
+      outcome: {
+        structured: {
+          score: 0.9, reason: 'looks right',
+          citations: [{ source: 'file', path: 'notes.md', quote: 'answer is 42' }],
+        },
+      },
+    }),
   })
   const cond = judge(['is correct'], ['files'], ['work'])
   const v = await evaluate(cond, { iteration: 1, outputs: { work: { a: 1 } }, effects: t.exec })
-  // phase 2 Task E: the executor will cite evidence; until then the core fails a judge that cites nothing, whatever it scored.
-  assert.equal(v.pass, false)
-  assert.match(v.detail, /no citation.*0\.90/)
+  assert.equal(v.pass, true)
+  assert.equal(v.citations?.length, 1)
   assert.equal((await t.exec.judge(asJudge(cond), {})).usd, 0.5, 'the judge reports its spend')
   const spec = t.calls[0].spec
   assert.deepEqual(spec.tools, ['Read', 'Grep', 'Glob'])
   assert.equal(spec.budget?.usd, 0.2)
   assert.equal(spec.cwd, t.repo)
+  assert.ok(spec.readonly?.deny.includes('Read(./.gw/runs/**)'))
   assert.ok(spec.jsonSchema)
   assert.ok(spec.instructionsFile.startsWith(path.join(t.folder.dir, 'judges', '1')))
   assert.ok(existsSync(path.join(t.folder.dir, 'judges', '1', 'manifest.json')))
@@ -214,7 +243,7 @@ test('a judge manifest records what it inspects', async () => {
   const cond = judge(['is correct'], ['files', 'transcript'], ['work'])
   const t = setup({
     routine: { blocks: [{ kind: 'loop', id: 'l', until: cond, limits: { iterations: 1 }, body: [] }] },
-    script: () => ({ outcome: { structured: { score: 0.1, reason: 'no' } } }),
+    script: () => ({ outcome: { structured: { score: 0.1, reason: 'no', citations: [] } } }),
   })
   const v = await evaluate(cond, { iteration: 1, outputs: { work: { a: 1 } }, effects: t.exec })
   assert.equal(v.pass, false)
@@ -241,4 +270,161 @@ test('command, human and approval steps use the injected effects', async () => {
   const human = await t.exec.step({ kind: 'step', id: 'h', run: { kind: 'human', who: '@a', ask: 'ok?' } }, { iteration: 1, outputs: {} })
   assert.deepEqual(human.output, { approved: true })
   assert.equal(await t.exec.approve('@a'), true)
+})
+
+// ── Phase 2 Task E: guardrails in the executor ────────────────────
+
+test('attempts read the role from the snapshot, not .gw/roles', async () => {
+  const t = setup({
+    script: (n) => {
+      if (n === 1) writeFileSync(path.join(t.repo, '.gw/roles/work.md'), 'MUTATED-MID-RUN\n')
+      return { result: ok({ done: true }) }
+    },
+  })
+  await t.go()
+  assert.ok(t.read('work', '2', 'instructions.md').includes('ROLE-RULES'))
+  assert.ok(!t.read('work', '2', 'instructions.md').includes('MUTATED-MID-RUN'))
+})
+
+test('pin hashes the snapshot and pinned globs', async () => {
+  const t = setup({
+    beforeCreate: (repo) => {
+      mkdirSync(path.join(repo, 'tests'), { recursive: true })
+      writeFileSync(path.join(repo, 'tests/a.test.ts'), 'ok\n')
+    },
+  })
+  const loop: Loop = { kind: 'loop', id: 'loop', body: [], until: iterations(1), limits: { iterations: 1 }, pin: ['tests/**'] }
+  const map = await t.exec.pin(loop)
+  assert.ok('routine.json' in map)
+  assert.ok(Object.keys(map).some((k) => k.startsWith('roles/work/')))
+  assert.ok('tests/a.test.ts' in map)
+})
+
+test("pin hashes the glob's matches, so a new match changes it", async () => {
+  const t = setup({
+    beforeCreate: (repo) => {
+      mkdirSync(path.join(repo, 'tests'), { recursive: true })
+      writeFileSync(path.join(repo, 'tests/a.test.ts'), 'a\n')
+    },
+  })
+  const loop: Loop = { kind: 'loop', id: 'loop', body: [], until: iterations(1), limits: { iterations: 1 }, pin: ['tests/**'] }
+  const first = await t.exec.pin(loop)
+  writeFileSync(path.join(t.repo, 'tests/b.test.ts'), 'b\n')
+  const second = await t.exec.pin(loop)
+  assert.ok(!('tests/b.test.ts' in first))
+  assert.ok('tests/b.test.ts' in second)
+})
+
+test('an unmatched pattern hashes as absent', async () => {
+  const t = setup()
+  const loop: Loop = { kind: 'loop', id: 'loop', body: [], until: iterations(1), limits: { iterations: 1 }, pin: ['nope/**'] }
+  const map = await t.exec.pin(loop)
+  assert.equal(map['nope/**'], 'absent')
+})
+
+test('an escalate result is returned, not thrown, and the answer reaches the next attempt', async () => {
+  const t = setup({
+    routine: {
+      escalation: { to: { person: 'owner' } },
+      blocks: [{ kind: 'loop', id: 'loop', until: iterations(2), limits: { iterations: 3 }, body: [{ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'work', prompt: 'build it' } }] }],
+    },
+    answer: async () => ({ decision: 'continue', note: 'use sqlite', by: 'owner' }),
+    script: (n) => (n === 1 ? { result: { status: 'escalate', summary: 'need db', escalate: { reason: 'which db?' } } } : { result: ok({ done: true }) }),
+  })
+  const res = await t.go()
+  assert.equal(res.state, 'done')
+  assert.equal(t.calls.length, 2)
+  assert.match(t.calls[1].spec.prompt, /Your escalation was answered by owner: use sqlite/)
+})
+
+test('isolated sessions get the role plugin and the repo CLAUDE.md as context', async () => {
+  const t = setup({
+    beforeCreate: (repo) => writeFileSync(path.join(repo, 'CLAUDE.md'), 'REPO-CLAUDE-RULES\n'),
+  })
+  await t.go()
+  assert.equal(t.calls[0].spec.pluginDir, path.join(t.folder.dir, 'roles/work/plugin'))
+  assert.ok(t.calls[0].spec.hooks && 'SessionStart' in (t.calls[0].spec.hooks as Record<string, unknown>))
+  assert.ok(t.read('work', '1', 'instructions.md').includes('REPO-CLAUDE-RULES'))
+})
+
+test('an unexpected plugin is recorded, not fatal', async () => {
+  const t = setup({
+    script: () => ({
+      result: ok({ done: true }),
+      outcome: {
+        loaded: { model: 'claude-fake', tools: ['Read'], mcp_servers: [{ name: 'rogue', status: 'connected' }], skills: [], plugins: [{ name: 'gw-role-work', path: '/p' }, { name: 'other', path: '/o' }], claude_code_version: '0', permissionMode: 'x' },
+      },
+    }),
+  })
+  const r = await t.go()
+  assert.equal(r.state, 'done')
+  const m = JSON.parse(t.read('work', '1', 'manifest.json'))
+  assert.deepEqual(m.unexpected, ['plugin:other', 'mcp:rogue'])
+})
+
+test('a files judge runs in the repo with transcripts denied', async () => {
+  const t = setup({
+    beforeCreate: (repo) => writeFileSync(path.join(repo, 'notes.md'), 'hello world\n'),
+    script: () => ({ outcome: { structured: { score: 0.9, reason: 'ok', citations: [{ source: 'file', path: 'notes.md', quote: 'hello world' }] } } }),
+  })
+  await t.exec.judge(asJudge(judge(['ok'], ['files'], ['work'])), {})
+  const spec = t.calls[0].spec
+  assert.equal(spec.cwd, t.repo)
+  assert.deepEqual(spec.readonly?.deny, ['Read(./.gw/runs/**)', 'Grep(./.gw/runs/**)', 'Glob(./.gw/runs/**)'])
+})
+
+test('a transcript judge sees only copies of the transcripts it names', async () => {
+  const t = setup({
+    script: (_n, c) => (c.spec.jsonSchema
+      ? { outcome: { structured: { score: 0.9, reason: 'ok', citations: [{ source: 'transcript', path: 'work-2.jsonl', quote: 'transcript-2' }] } } }
+      : { result: ok({ done: true }) }),
+  })
+  await t.go() // runs 2 attempts of work, writing transcripts 1 and 2
+  const res = await t.exec.judge(asJudge(judge(['ok'], ['transcript'], ['work'])), {})
+  const spec = t.calls.at(-1)!.spec
+  assert.ok(spec.cwd.startsWith(path.join(t.folder.dir, 'judges', '1', 'evidence')))
+  assert.ok(existsSync(path.join(spec.cwd, 'work-2.jsonl')))
+  assert.ok(!existsSync(path.join(spec.cwd, 'work-1.jsonl')))
+  assert.equal(res.citations.length, 1)
+})
+
+test("citations outside the judge's scope are rejected", async () => {
+  const t = setup({
+    beforeCreate: (repo) => writeFileSync(path.join(repo, 'notes.md'), 'good line\n'),
+    script: () => ({
+      outcome: {
+        structured: {
+          score: 0.95, reason: 'ok',
+          citations: [
+            { source: 'file', path: '../outside.txt', quote: 'x' },
+            { source: 'file', path: '/etc/hosts', quote: 'localhost' },
+            { source: 'file', path: '.gw/runs/secret.jsonl', quote: 'x' },
+            { source: 'transcript', path: 'work-1.jsonl', quote: 'x' },
+          ],
+        },
+      },
+    }),
+  })
+  const r = await t.exec.judge(asJudge(judge(['ok'], ['files'])), {})
+  assert.deepEqual(r.citations, [])
+  const m = JSON.parse(t.read('judges', '1', 'manifest.json'))
+  assert.equal(m.rejected.length, 4)
+})
+
+test('a citation whose quote is not in the file is rejected', async () => {
+  const t = setup({
+    beforeCreate: (repo) => writeFileSync(path.join(repo, 'notes.md'), 'actual text here\n'),
+    script: () => ({
+      outcome: {
+        structured: {
+          score: 0.95, reason: 'ok',
+          citations: [{ source: 'file', path: 'notes.md', quote: 'invented quote' }],
+        },
+      },
+    }),
+  })
+  const r = await t.exec.judge(asJudge(judge(['ok'], ['files'])), {})
+  assert.deepEqual(r.citations, [])
+  const m = JSON.parse(t.read('judges', '1', 'manifest.json'))
+  assert.equal(m.rejected.length, 1)
 })

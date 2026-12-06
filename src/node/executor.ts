@@ -1,31 +1,116 @@
 // The executor: the I/O half of the runner's one seam (`Executor` in core/run.ts). It turns a step
-// into an attempt folder, a headless session and a validated result, and runs the effects
-// conditions need (commands, judges, approvals). The runner never sees a file or a process.
+// into an attempt folder, a headless session and a validated result, snapshots roles once at start,
+// fingerprints pinned paths, forwards escalations, and runs read-only judges with verified citations.
 import { exec } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
-import { resolve } from '../core/conditions.ts'
-import type { AgentRun, Condition, Result, Role, Routine, Source, Step } from '../core/model.ts'
+import { leaves, resolve } from '../core/conditions.ts'
+import type { AgentRun, Answer, Citation, Condition, Escalation, Loop, Result, Routine, Source, Step } from '../core/model.ts'
 import type { Attempt, Executor } from '../core/run.ts'
-import type { resume, SessionOutcome, SessionSpec, start } from './host-claude.ts'
+import { walk } from '../core/walk.ts'
+import type { Host, SessionOutcome, SessionSpec } from './host-claude.ts'
+import { snapshotRoles, type RoleKit } from './role-kit.ts'
 import type { RunFolder } from './run-folder.ts'
 
 export type ExecutorDeps = {
   repo: string; run: RunFolder; routine: Routine
-  host: { start: typeof start; resume: typeof resume } // the real host, or a fake in tests
+  host: Host // the real host (claude or agy), or a fake in tests
   ask: (question: string) => Promise<boolean>
+  answer?: (q: { at: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
+  home?: string
+  harness?: 'claude' | 'agy'
   judgeUsd: number
 }
 
 export const DEFAULT_CONTEXT_TOKENS = 20_000 // default, review
 const CHARS_PER_TOKEN = 4
 const JUDGE_TOOLS = ['Read', 'Grep', 'Glob']
-const JUDGE_SCHEMA = { type: 'object', properties: { score: { type: 'number' }, reason: { type: 'string' } }, required: ['score', 'reason'] }
+const RUNS_DENY = ['Read(./.gw/runs/**)', 'Grep(./.gw/runs/**)', 'Glob(./.gw/runs/**)']
+const JUDGE_SCHEMA = {
+  type: 'object',
+  properties: {
+    score: { type: 'number' },
+    reason: { type: 'string' },
+    citations: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          source: { type: 'string', enum: ['file', 'transcript'] },
+          path: { type: 'string' },
+          line: { type: 'number' },
+          quote: { type: 'string' },
+        },
+        required: ['source', 'path', 'quote'],
+      },
+    },
+  },
+  required: ['score', 'reason', 'citations'],
+}
+const DEFAULT_JUDGE_RULES =
+  'You are a judge. Inspect the allowed evidence read-only and score the work against every criterion from 0 to 1, with a one-sentence reason.\n' +
+  'Include at least one exact quote in `citations` copied verbatim from a file or transcript you are allowed to inspect. You never change anything.\n'
 const NAMED_BUDGET: Record<string, string> = { max_turns: 'turn', max_budget: 'dollar', timeout: 'minute' }
 
 type Cut = { source: string; kept: number; of: number }
 
+/** Every unique role name referenced by agent steps and judge conditions in a routine. */
+export function referencedRoles(r: Routine): string[] {
+  const roles = new Set<string>()
+  const fromCond = (c: Condition) => {
+    for (const l of leaves(c)) if (l.kind === 'judge' && l.role) roles.add(l.role)
+  }
+  for (const { block } of walk(r.blocks)) {
+    if (block.kind === 'step' && block.run.kind === 'agent') roles.add(block.run.role)
+    if (block.kind === 'loop') fromCond(block.until)
+    if (block.kind === 'gate') fromCond(block.pass)
+  }
+  return [...roles]
+}
+
+const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
+const toPosix = (p: string) => p.split(path.sep).join('/')
+const collapseWs = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+function walkFiles(dir: string, prefix: string, out: Record<string, string>) {
+  if (!existsSync(dir)) return
+  for (const entry of readdirSync(dir).sort()) {
+    const full = path.join(dir, entry)
+    const key = prefix ? `${prefix}/${entry}` : entry
+    if (statSync(full).isDirectory()) walkFiles(full, key, out)
+    else out[key] = sha256(full)
+  }
+}
+
+function repoDocs(repo: string): Source[] {
+  const seen = new Set<string>()
+  const out: Source[] = []
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    const full = path.join(repo, name)
+    if (!existsSync(full)) continue
+    // Deduplicate when AGENTS.md is a symlink to CLAUDE.md.
+    const real = realpathSync(full)
+    if (seen.has(real)) continue
+    seen.add(real)
+    out.push({ kind: 'file', path: name })
+  }
+  return out
+}
+
+function inside(root: string, candidate: string): boolean {
+  const rel = path.relative(root, candidate)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
 export function createExecutor(d: ExecutorDeps): Executor {
+  const home = d.home ?? homedir()
+  const answer = d.answer ?? (async () => undefined)
+  const harness = d.harness ?? 'claude'
+  // Snapshot every referenced role (with its skills and hooks) once at run start.
+  const kits = snapshotRoles({ repo: d.repo, home, runDir: d.run.dir, roles: referencedRoles(d.routine) })
+
   const attempts = new Map<string, number>() // per step, across the whole run
   const sessions = new Map<string, string>() // a step's latest session id
   let judges = 0
@@ -38,6 +123,32 @@ export function createExecutor(d: ExecutorDeps): Executor {
     })
   })
 
+  async function pin(l: Loop): Promise<Record<string, string>> {
+    const hashes: Record<string, string> = {}
+    const routineFile = path.join(d.run.dir, 'routine.json')
+    if (existsSync(routineFile)) hashes['routine.json'] = sha256(routineFile)
+    walkFiles(path.join(d.run.dir, 'roles'), 'roles', hashes)
+    for (const pattern of l.pin ?? []) {
+      const matches = globSync(pattern, { cwd: d.repo }).sort()
+      const found: string[] = []
+      for (const m of matches) {
+        const full = path.resolve(d.repo, m)
+        if (!existsSync(full)) continue
+        if (statSync(full).isDirectory()) {
+          const nested: Record<string, string> = {}
+          walkFiles(full, toPosix(m), nested)
+          for (const [k, v] of Object.entries(nested)) { hashes[k] = v; found.push(k) }
+        } else {
+          const key = toPosix(m)
+          hashes[key] = sha256(full)
+          found.push(key)
+        }
+      }
+      if (found.length === 0) hashes[pattern] = 'absent'
+    }
+    return hashes
+  }
+
   async function agent(s: Step, a: AgentRun, ctx: Parameters<Executor['step']>[1]) {
     const n = (attempts.get(s.id) ?? 0) + 1
     attempts.set(s.id, n)
@@ -46,45 +157,62 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const dir = d.run.attemptDir(s.id, n)
     const rel = (f: string) => path.join(path.relative(d.run.dir, dir), f)
 
-    const role = readRole(d.repo, a.role)
-    if (!role) throw fail(`role "${a.role}" not found in .gw/roles/`)
+    const kit = kits[a.role]
+    if (!kit) throw fail(`role "${a.role}" was not snapshotted`)
 
-    const { text, sources, cut } = await assemble(role, a, s, ctx.outputs)
+    const settings = a.settings ?? 'isolated'
+    const { text, sources, cut } = await assemble(kit, a, s, ctx.outputs, dir, settings)
     const instructionsFile = path.join(dir, 'instructions.md')
     writeFileSync(instructionsFile, text)
 
-    const settings = a.settings ?? 'isolated'
     const prior = a.session === 'resume' ? sessions.get(s.id) : undefined // a falsy id means no earlier session: start fresh
     const spec: SessionSpec = {
       cwd: d.repo, prompt: promptFor(a, s, ctx.outputs), instructionsFile, settings,
+      pluginDir: settings === 'isolated' ? kit.pluginDir : undefined,
+      hooks: settings === 'isolated' && Object.keys(kit.hooksJson).length > 0 ? kit.hooksJson : undefined,
       model: a.model, effort: a.effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'),
     }
     const out = prior ? await d.host.resume(prior, spec) : await d.host.start(spec)
     if (out.session) sessions.set(s.id, out.session)
     spent = out.usd
 
-    // Written before the result is checked, so a failed attempt has a manifest too.
-    writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
-      step: s.id, attempt: n, session: out.session, resumed: Boolean(prior), settings,
-      role: role.name, skills: role.skills ?? [], hooks: role.hooks ?? [],
+    const unexpected: string[] = []
+    if (settings === 'isolated' && out.loaded) {
+      const expectedPlugin = `gw-role-${kit.name}`
+      for (const p of out.loaded.plugins ?? []) if (p.name !== expectedPlugin) unexpected.push(`plugin:${p.name}`)
+      for (const m of out.loaded.mcp_servers ?? []) unexpected.push(`mcp:${m.name}`)
+    }
+
+    const baseManifest = {
+      step: s.id, attempt: n, session: out.session, resumed: Boolean(prior), settings, harness,
+      role: kit.name, pluginDir: spec.pluginDir, skills: kit.skills, hooks: kit.hooks,
+      hookEvents: out.hooks ?? [], unexpected,
       instructionsFile: rel('instructions.md'), sources, cut,
       model: a.model, effort: a.effort, budget: a.budget, loaded: out.loaded,
       ended: out.ended, usd: out.usd, turns: out.turns,
-    }, null, 2))
+    }
+    // Written before the result is checked, so a failed attempt has a manifest too.
+    writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(baseManifest, null, 2))
 
     if (out.ended !== 'success') throw fail(NAMED_BUDGET[out.ended] ? `hit its ${NAMED_BUDGET[out.ended]} budget` : out.error ?? 'the session failed')
     const result = readResult(path.join(dir, 'result.json'), s.out ?? [])
     if (typeof result === 'string') throw fail(result)
-    if (result.status !== 'done') throw fail(`reported ${result.status}: ${result.summary}${result.escalate ? ` (${result.escalate.reason})` : ''}`)
 
     const attempt: Attempt = { n, session: out.session || undefined, usd: out.usd, dir: path.relative(d.run.dir, dir), ended: out.ended, status: result.status }
+    if (result.status === 'escalate') {
+      const esc = { reason: result.escalate?.reason ?? result.summary, to: result.escalate?.to }
+      writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...baseManifest, escalation: esc }, null, 2))
+      return { escalate: esc, usd: out.usd, attempt }
+    }
+    if (result.status !== 'done') throw fail(`reported ${result.status}: ${result.summary}`)
     return { output: result.outputs ?? {}, usd: out.usd, attempt }
   }
 
-  async function assemble(role: Role, a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs']) {
-    const parts: { name: string; text: string }[] = [{ name: `role ${role.name}`, text: role.rules }]
+  async function assemble(kit: RoleKit, a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs'], dir: string, settings: 'isolated' | 'inherit') {
+    const parts: { name: string; text: string }[] = [{ name: `role ${kit.name}`, text: kit.rules }]
     if (d.routine.global?.instructions) parts.push({ name: 'global instructions', text: d.routine.global.instructions })
-    const gathered = [...(d.routine.global?.context?.sources ?? []), ...(a.context?.sources ?? [])]
+    // Under isolated (--safe-mode), Claude Code drops the repo's CLAUDE.md/AGENTS.md, so inject them as context sources.
+    const gathered = [...(settings === 'isolated' ? repoDocs(d.repo) : []), ...(d.routine.global?.context?.sources ?? []), ...(a.context?.sources ?? [])]
     for (const src of gathered) parts.push({ name: describeSource(src), text: await read(src, outputs) })
 
     const cap = (a.context?.maxTokens ?? d.routine.global?.context?.maxTokens ?? DEFAULT_CONTEXT_TOKENS) * CHARS_PER_TOKEN
@@ -98,7 +226,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     }).filter(Boolean).join('\n')
 
     const keys = (s.out ?? []).map((k) => `"${k}"`).join(', ') || 'none'
-    const contract = `\n## Result\n\nWhen you finish, write a JSON file to ${path.join(d.run.dir, s.id, String(attempts.get(s.id)), 'result.json')} shaped as\n` +
+    const contract = `\n## Result\n\nWhen you finish, write a JSON file to ${path.join(dir, 'result.json')} shaped as\n` +
       '{"status": "done" | "blocked" | "escalate", "summary": "<one sentence>", "outputs": {…}, "escalate": {"reason": "…"}}\n' +
       `"outputs" must hold these keys: ${keys}. Report "blocked" if you cannot continue. The runner reads only this file, never your terminal text.\n`
     return { text: body + contract, sources: gathered.map(describeSource), cut }
@@ -111,32 +239,58 @@ export function createExecutor(d: ExecutorDeps): Executor {
   }
 
   async function judge(cond: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>) {
-    const { criteria } = cond
     const n = ++judges
     const dir = path.join(d.run.dir, 'judges', String(n))
     mkdirSync(dir, { recursive: true })
+
+    const inspects = cond.inspects
+    const wantsFiles = inspects.includes('files')
+    const wantsTranscript = inspects.includes('transcript')
+    const evidenceDir = path.join(dir, 'evidence')
+    if (wantsTranscript) {
+      mkdirSync(evidenceDir, { recursive: true })
+      for (const stepId of cond.sees ?? []) {
+        const last = attempts.get(stepId)
+        if (!last) continue
+        const src = path.join(d.run.dir, stepId, String(last), 'transcript.jsonl')
+        if (existsSync(src)) copyFileSync(src, path.join(evidenceDir, `${stepId}-${last}.jsonl`))
+      }
+    }
+
+    const cwd = wantsFiles ? d.repo : evidenceDir
+    const addDirs = wantsFiles && wantsTranscript ? [evidenceDir] : undefined
+    const deny = wantsFiles ? RUNS_DENY : []
+
+    const roleRules = cond.role && kits[cond.role] ? kits[cond.role].rules : DEFAULT_JUDGE_RULES
     const instructionsFile = path.join(dir, 'instructions.md')
-    writeFileSync(instructionsFile,
-      'You are a judge. Inspect the evidence read-only and score the work against every criterion from 0 to 1, with a one-sentence reason.\n' +
-      'You never change anything. Answer only with the structured result.\n')
-    const prompt = `Criteria:\n${criteria.map((c) => `- ${c}`).join('\n')}\n\nEvidence to inspect: ${(cond?.inspects ?? []).join(', ') || 'none named'}\n\nOutputs under judgment:\n${JSON.stringify(seen, null, 2)}`
+    writeFileSync(instructionsFile, `${roleRules}\n\nCriteria:\n${cond.criteria.map((c) => `- ${c}`).join('\n')}\n`)
+    const prompt = `Inspect (${inspects.join(', ')}) and return JSON with score (0..1), reason, and citations (exact quotes from inspected files/transcripts).\n\nOutputs under judgment:\n${JSON.stringify(seen, null, 2)}`
+
     const out = await d.host.start({
-      cwd: d.repo, prompt, instructionsFile, settings: 'isolated', model: cond?.model,
-      budget: { usd: d.judgeUsd }, jsonSchema: JUDGE_SCHEMA, tools: JUDGE_TOOLS, transcript: path.join(dir, 'transcript.jsonl'),
+      cwd, prompt, instructionsFile, settings: 'isolated', model: cond.model,
+      pluginDir: cond.role && kits[cond.role] ? kits[cond.role].pluginDir : undefined,
+      hooks: cond.role && kits[cond.role] && Object.keys(kits[cond.role].hooksJson).length > 0 ? kits[cond.role].hooksJson : undefined,
+      addDirs, readonly: { deny },
+      budget: { usd: d.judgeUsd }, jsonSchema: JUDGE_SCHEMA, tools: JUDGE_TOOLS,
+      transcript: path.join(dir, 'transcript.jsonl'),
     })
+
+    const raw = verdictOf(out)
+    const { valid, rejected } = verifyCitations(raw.citations, { repo: d.repo, evidenceDir, wantsFiles, wantsTranscript })
     writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
-      judge: n, criteria, inspects: cond?.inspects ?? [], session: out.session, settings: 'isolated', tools: JUDGE_TOOLS,
-      model: cond?.model, budget: { usd: d.judgeUsd }, loaded: out.loaded, ended: out.ended, usd: out.usd, turns: out.turns,
+      judge: n, criteria: cond.criteria, inspects, cwd, addDirs, deny,
+      session: out.session, settings: 'isolated', harness, tools: JUDGE_TOOLS,
+      model: cond.model, budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
+      ended: out.ended, usd: out.usd, turns: out.turns, citations: valid, rejected,
     }, null, 2))
-    // phase 2 Task E replaces this: no citations yet, so the core fails every judge verdict until E checks and returns them.
-    return { ...verdictOf(out), citations: [], usd: out.usd }
+    return { score: raw.score, reason: raw.reason, citations: valid, usd: out.usd }
   }
 
   return {
     command,
     judge,
-    pin: async () => ({}), // phase 2 Task E replaces this: nothing pinned, so no change is ever reported
-    escalate: async () => undefined, // phase 2 Task E replaces this: no answer, so the fallback applies
+    pin,
+    escalate: async (e) => ('person' in e.to ? answer(e) : undefined),
     approve: (who) => d.ask(`${who}, do you approve?`),
     async step(s, ctx) {
       switch (s.run.kind) {
@@ -148,26 +302,47 @@ export function createExecutor(d: ExecutorDeps): Executor {
   }
 }
 
+function verifyCitations(
+  raw: Citation[],
+  scope: { repo: string; evidenceDir: string; wantsFiles: boolean; wantsTranscript: boolean },
+): { valid: Citation[]; rejected: { citation: Citation; reason: string }[] } {
+  const valid: Citation[] = []
+  const rejected: { citation: Citation; reason: string }[] = []
+  const runsRoot = path.resolve(scope.repo, '.gw/runs')
+  for (const c of raw) {
+    if (!c || (c.source !== 'file' && c.source !== 'transcript') || typeof c.path !== 'string' || typeof c.quote !== 'string') {
+      rejected.push({ citation: c, reason: 'malformed citation' }); continue
+    }
+    const quote = collapseWs(c.quote)
+    if (!quote) { rejected.push({ citation: c, reason: 'empty quote' }); continue }
+    if (path.isAbsolute(c.path)) { rejected.push({ citation: c, reason: 'absolute path outside scope' }); continue }
+
+    const root = c.source === 'file' ? scope.repo : scope.evidenceDir
+    if (c.source === 'file' && !scope.wantsFiles) { rejected.push({ citation: c, reason: 'files not in inspects' }); continue }
+    if (c.source === 'transcript' && !scope.wantsTranscript) { rejected.push({ citation: c, reason: 'transcript not in inspects' }); continue }
+
+    const full = path.resolve(root, c.path)
+    if (!inside(root, full)) { rejected.push({ citation: c, reason: 'path escapes scope' }); continue }
+    if (c.source === 'file' && (full === runsRoot || inside(runsRoot, full))) {
+      rejected.push({ citation: c, reason: 'cannot cite .gw/runs as a repo file' }); continue
+    }
+    if (!existsSync(full) || !statSync(full).isFile()) { rejected.push({ citation: c, reason: 'file not found' }); continue }
+    const content = collapseWs(readFileSync(full, 'utf8'))
+    if (!content.includes(quote)) { rejected.push({ citation: c, reason: 'quote not found in file' }); continue }
+    valid.push(c)
+  }
+  return { valid, rejected }
+}
+
 function promptFor(a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs']): string {
+  const prev = outputs[s.id]
+  const esc = prev && typeof prev.answer === 'string' && typeof prev.answeredBy === 'string'
+    ? `Your escalation was answered by ${prev.answeredBy}: ${prev.answer}\n\n` : ''
   const inputs = Object.fromEntries((s.in ?? []).map((ref) => [ref, resolve(ref, outputs)]))
-  return `${a.prompt ?? ''}${s.in?.length ? `\n\nInputs:\n${JSON.stringify(inputs, null, 2)}` : ''}`.trim()
+  return `${esc}${a.prompt ?? ''}${s.in?.length ? `\n\nInputs:\n${JSON.stringify(inputs, null, 2)}` : ''}`.trim()
 }
 
 const describeSource = (s: Source) => (s.kind === 'file' ? `file ${s.path}` : s.kind === 'output' ? `output ${s.ref}` : `command ${s.command}`)
-
-/** `.gw/roles/<name>.md`: optional frontmatter with `key: [a, b]` lines, then the rules. */
-function readRole(repo: string, name: string): Role | undefined {
-  const file = path.join(repo, '.gw/roles', `${name}.md`)
-  if (!/^[\w.-]+$/.test(name) || name.includes('..') || !existsSync(file)) return undefined
-  const raw = readFileSync(file, 'utf8')
-  const m = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/)
-  const role: Role = { name, rules: (m ? m[2] : raw).trim() }
-  for (const line of (m ? m[1] : '').split('\n')) {
-    const kv = line.match(/^(skills|hooks):\s*\[(.*)\]\s*$/)
-    if (kv) role[kv[1] as 'skills' | 'hooks'] = kv[2].split(',').map((x) => x.trim()).filter(Boolean)
-  }
-  return role
-}
 
 /** The validated result, or the reason it is not one. */
 function readResult(file: string, out: string[]): Result | string {
@@ -185,9 +360,9 @@ function readResult(file: string, out: string[]): Result | string {
   return r
 }
 
-function verdictOf(out: SessionOutcome): { score: number; reason: string } {
-  const s = out.structured as { score?: unknown; reason?: unknown } | undefined
-  if (out.ended !== 'success') return { score: 0, reason: `judge session failed: ${out.error ?? out.ended}` }
-  if (!s || typeof s.score !== 'number' || typeof s.reason !== 'string') return { score: 0, reason: 'judge returned no valid score' }
-  return { score: s.score, reason: s.reason }
+function verdictOf(out: SessionOutcome): { score: number; reason: string; citations: Citation[] } {
+  const s = out.structured as { score?: unknown; reason?: unknown; citations?: unknown } | undefined
+  if (out.ended !== 'success') return { score: 0, reason: `judge session failed: ${out.error ?? out.ended}`, citations: [] }
+  if (!s || typeof s.score !== 'number' || typeof s.reason !== 'string') return { score: 0, reason: 'judge returned no valid score', citations: [] }
+  return { score: s.score, reason: s.reason, citations: Array.isArray(s.citations) ? (s.citations as Citation[]) : [] }
 }
