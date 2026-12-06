@@ -23,8 +23,12 @@ dist-ssr
 *.sln
 *.sw?
 
-# Graph Wizard run folders
-.gw/runs/
+# Graph Wizard run folders, at any depth
+**/.gw/runs/
+
+# Output the starter example's routines write
+examples/starter/notes/
+examples/starter/names.js
 
 # Local tool caches
 .impeccable

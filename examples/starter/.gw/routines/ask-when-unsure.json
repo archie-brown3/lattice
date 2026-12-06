@@ -1,0 +1,56 @@
+{
+  "name": "ask-when-unsure",
+  "trigger": {
+    "kind": "manual"
+  },
+  "blocks": [
+    {
+      "kind": "step",
+      "id": "ask",
+      "title": "Ask which naming style",
+      "out": [
+        "done"
+      ],
+      "run": {
+        "kind": "agent",
+        "role": "builder",
+        "model": "haiku",
+        "effort": "low",
+        "budget": {
+          "usd": 0.1,
+          "turns": 6,
+          "minutes": 3
+        },
+        "prompt": "You must pick a naming style (camelCase or snake_case) for the project, and you are not allowed to guess. Do not create any project files. Write your result.json with status \"escalate\", escalate.reason \"which naming style should I use: camelCase or snake_case?\" and a one-sentence summary."
+      }
+    },
+    {
+      "kind": "step",
+      "id": "apply",
+      "title": "Apply the answer",
+      "in": [
+        "ask.answer"
+      ],
+      "out": [
+        "done"
+      ],
+      "run": {
+        "kind": "agent",
+        "role": "builder",
+        "model": "haiku",
+        "effort": "low",
+        "budget": {
+          "usd": 0.1,
+          "turns": 6,
+          "minutes": 3
+        },
+        "prompt": "The person answered which naming style to use (see the ask.answer input). Create names.js exporting one function that turns a user-name string into the chosen style (for example camelCase: userName; snake_case: user_name), using that style for its own identifiers. Report outputs { done: true }."
+      }
+    }
+  ],
+  "escalation": {
+    "to": {
+      "person": "you"
+    }
+  }
+}

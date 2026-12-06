@@ -1,0 +1,50 @@
+{
+  "name": "write-and-check",
+  "trigger": {
+    "kind": "manual"
+  },
+  "blocks": [
+    {
+      "kind": "step",
+      "id": "write",
+      "title": "Write the summary",
+      "out": [
+        "file"
+      ],
+      "run": {
+        "kind": "agent",
+        "role": "writer",
+        "model": "haiku",
+        "effort": "low",
+        "budget": {
+          "usd": 0.1,
+          "turns": 6,
+          "minutes": 3
+        },
+        "prompt": "Read src/slugify.js. Write notes/summary.md: a summary of what it does in exactly three markdown bullets (lines starting with \"- \"), and nothing else. Report outputs { file: \"notes/summary.md\" }."
+      }
+    },
+    {
+      "kind": "gate",
+      "id": "check",
+      "title": "Judge checks the summary",
+      "pass": {
+        "kind": "judge",
+        "criteria": [
+          "notes/summary.md has exactly three bullets about slugify.js"
+        ],
+        "inspects": [
+          "files"
+        ],
+        "sees": [
+          "write"
+        ],
+        "threshold": 0.8,
+        "role": "judge",
+        "model": "haiku",
+        "label": "three bullets"
+      },
+      "onFail": "stop"
+    }
+  ]
+}
