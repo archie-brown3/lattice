@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { projectOf } from './gw.ts'
 import { readLog } from './run-folder.ts'
 
 const here = (p: string) => new URL(p, import.meta.url).pathname
@@ -289,4 +290,193 @@ test('without --inbox nothing changes', () => {
   assert.equal(r.stdout.trim().split('\n').length, 1)
   const dir = t.runDir(r.stdout)
   assert.ok(!existsSync(path.join(dir, 'pid')) && !existsSync(path.join(dir, 'questions.jsonl')))
+})
+
+// ── Phase 7 Task D: CLI editing commands and projectOf ────────────
+
+test('an agent can build a runnable loop with new, add and set', () => {
+  const t = repo()
+  const file = '.gw/routines/r.json'
+  const loop = JSON.stringify({
+    kind: 'loop', id: 'loop', body: [],
+    until: { kind: 'check', ref: 'work.done', op: '==', value: true },
+    limits: { iterations: 2 },
+  })
+  const step = JSON.stringify({ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'example' } })
+
+  const c1 = t.gwRun(['new', file, '--json'])
+  assert.equal(c1.code, 0, c1.stderr)
+  assert.equal(JSON.parse(c1.stdout).written, true)
+
+  // Empty loop checks work.done before `work` exists: refused without --force, written with --force.
+  const refused = t.gwRun(['add', file, loop, '--json'])
+  assert.equal(refused.code, 1)
+  assert.equal(JSON.parse(refused.stdout).written, false)
+
+  const c2 = t.gwRun(['add', file, loop, '--force', '--json'])
+  assert.equal(c2.code, 0, c2.stderr)
+  assert.equal(JSON.parse(c2.stdout).written, true)
+
+  const c3 = t.gwRun(['add', file, step, '--in', 'loop', '--json'])
+  assert.equal(c3.code, 0, c3.stderr)
+  assert.equal(JSON.parse(c3.stdout).written, true)
+  assert.equal(JSON.parse(c3.stdout).ok, true)
+
+  const c4 = t.gwRun(['set', file, 'work', 'run.budget.usd', '0.1', '--json'])
+  assert.equal(c4.code, 0, c4.stderr)
+  assert.equal(JSON.parse(c4.stdout).written, true)
+
+  assert.equal(t.gwRun(['validate', file]).code, 0)
+
+  const r = t.gwRun(['run', file, '--json', ...withFake], {
+    env: { FAKE_RESULT: JSON.stringify({ status: 'done', summary: 'no', outputs: { done: false } }) },
+  })
+  assert.equal(r.code, 2, r.stderr)
+  assert.equal(JSON.parse(r.stdout).state, 'limit')
+})
+
+test('show lists every block id and says the file is editable', () => {
+  const t = repo()
+  const file = '.gw/routines/r.json'
+  t.gwRun(['new', file])
+  t.gwRun(['add', file, JSON.stringify({
+    kind: 'loop', id: 'loop',
+    body: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'example' } }],
+    until: { kind: 'iterations', n: 2 }, limits: { iterations: 2 },
+  })])
+  t.gwRun(['add', file, JSON.stringify({
+    kind: 'gate', id: 'review', title: 'Final approval', pass: { kind: 'approval', who: '@archie' },
+  })])
+
+  const j = t.gwRun(['show', file, '--json'])
+  assert.equal(j.code, 0, j.stderr)
+  const out = JSON.parse(j.stdout)
+  assert.equal(out.editable, true)
+  assert.equal(out.routine.blocks[0].body[0].id, 'work')
+
+  const txt = t.gwRun(['show', file])
+  assert.equal(txt.code, 0, txt.stderr)
+  assert.match(txt.stdout, /^loop loop$/m)
+  assert.match(txt.stdout, /^  step work$/m)
+  assert.match(txt.stdout, /^gate review — Final approval$/m)
+})
+
+test('a malformed block is refused and the file is unchanged', () => {
+  const t = repo()
+  const file = path.join(t.dir, '.gw/routines/r.json')
+  assert.equal(t.gwRun(['new', file]).code, 0)
+  const before = readFileSync(file)
+
+  const r = t.gwRun(['add', file, '{"kind":"step","id":"x"}', '--json'])
+  assert.equal(r.code, 1)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.written, false)
+  assert.ok(out.introduced.some((i: { rule: string }) => i.rule === 'shape'))
+  assert.ok(out.issues.some((i: { rule: string }) => i.rule === 'shape'))
+  assert.deepEqual(readFileSync(file), before)
+})
+
+test('edits refuse a .ts routine and show still reads it', () => {
+  const t = repo()
+  mkdirSync(path.join(t.dir, '.gw/routines'), { recursive: true })
+  symlinkSync(here('..'), path.join(t.dir, 'src'))
+  const file = path.join(t.dir, '.gw/routines/smoke.ts')
+  copyFileSync(here('../../.gw/routines/smoke.ts'), file)
+  const before = readFileSync(file)
+
+  const add = t.gwRun(['add', file, '{"kind":"step","id":"x","run":{"kind":"command","command":"true"}}'])
+  assert.equal(add.code, 1)
+  assert.match(add.stdout, /not a \.json routine/)
+  assert.match(add.stdout, /gw new/)
+  assert.deepEqual(readFileSync(file), before)
+
+  const show = t.gwRun(['show', file, '--json'])
+  assert.equal(show.code, 0, show.stderr)
+  const out = JSON.parse(show.stdout)
+  assert.equal(out.editable, false)
+  assert.equal(out.routine.name, 'smoke')
+})
+
+test('a block read from stdin keeps quotes and newlines', () => {
+  const t = repo()
+  const file = '.gw/routines/r.json'
+  t.gwRun(['new', file])
+  const prompt = 'it\'s "x"\nnext'
+  const block = JSON.stringify({ kind: 'step', id: 's', run: { kind: 'agent', role: 'example', prompt } })
+
+  const add = t.gwRun(['add', file, '-'], { input: block })
+  assert.equal(add.code, 0, add.stderr)
+
+  const show = t.gwRun(['show', file, '--json'])
+  assert.equal(show.code, 0, show.stderr)
+  assert.deepEqual(JSON.parse(show.stdout).routine.blocks[0].run.prompt, prompt)
+})
+
+test('a routine in another project uses that project, not the cwd', () => {
+  const proj = mkdtempSync(path.join(tmpdir(), 'gw-proj-'))
+  mkdirSync(path.join(proj, '.gw/roles'), { recursive: true })
+  copyFileSync(here('../../.gw/roles/example.md'), path.join(proj, '.gw/roles/example.md'))
+  const otherCwd = mkdtempSync(path.join(tmpdir(), 'gw-other-cwd-'))
+  const file = path.join(proj, '.gw/routines/r.json')
+
+  const runFromOther = (args: string[]) =>
+    spawnSync('node', [gw, ...args], { cwd: otherCwd, encoding: 'utf8', input: '', env: { ...process.env, FAKE_SCENARIO: 'success' } })
+
+  assert.equal(runFromOther(['new', file]).status, 0)
+  const step = JSON.stringify({ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'example', budget: { usd: 0.1 } } })
+  assert.equal(runFromOther(['add', file, step]).status, 0)
+
+  const val = runFromOther(['validate', file])
+  assert.equal(val.status, 0, val.stdout + val.stderr)
+
+  const r = runFromOther(['run', file, '--json', ...withFake])
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.ok(out.dir.startsWith(path.join(proj, '.gw/runs')) || out.dir.startsWith(path.join(realpathSync(proj), '.gw/runs')))
+  assert.ok(existsSync(path.join(out.dir, 'log.jsonl')))
+  assert.ok(!existsSync(path.join(otherCwd, '.gw/runs')))
+})
+
+test('projectOf finds the folder above .gw, else the cwd', () => {
+  assert.equal(projectOf('/a/b/.gw/routines/x.json'), '/a/b')
+  assert.equal(projectOf('src/node/fixtures/one-step.ts'), process.cwd())
+})
+
+test('wrap and rm through the CLI', () => {
+  const t = repo()
+  const file = '.gw/routines/r.json'
+  t.gwRun(['new', file])
+  t.gwRun(['add', file, '{"kind":"step","id":"a","run":{"kind":"command","command":"true"}}'])
+  t.gwRun(['add', file, '{"kind":"step","id":"b","run":{"kind":"command","command":"true"}}'])
+
+  const w = t.gwRun(['wrap', file, 'a,b', '{"kind":"loop","id":"L","until":{"kind":"iterations","n":2},"limits":{"iterations":2}}'])
+  assert.equal(w.code, 0, w.stderr)
+
+  const shown = t.gwRun(['show', file])
+  assert.equal(shown.code, 0)
+  assert.match(shown.stdout, /^loop L\n  step a\n  step b/m)
+
+  const rm = t.gwRun(['rm', file, 'L'])
+  assert.equal(rm.code, 0, rm.stderr)
+  assert.deepEqual(JSON.parse(t.gwRun(['show', file, '--json']).stdout).routine.blocks, [])
+})
+
+test('set takes plain words as a string and --unset deletes', () => {
+  const t = repo()
+  const file = '.gw/routines/r.json'
+  t.gwRun(['new', file])
+  t.gwRun(['add', file, '{"kind":"step","id":"build","run":{"kind":"agent","role":"example"}}'])
+
+  assert.equal(t.gwRun(['set', file, 'build', 'run.prompt', 'Fix', 'the', 'tests']).code, 0)
+  assert.equal(t.gwRun(['set', file, 'build', 'title', 'Build', 'step']).code, 0)
+  let shown = JSON.parse(t.gwRun(['show', file, '--json']).stdout)
+  assert.equal(shown.routine.blocks[0].run.prompt, 'Fix the tests')
+  assert.equal(shown.routine.blocks[0].title, 'Build step')
+
+  assert.equal(t.gwRun(['set', file, 'build', 'title', '--unset']).code, 0)
+  shown = JSON.parse(t.gwRun(['show', file, '--json']).stdout)
+  assert.equal('title' in shown.routine.blocks[0], false)
+
+  // Giving both a value and --unset is an error.
+  assert.equal(t.gwRun(['set', file, 'build', 'title', 'nope', '--unset']).code, 1)
 })

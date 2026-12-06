@@ -16,7 +16,7 @@ Early prototype, December 2026. Nothing here is stable.
 | --- | --- |
 | Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate and parallel, with pinning, escalation (pause default) and citation-checked judge verdicts. |
 | Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code (`--safe-mode`) and `agy` CLI hosts, and the guardrailed executor. |
-| CLI (`gw`) | `gw validate` (including role/skill/hook checks) and `gw run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine-editing commands (`new`, `show`, `add`, `wrap`, `set`, `rm`) come next alongside the App Shell. |
+| CLI (`gw`) | `gw validate` (including role/skill/hook checks) and `gw run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine editing on plain JSON: `new`, `show`, `add`, `wrap`, `set`, `rm` (see "Editing a routine"). `gw run --inbox` and `gw ui` serve the app. |
 | Canvas (`src/App.tsx`, `src/nodes.tsx`) | Working. Animates a scripted demo, or watches a real run at `?run=<id>`, including pinned counts, pin-changed flags, escalations, judge citations and paused state. |
 | Routine files | Plain JSON (`.gw/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
 | Real agents | Phase 1 accepted on real Haiku runs; Phase 2 guardrails wired and tested on fakes (Claude Haiku safe-mode probe ready at `src/node/probes/safe-mode.ts`; `agy` CLI host verified against live `agy`). |
@@ -73,13 +73,35 @@ A routine is a TypeScript file whose default export is a `Routine`. See `.gw/rou
 
 ```bash
 npm run gw -- validate <routine.json|routine.ts> [--json]
-npm run gw -- run <routine.json|routine.ts> [--yes] [--json] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]
+npm run gw -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]
 ```
 
 - `validate` prints the validator's issues (including missing roles, skills, or hooks) and exits 1 on any error. `--json` prints them as one object, for agents.
 - `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness agy` switches to the headless `agy` CLI adapter; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
 - Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 4 paused (unanswered escalation), 1 failed or refused.
 - A real run starts headless Claude Code sessions and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
+
+## Editing a routine
+
+```bash
+npm run gw -- new <file.json> [--name <name>] [--json]
+npm run gw -- show <file> [--json]
+npm run gw -- add <file> <block-json | -> [--in <id> [--branch <n>] | --after <id> | --before <id>] [--force] [--json]
+npm run gw -- wrap <file> <id,id,...> <block-json | -> [--force] [--json]
+npm run gw -- set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]
+npm run gw -- rm <file> <id> [--force] [--json]
+```
+
+- **The file.** An editable routine is a plain `.json` `Routine` under `<project>/.gw/routines/`. `.ts` routines run and show (`editable: false`) but edits refuse them; start a `.json` with `gw new`.
+- **The project** is the folder holding the `.gw/` the file sits under, wherever `gw` runs from, so roles and runs use that project. A file outside any `.gw/` uses the current directory.
+- **Blocks go in as JSON**; pass `-` to read from stdin when shell quoting would mangle a prompt. `set` values are JSON, or plain words taken as a string; `--unset` deletes the field. `@routine` addresses the routine itself.
+- **Refused unless forced.** An edit that would add a validator error is refused and the file stays unchanged; `--force` writes it anyway, except a `shape` error (a malformed block). `show` lists block ids and issues after every edit. Run `gw` with no arguments for usage and the path to the block shapes (`src/core/model.ts`).
+
+```bash
+npm run gw -- new .gw/routines/r.json
+npm run gw -- add .gw/routines/r.json '{"kind":"step","id":"work","out":["done"],"run":{"kind":"agent","role":"example"}}'
+npm run gw -- set .gw/routines/r.json work run.budget.usd 0.1
+```
 
 A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log is its checkpoint and the canvas's only source:
 
@@ -128,6 +150,6 @@ Published prototypes (private claude.ai artifacts):
 
 ## Next
 
-- CLI editing commands (`gw new`, `show`, `add`, `wrap`, `set`, `rm` on plain JSON) + App Shell MVP (multi-project sidebar, Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar).
+- App Shell MVP (multi-project sidebar, Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar).
 - Remaining blocks (`branch`, `map`, `call`, and joins beyond `all`) landing directly into the app and CLI.
 - Direct visual editing on top of the shared `edit` engine, followed later by memory, orchestration, self-improvement proposals, and a persistent cloud/VPS daemon.

@@ -1,4 +1,4 @@
-// The `gw` CLI: validate a routine file, or run it.
+// The `gw` CLI: validate, inspect, edit or run a routine file.
 // Exit codes: 0 done, 2 limit, 3 waiting, 4 paused, 1 failed or refused.
 import { appendFileSync, existsSync, mkdtempSync, statSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -9,9 +9,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ceiling } from '../core/ceiling.ts'
 import type { QuestionItem, Reply } from '../api-types.ts'
-import type { Answer, Escalation, Routine } from '../core/model.ts'
+import type { Edit, Place } from '../core/edit.ts'
+import type { Answer, Block, Escalation, Routine } from '../core/model.ts'
 import { run, type RunEvent } from '../core/run.ts'
 import { validate, type Issue } from '../core/validate.ts'
+import { editable, editFile, newFile, type EditOutcome } from './edit-file.ts'
 import { createExecutor, referencedRoles } from './executor.ts'
 import * as agyHost from './host-agy.ts'
 import * as claudeHost from './host-claude.ts'
@@ -23,10 +25,18 @@ const CONFIRM_ABOVE_USD = 5 // default, review
 const JUDGE_USD = 0.25 // default, review: the cap on one judge session
 const CANVAS = 'http://localhost:5173'
 const EXIT = { done: 0, limit: 2, waiting: 3, paused: 4, failed: 1 } as const
+const MODEL_FILE = fileURLToPath(new URL('../core/model.ts', import.meta.url))
 const USAGE =
   'usage: gw validate <file> [--json]\n' +
   '       gw run <file> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]\n' +
-  '       gw ui [--port 4317]\n'
+  '       gw ui [--port 4317]\n' +
+  '       gw new <file.json> [--name <name>] [--json]\n' +
+  '       gw show <file> [--json]\n' +
+  '       gw add <file> <block-json | -> [--in <id> [--branch <n>] | --after <id> | --before <id>] [--force] [--json]\n' +
+  '       gw wrap <file> <id,id,...> <block-json | -> [--force] [--json]\n' +
+  '       gw set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]\n' +
+  '       gw rm <file> <id> [--force] [--json]\n' +
+  `Block and field shapes: ${MODEL_FILE}\n`
 
 const say = (s: string) => process.stdout.write(s + '\n')
 const warn = (s: string) => process.stderr.write(s + '\n')
@@ -136,6 +146,14 @@ export function roleIssues(repo: string, r: Routine, home = homedir()): Issue[] 
   }
 }
 
+/** The project a routine belongs to: the folder holding the .gw/ the file sits under; process.cwd() when it sits under none. */
+export function projectOf(file: string): string {
+  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) {
+    if (path.basename(d) === '.gw') return path.dirname(d)
+    if (path.dirname(d) === d) return process.cwd()
+  }
+}
+
 function parse(argv: string[]) {
   try {
     return parseArgs({
@@ -145,6 +163,13 @@ function parse(argv: string[]) {
         yes: { type: 'boolean' },
         inbox: { type: 'boolean' },
         port: { type: 'string' },
+        force: { type: 'boolean' },
+        unset: { type: 'boolean' },
+        in: { type: 'string' },
+        after: { type: 'string' },
+        before: { type: 'string' },
+        branch: { type: 'string' },
+        name: { type: 'string' },
         harness: { type: 'string' },
         'claude-bin': { type: 'string' },
         'agy-bin': { type: 'string' },
@@ -187,6 +212,115 @@ async function ui(port: number): Promise<number> {
   })
 }
 
+type Opts = NonNullable<ReturnType<typeof parse>>['values']
+
+function printIssues(issues: Issue[]) {
+  for (const i of issues) say(`${i.level} ${i.rule} at ${i.at}: ${i.message}`)
+}
+
+function allIssues(repo: string, routine: Routine): Issue[] {
+  const base = validate(routine)
+  return base.some((i) => i.rule === 'shape') ? base : [...base, ...roleIssues(repo, routine)]
+}
+
+function showBlocks(blocks: Block[], depth = 0) {
+  const pad = '  '.repeat(depth)
+  for (const b of blocks) {
+    say(`${pad}${b.kind} ${b.id}${b.title ? ` — ${b.title}` : ''}`)
+    if (b.kind === 'loop' || b.kind === 'map') showBlocks(b.body, depth + 1)
+    else if (b.kind === 'parallel') {
+      b.branches.forEach((branch, n) => { say(`${pad}  [${n}]`); showBlocks(branch, depth + 2) })
+    } else if (b.kind === 'branch') {
+      for (const [k, list] of Object.entries(b.cases)) { say(`${pad}  [${k}]`); showBlocks(list, depth + 2) }
+      if (b.else) { say(`${pad}  [else]`); showBlocks(b.else, depth + 2) }
+    }
+  }
+}
+
+async function runShow(file: string, json?: boolean): Promise<number> {
+  let routine: Routine
+  try { routine = await load(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
+  const issues = allIssues(projectOf(file), routine)
+  const ok = !issues.some((i) => i.level === 'error')
+  if (json) say(JSON.stringify({ ok, editable: editable(file), issues, routine }))
+  else {
+    if (!issues.some((i) => i.rule === 'shape')) showBlocks(routine.blocks)
+    printIssues(issues)
+  }
+  return 0
+}
+
+function finishEdit(file: string, out: EditOutcome, json?: boolean): number {
+  if (json) say(JSON.stringify(out))
+  else {
+    say(out.written ? `wrote ${file}` : `refused: ${out.error}`)
+    printIssues(out.issues)
+  }
+  return out.written ? 0 : 1
+}
+
+function readBlock(raw: string): { block: Block } | { error: string } {
+  const text = raw === '-' ? readFileSync(0, 'utf8') : raw
+  try { return { block: JSON.parse(text) as Block } } catch (e) {
+    return { error: `block is not valid JSON (${(e as Error).message}); pass a JSON object or - for stdin` }
+  }
+}
+
+function parseSetValue(raw: string): unknown {
+  try { return JSON.parse(raw) } catch { return raw }
+}
+
+function runEdit(command: string, rest: string[], v: Opts): number {
+  const [file, a, b, ...tail] = rest
+  if (!file) { warn(USAGE); return 1 }
+  const fail = (error: string) => finishEdit(file, { written: false, ok: false, issues: [], introduced: [], error }, v.json)
+
+  if (command === 'new') {
+    if (a !== undefined) { warn(USAGE); return 1 }
+    return finishEdit(file, newFile(file, v.name), v.json)
+  }
+  if (command === 'add') {
+    if (a === undefined || b !== undefined) { warn(USAGE); return 1 }
+    if (v.branch !== undefined) {
+      if (!/^\d+$/.test(v.branch)) { warn(`gw: --branch must be a non-negative integer\n${USAGE}`); return 1 }
+      if (v.in === undefined) { warn(`gw: --branch requires --in <id>\n${USAGE}`); return 1 }
+    }
+    const parsed = readBlock(a)
+    if ('error' in parsed) return fail(parsed.error)
+    const at: Place = {
+      ...(v.in !== undefined ? { in: v.in } : {}),
+      ...(v.branch !== undefined ? { branch: Number(v.branch) } : {}),
+      ...(v.after !== undefined ? { after: v.after } : {}),
+      ...(v.before !== undefined ? { before: v.before } : {}),
+    }
+    return finishEdit(file, editFile(file, { op: 'add', block: parsed.block, at }, { force: v.force }), v.json)
+  }
+  if (command === 'wrap') {
+    if (a === undefined || b === undefined || tail.length > 0) { warn(USAGE); return 1 }
+    const parsed = readBlock(b)
+    if ('error' in parsed) return fail(parsed.error)
+    const ids = a.split(',').map((s) => s.trim()).filter(Boolean)
+    return finishEdit(file, editFile(file, { op: 'wrap', ids, into: parsed.block }, { force: v.force }), v.json)
+  }
+  if (command === 'set') {
+    if (a === undefined || b === undefined) { warn(USAGE); return 1 }
+    if (v.unset) {
+      if (tail.length > 0) { warn(`gw: cannot give a value with --unset\n${USAGE}`); return 1 }
+      return finishEdit(file, editFile(file, { op: 'set', target: a, path: b }, { force: v.force }), v.json)
+    }
+    if (tail.length === 0) { warn(`gw: set requires a <value> (or - for stdin), or --unset\n${USAGE}`); return 1 }
+    const raw = tail.length === 1 && tail[0] === '-' ? readFileSync(0, 'utf8') : tail.join(' ')
+    const edit: Edit = { op: 'set', target: a, path: b, value: parseSetValue(raw) }
+    return finishEdit(file, editFile(file, edit, { force: v.force }), v.json)
+  }
+  if (command === 'rm') {
+    if (a === undefined || b !== undefined) { warn(USAGE); return 1 }
+    return finishEdit(file, editFile(file, { op: 'rm', id: a }, { force: v.force }), v.json)
+  }
+  warn(USAGE)
+  return 1
+}
+
 async function main(argv: string[]): Promise<number> {
   const args = parse(argv)
   if (!args) return 1
@@ -196,6 +330,13 @@ async function main(argv: string[]): Promise<number> {
     const port = Number(args.values.port ?? 4317)
     if (!Number.isInteger(port) || port < 0 || port > 65535) { warn(`gw: bad port "${args.values.port}"\n${USAGE}`); return 1 }
     return ui(port)
+  }
+  if (command === 'show') {
+    if (!file || args.positionals.length > 2) { warn(USAGE); return 1 }
+    return runShow(file, json)
+  }
+  if (command === 'new' || command === 'add' || command === 'wrap' || command === 'set' || command === 'rm') {
+    return runEdit(command, args.positionals.slice(1), args.values)
   }
   if ((command !== 'validate' && command !== 'run') || !file) { warn(USAGE); return 1 }
 
@@ -209,8 +350,8 @@ async function main(argv: string[]): Promise<number> {
   let routine: Routine
   try { routine = await load(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
 
-  const repo = process.cwd()
-  const issues = [...validate(routine), ...roleIssues(repo, routine)]
+  const repo = projectOf(file)
+  const issues = allIssues(repo, routine)
   const ok = !issues.some((i) => i.level === 'error')
   if (command === 'validate' || !ok) {
     if (json) say(JSON.stringify({ ok, issues }))
