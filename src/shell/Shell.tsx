@@ -1,10 +1,15 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { RunSummary } from '../api-types.ts'
 import { Canvas, runStatus } from '../canvas.tsx'
-import { fresh } from '../demo.ts'
+import { find } from '../core/walk.ts'
+import { fresh, type Live } from '../demo.ts'
 import { fetchRoutine, useRunLog } from '../live.ts'
 import type { Routine, RunState } from '../core/model.ts'
+import type { Issue } from '../core/validate.ts'
 import { api, runBase, useRoute, type Route } from './client.ts'
+import { Inspector } from './Inspector.tsx'
+import { PromptBar } from './PromptBar.tsx'
+import { Questions } from './Questions.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { DesignBar, RunBar } from './Toolbar.tsx'
 
@@ -74,6 +79,9 @@ export default function Shell() {
   const file = route.routine ?? routines.data?.[0]?.file
   const nav = (next: Partial<Route>) => go({ project, routine: undefined, run: undefined, node: undefined, view: 'design', ...next })
 
+  /** The prompt bar finished: reload the list, and open the routine it named. */
+  const changed = (f?: string) => { routines.reload(); if (f) go({ project, routine: f, run: undefined, node: undefined, view: 'design' }) }
+
   const stage = (() => {
     if (!list) return <Note bar>{projects.error ?? 'Loading…'}</Note>
     if (list.length === 0) return <Note bar>Add a folder to start. Any folder works; git is optional.</Note>
@@ -82,11 +90,11 @@ export default function Shell() {
     if (route.view === 'runs') {
       if (!route.run) return <Note bar>Pick a run from the list.</Note>
       const base = runBase(picked.id, route.run)
-      return <RunView key={base} project={picked.id} run={route.run} summary={runs.data?.find((r) => r.id === route.run)} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onStopped={runs.reload} />
+      return <RunView key={base} project={picked.id} run={route.run} summary={runs.data?.find((r) => r.id === route.run)} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onChanged={runs.reload} />
     }
-    if (routines.data?.length === 0) return <Note bar>No routines yet. Describe one in the prompt bar, or run <code>gw new</code>.</Note>
+    if (routines.data?.length === 0) return <><Note bar>No routines yet. Describe one in the prompt bar, or run <code>gw new</code>.</Note><PromptBar project={picked.id} onDone={changed} /></>
     if (!file) return <Note bar>{routines.error ?? 'Loading…'}</Note>
-    return <DesignView key={`${picked.id}/${file}`} project={picked.id} file={file} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })}
+    return <DesignView key={`${picked.id}/${file}`} project={picked.id} file={file} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onEdited={changed}
       onStarted={(run) => { runs.reload(); go({ view: 'runs', run, routine: undefined, node: undefined }) }} />
   })()
 
@@ -105,8 +113,8 @@ export default function Shell() {
   )
 }
 
-function DesignView({ project, file, selected, onSelect, onStarted }: {
-  project: string; file: string; selected?: string; onSelect: (id: string | null) => void; onStarted: (run: string) => void
+function DesignView({ project, file, selected, onSelect, onStarted, onEdited }: {
+  project: string; file: string; selected?: string; onSelect: (id: string | null) => void; onStarted: (run: string) => void; onEdited: (file?: string) => void
 }) {
   const detail = usePoll(`${project}/${file}`, () => api.routine(project, file), 5000)
   const d = detail.data
@@ -116,14 +124,16 @@ function DesignView({ project, file, selected, onSelect, onStarted }: {
       <DesignBar name={d?.routine?.name ?? d?.name ?? file} detail={d} onStart={async (harness) => onStarted((await api.start(project, file, harness)).run)} />
       {!d ? <Note mono={!!detail.error} bad={!!detail.error}>{detail.error ?? 'Loading…'}</Note>
         : d.loadError ? <Note mono bad>{d.loadError}</Note>
-        : d.routine ? <div className="stage"><Boundary key={revision(d.routine)}><Canvas key={`${file}:${revision(d.routine)}`} routine={d.routine} source={{ live }} selected={selected} onSelect={onSelect} /></Boundary></div>
+        : d.routine ? <div className="stage"><Boundary key={revision(d.routine)}><Canvas key={`${file}:${revision(d.routine)}`} routine={d.routine} source={{ live }} selected={selected} onSelect={onSelect} /></Boundary>
+          <Panel routine={d.routine} id={selected} live={live} issues={d.issues} project={project} onClose={() => onSelect(null)} /></div>
         : null}
+      <PromptBar project={project} file={d?.editable ? file : undefined} onDone={(f) => { detail.reload(); onEdited(f) }} />
     </>
   )
 }
 
-function RunView({ project, run, summary, selected, onSelect, onStopped }: {
-  project: string; run: string; summary?: RunSummary; selected?: string; onSelect: (id: string | null) => void; onStopped: () => void
+function RunView({ project, run, summary, selected, onSelect, onChanged }: {
+  project: string; run: string; summary?: RunSummary; selected?: string; onSelect: (id: string | null) => void; onChanged: () => void
 }) {
   const base = runBase(project, run)
   const live = useRunLog(base)
@@ -146,11 +156,19 @@ function RunView({ project, run, summary, selected, onSelect, onStopped }: {
   return (
     <>
       <RunBar routine={name} runId={run} status={status} live={running} onStop={async () => {
-        try { const r = await api.stop(project, run); onStopped(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
+        try { const r = await api.stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
       }} />
+      <Questions project={project} run={run} live={running} moved={JSON.stringify([live.states, live.finished, Object.keys(live.verdicts), live.usd])} onChange={onChanged} />
       {!found ? <Note>Loading run…</Note>
         : 'error' in found ? <Note mono bad>{found.error}</Note>
-        : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary></div>}
+        : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>
+          <Panel routine={found.routine} id={selected} live={live} project={project} run={run} onClose={() => onSelect(null)} /></div>}
     </>
   )
+}
+
+/** The inspector for the selected node, or nothing when none is selected or the id is not in the routine. */
+function Panel({ routine, id, ...rest }: { routine: Routine; id?: string; live: Live; issues?: Issue[]; project: string; run?: string; onClose: () => void }) {
+  const block = id ? find(routine, id) : undefined
+  return block ? <Inspector key={block.id} block={block} {...rest} /> : null
 }

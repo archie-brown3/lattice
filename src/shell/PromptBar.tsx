@@ -1,0 +1,44 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api } from './client.ts'
+
+type Done = { ok: boolean; summary: string; usd: number }
+
+/** One shot, no history: describe a routine or a change, and an agent carries it out with `gw`. Sonnet, 40 turns, $0.50 a prompt. */
+export function PromptBar({ project, file, onDone }: { project: string; file?: string; onDone: (file?: string) => void }) {
+  const [text, setText] = useState('')
+  const [since, setSince] = useState<number>()
+  const [secs, setSecs] = useState(0)
+  const [done, setDone] = useState<Done>()
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    if (since === undefined) return
+    const id = setInterval(() => setSecs(Math.floor((Date.now() - since) / 1000)), 500)
+    return () => clearInterval(id)
+  }, [since])
+
+  const busy = since !== undefined
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const t = text.trim()
+    if (!t || busy) return
+    setDone(undefined); setSecs(0); setSince(Date.now())
+    let result: Done & { file?: string }
+    try { result = await api.prompt(project, t, file) } catch (err) { result = { ok: false, summary: (err as Error).message, usd: 0 } }
+    if (!mounted.current) return
+    setSince(undefined); setDone(result)
+    if (result.ok) { setText(''); onDone(result.file) }
+  }
+
+  return (
+    <form className="prompt" onSubmit={submit}>
+      {done && <p className="prompt-done" data-bad={!done.ok || undefined} role="status"><span>{done.summary.split('\n')[0]}</span>{done.usd > 0 && <code>${done.usd.toFixed(2)}</code>}</p>}
+      <div className="prompt-row">
+        <input value={busy ? '' : text} onChange={(e) => setText(e.target.value)} disabled={busy} aria-label="Describe a routine, or a change to this one"
+          placeholder={busy ? `Editing with gw… ${secs}s` : 'Describe a routine, or a change to this one'} autoComplete="off" spellCheck />
+        <button className="btn accent" type="submit" disabled={busy || !text.trim()}>{busy ? 'Working…' : 'Send'}</button>
+      </div>
+      <p className="hint">Sonnet edits your routines with gw. At most $0.50 a prompt. One request at a time, no history.</p>
+    </form>
+  )
+}

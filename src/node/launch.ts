@@ -69,7 +69,7 @@ export function createLauncher(o: { claudeBin?: string } = {}): Launcher {
       const gw = `node ${GW}`
       const brief =
         `You edit this project's routines, and only through \`${gw} new|show|add|wrap|set|rm\` on files under .gw/routines/.` +
-        (file ? ` Work on .gw/routines/${file}.` : '') +
+        (file ? ` The routine open in the app is .gw/routines/${file}: change that one, unless the request asks for a new routine (then start one with \`new\`).` : '') +
         ` Run \`${gw} show\` after each edit to check it. Finish with one sentence on what changed, and the routine's file name on its own last line.\n\nRequest: ${text}`
       const args = ['-p', brief, '--model', 'sonnet', '--safe-mode', '--max-turns', '40', '--max-budget-usd', '0.50', '--allowedTools', `Bash(${gw} *)`, '--output-format', 'json']
       return new Promise((resolve) => {

@@ -63,7 +63,7 @@ The software factory template (`softwareFactory` in `src/core/factory.ts`) follo
 
 ```bash
 npm install
-npm run dev     # the canvas at http://localhost:5173
+npm run dev     # the app at http://localhost:5173 (see The app)
 npm test        # Node's built-in runner (Node 22.18+ for TypeScript)
 npm run lint
 npm run build
@@ -80,6 +80,16 @@ npm run gw -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harnes
 - `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness agy` switches to the headless `agy` CLI adapter; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
 - Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 4 paused (unanswered escalation), 1 failed or refused.
 - A real run starts headless Claude Code sessions and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
+
+## The app
+
+Run it with `npm run dev`, or `npm run build && npm run gw -- ui` (serves on 127.0.0.1:4317).
+
+- **Projects.** Any folder works; git is optional. Add one in the sidebar by pasting its path (⌥⌘C in Finder copies it). A folder that has moved shows as "missing" with a Remove button, and Remove never touches the folder.
+- **Design** shows a routine's blocks on the canvas, with its validity and cost ceiling. Select a block to open the Node Inspector: a summary, the block's definition and issues, and an Engineering level with each attempt's cost, manifest, result and a copyable `claude --resume` command. **Start run** asks first when the ceiling is above $5 or unbounded.
+- **Runs** lists past and live runs, newest first. A live run's canvas follows its log, and **Stop** ends it. When a run asks a question (an approval or an escalation), a strip under the toolbar shows it. Approve or Reject, or Continue, Stop run or Pause run with an optional note. Answers are written to the run folder, so they survive a server restart.
+- **Prompt bar.** Describe a routine, or a change to the open one, in plain words. One Sonnet agent carries it out with the `gw` editing commands, at most 40 turns and $0.50 a prompt, with no conversation history.
+- **Legacy routes.** `?demo` plays the scripted demo, and `?run=<id>` opens the old single-run view of `/.gw/runs/<id>/`. The bare URL opens the app.
 
 ## Editing a routine
 

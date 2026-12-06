@@ -75,7 +75,7 @@ export function Sidebar(p: Props) {
                     <button className="row-main run" aria-current={inRuns && r.id === p.route.run ? 'true' : undefined} onClick={() => p.onRun(r.id)} data-state={DOT[r.status]}>
                       <span className="run-top"><span className="dot" aria-hidden="true" /><span className="row-name">{r.routine}</span></span>
                       <span className="run-meta">
-                        {r.status === 'waiting-on-you' || r.questions > 0 ? <span className="needs">Needs you</span> : WORD[r.status]} · {ago(r.started)} · ${r.usd.toFixed(2)}
+                        {r.status === 'waiting-on-you' || r.questions > 0 ? <span className="needs">Needs you{r.questions > 1 ? ` (${r.questions})` : ''}</span> : WORD[r.status]} · {ago(r.started)} · ${r.usd.toFixed(2)}
                       </span>
                     </button>
                   </li>

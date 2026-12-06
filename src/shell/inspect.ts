@@ -1,0 +1,84 @@
+// What the Node Inspector says about one block, as data, so the three disclosure levels can be tested without rendering.
+import type { Block, RunState, Verdict } from '../core/model.ts'
+import type { Issue } from '../core/validate.ts'
+import type { Live } from '../demo.ts'
+import { describe } from '../core/conditions.ts'
+
+export type Inspection = {
+  summary: { kind: string; title: string; state?: RunState; line?: string }
+  details: [label: string, value: string][]
+  engineering: { attempts: { n: number; usd?: number; ended?: string; session?: string }[]; issues: Issue[] }
+}
+
+const money = (usd: number) => `$${usd}`
+const who = (to: Record<string, string>) => Object.values(to)[0] ?? ''
+
+/** A verdict in words. Only a deterministic or human pass is "verified"; a model's pass and a count are not, and say so. */
+export function verdictLine(v: Verdict): string {
+  const seen = v.inspects?.length ? `inspected ${v.inspects.join(', ')}` : v.detail
+  if (!v.pass) return `Failed: ${v.detail}`
+  switch (v.authority) {
+    case 'deterministic': return `Verified by tests · ${seen}`
+    case 'human': return `Verified by approval · ${seen}`
+    case 'llm': return `Claimed by a model judge, not verified · ${seen}`
+    case 'count': return `Counted, not verified · ${seen}`
+  }
+}
+
+function summaryOf(b: Block, live?: Live): Inspection['summary'] {
+  const state = live?.states[b.id]
+  const verdict = live?.verdicts[b.id]
+  const base = { title: b.title ?? b.id, ...(state ? { state } : {}) }
+  const withLine = (kind: string, role: string) => {
+    const line = state === 'claimed' ? 'Claimed, not verified'
+      : state === 'verified' ? 'Verified by a passing check'
+      : verdict ? verdictLine(verdict)
+      : role
+    return { kind, ...base, ...(line ? { line } : {}) }
+  }
+  if (b.kind === 'step') {
+    const r = b.run
+    return withLine(r.kind === 'agent' ? 'Agent' : r.kind === 'command' ? 'Command' : 'Person', r.kind === 'agent' ? r.role : r.kind === 'command' ? r.command : r.who)
+  }
+  if (b.kind === 'gate') return withLine('Gate', describe(b.pass))
+  if (b.kind === 'loop') return withLine('Loop', describe(b.until))
+  return withLine(b.kind[0]!.toUpperCase() + b.kind.slice(1), '')
+}
+
+function detailsOf(b: Block): [string, string][] {
+  const rows: [string, string][] = []
+  if (b.kind === 'step') {
+    const r = b.run
+    if (r.kind === 'agent') {
+      const budget = [r.budget?.usd !== undefined && money(r.budget.usd), r.budget?.turns !== undefined && `${r.budget.turns} turns`, r.budget?.minutes !== undefined && `${r.budget.minutes} min`].filter(Boolean).join(', ')
+      rows.push(['Role', r.role], ['Model', r.model ?? 'default'], ['Effort', r.effort ?? 'default'], ['Session', r.session ?? 'fresh'], ['Budget', budget || 'none'], ['Prompt', r.prompt ?? ''])
+    } else if (r.kind === 'command') rows.push(['Command', r.command])
+    else rows.push(['Who', r.who], ['Asks', r.ask])
+    rows.push(['Reads', (b.in ?? []).join(', ')], ['Writes', (b.out ?? []).join(', ')])
+  } else if (b.kind === 'gate') {
+    const f = b.onFail
+    rows.push(['Passes when', describe(b.pass)], ['On fail', !f ? 'go round again' : f === 'stop' ? 'stop the run' : f === 'retry' ? 'go round again' : `escalate to ${who(f.to as Record<string, string>)}`])
+  } else if (b.kind === 'loop') {
+    const l = b.limits
+    rows.push(['Until', describe(b.until)], ['Limits', [`${l.iterations} iterations`, l.minutes !== undefined && `${l.minutes} min`, l.usd !== undefined && money(l.usd)].filter(Boolean).join(', ')],
+      ['On limit', b.onLimit ?? 'flag'], ['Checked after', b.checkAfter ?? ''], ['Also pins', (b.pin ?? []).join(', ')])
+  } else rows.push(['Kind', b.kind])
+  return rows.filter(([, v]) => v !== '')
+}
+
+export function inspect(block: Block, live?: Live, issues: Issue[] = []): Inspection {
+  // The run log keeps only each step's latest attempt, so earlier ones list by number alone.
+  const last = live?.attempts[block.id]
+  const attempts = last
+    ? [...Array.from({ length: last.n - 1 }, (_, i) => ({ n: i + 1 })), { n: last.n, usd: last.usd, ended: last.ended, ...(last.session ? { session: last.session } : {}) }]
+    : []
+  return { summary: summaryOf(block, live), details: detailsOf(block), engineering: { attempts, issues: issues.filter((i) => i.at === block.id) } }
+}
+
+/** The manifest's `loaded` block (what the session really had), read defensively: it is JSON from disk. */
+export function loadedOf(manifest: unknown): { model?: string; tools: string[]; plugins: string[] } | undefined {
+  const l = (manifest as { loaded?: { model?: unknown; tools?: unknown; plugins?: unknown } } | null | undefined)?.loaded
+  if (!l || typeof l !== 'object') return undefined
+  const names = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : (x as { name?: string })?.name ?? '')).filter(Boolean) : [])
+  return { ...(typeof l.model === 'string' ? { model: l.model } : {}), tools: names(l.tools), plugins: names(l.plugins) }
+}
