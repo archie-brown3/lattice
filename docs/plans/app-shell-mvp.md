@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo the Lead dispatches each task to an agent in Herdr. Agents never commit: the Lead reviews each task and commits it.
 
-**Status: Approved by Archie 2026-12-06, except decision 5's mechanism (stepping into a live run), which waits on his pick; see Decisions.** It builds alongside phase 7 (CLI editing), as item 2 of CLAUDE.md's build order. Tasks D to F use phase 7's commands (see **Depends on**).
+**Status: Approved by Archie 2026-12-06.** Stepping into a live run is deferred (decision 5). It builds alongside phase 7 (CLI editing), as item 2 of CLAUDE.md's build order. Tasks D to F use phase 7's commands (see **Depends on**).
 
 **Goal:** one local app where a person can:
 - pick a **project** (any folder, git optional);
@@ -440,9 +440,11 @@ Use a temp `GW_CONFIG_DIR`, with `npm run dev` running. Watch in headless Chrome
 2. **Fonts: the system stack** (`-apple-system, system-ui` and `ui-monospace`: SF Pro and SF Mono). The Google Fonts `<link>` goes.
 3. **Adding a folder: an inline path field.** The draft's hint ("drag a folder from Finder into this field") is dropped: browsers don't expose a dropped folder's path. The hint reads "Paste a folder's path (⌥⌘C in Finder copies it)". Task E checks a real paste.
 4. **Questions reach a run through files:** `questions.jsonl` and `answers.jsonl`, polled.
-5. **"Escalate" covers answering escalations and stepping into a live run.** Changed from the draft. Answering is as specified in Task F. Stepping in needs a mechanism Archie hasn't picked yet; a Task G gets written once he picks:
-   - (a) **Stop and take over:** one **Step in** button that stops the run and copies `claude --resume <session>` for its current attempt. No new mechanism, but the run ends and cannot be handed back (resuming a run is phase 3, deferred).
-   - (b) **Pause at the next attempt, then hand back** (recommended): **Step in** appends a request to the run's inbox. Before its next attempt the runner raises a question ("Stepped in at <step>"), and `gw run` stays alive waiting, as for an approval. The person resumes the session in a terminal (the copied command), works, then presses **Continue**, and the next attempt resumes that session with the person's turns in it, or **Stop**. It reuses decision 4's files. It costs one new check between attempts in `src/core/run.ts`, one log event, and a `stepIn` launcher method: about a task's worth (Task G, after F). The current attempt finishes first, so the UI says "Stepping in after this attempt".
+5. **"Escalate" means answering escalations only** (Continue, Stop, Pause), as Task F specifies. Archie wants a **Step in** control for a live run too, but **deferred it** on 2026-12-06. When it comes back, the two mechanisms weighed were:
+   - (a) **Stop and take over:** stop the run and copy `claude --resume <session>`. The run can't be handed back.
+   - (b) **Pause at the next attempt, then hand back** (recommended): a request in the run's inbox makes the runner wait, as a question, before its next attempt; the person resumes the session, works, then presses Continue. It reuses decision 4's files, and adds one check between attempts in `src/core/run.ts`, one log event and a `stepIn` launcher method.
+
+   The Inspector's "Copy resume command" button covers stepping in for a finished attempt in the meantime.
 6. **Prompt bar: Sonnet, 40 turns, $0.50 a prompt,** shown under the bar.
 7. **Harness: a select beside Start, defaulting to Claude,** until routines carry a harness field.
 8. **The bare URL opens the shell.** The demo moves to `?demo`, and `?run=` keeps working.
