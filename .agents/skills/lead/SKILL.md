@@ -44,8 +44,10 @@ design document is not a request to build.
   herdr agent start <name> --kind claude --pane <root_pane> -- --dangerously-skip-permissions
   ```
 
-- **Pick the model by the work.** Use a strong model for design and tricky logic (the routine
-  model, the run loop). Use a mid-tier model for routine implementation and review.
+- **Pick the model by the work** (Archie's standing rule, 2026-12-06). A task that is clearly
+  defined in a written plan runs on Sonnet (`--model sonnet`), however tricky its logic: the
+  plan has already done the hard thinking. Use Opus only for work without a plan to follow:
+  writing plans and specs, design, research, and diagnosing what a plan didn't foresee.
 - **Every brief contains:**
   - the spec or ADR path, and the `CONTEXT.md` terms to use
   - the paths it may write, and the paths that other agents own
