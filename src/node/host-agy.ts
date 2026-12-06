@@ -1,0 +1,89 @@
+// Lean headless Antigravity CLI (`agy -p --output-format stream-json`) host adapter.
+// Implements the same Host seam as host-claude.ts using agy's native flags only (ponytail v1).
+import { spawn } from 'node:child_process'
+import { createWriteStream, existsSync, readFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { finished } from 'node:stream/promises'
+import type { SessionOutcome, SessionSpec } from './host-claude.ts'
+
+const CLAUDE_ALIASES = new Set(['haiku', 'sonnet', 'opus'])
+
+export function start(spec: SessionSpec): Promise<SessionOutcome> {
+  return session(spec, [])
+}
+
+export function resume(id: string, spec: SessionSpec): Promise<SessionOutcome> {
+  return session(spec, ['--resume', id])
+}
+
+function promptWithInstructions(spec: SessionSpec): string {
+  const instructions = existsSync(spec.instructionsFile) ? readFileSync(spec.instructionsFile, 'utf8').trim() : ''
+  return instructions ? `# Instructions\n\n${instructions}\n\n# Task\n\n${spec.prompt}` : spec.prompt
+}
+
+function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
+  const args = ['-p', promptWithInstructions(spec), '--output-format', 'stream-json', ...which]
+  if (spec.readonly) {
+    // agy warns that --mode plan has no effect when --disable-slash-commands is set, so keep plan mode clean.
+    args.push('--mode', 'plan')
+  } else {
+    args.push('--dangerously-skip-permissions')
+    if (spec.settings === 'isolated') args.push('--disable-slash-commands')
+  }
+  for (const dir of spec.addDirs ?? []) args.push('--add-dir', dir)
+  if (spec.model && !CLAUDE_ALIASES.has(spec.model)) args.push('--model', spec.model)
+  if (spec.effort) args.push('--effort', spec.effort)
+  if (spec.jsonSchema) args.push('--json-schema', JSON.stringify(spec.jsonSchema))
+
+  return new Promise((done) => {
+    const out: SessionOutcome = { session: '', ended: 'error', usd: 0, turns: 0, hooks: [] }
+    let seenResult = false
+    let timedOut = false
+    let failed: string | undefined
+    let stderr = ''
+
+    const child = spawn(spec.bin ?? 'agy', args, { cwd: spec.cwd })
+    const transcript = child.stdout.pipe(createWriteStream(spec.transcript))
+    transcript.on('error', (e) => { failed = e.message; child.kill('SIGTERM') })
+    child.stderr.on('data', (d) => { stderr += d })
+
+    createInterface({ input: child.stdout }).on('line', (text) => {
+      let m: any
+      try { m = JSON.parse(text) } catch { return }
+      if (typeof m.conversation_id === 'string') out.session = m.conversation_id
+      if (m.event === 'init' && m.init) {
+        out.loaded = {
+          model: String(m.init.model ?? ''),
+          tools: Array.isArray(m.init.tools) ? m.init.tools : [],
+          mcp_servers: [],
+          skills: [],
+          plugins: [],
+          claude_code_version: 'agy',
+          permissionMode: String(m.init.permission_mode ?? ''),
+        }
+      } else if (m.event === 'result' && m.result) {
+        seenResult = true
+        const r = m.result
+        if (typeof r.conversation_id === 'string') out.session = r.conversation_id
+        out.usd = typeof r.total_cost_usd === 'number' ? r.total_cost_usd : 0
+        out.turns = typeof r.num_turns === 'number' ? r.num_turns : 0
+        if (r.structured_output !== undefined) out.structured = r.structured_output
+        out.ended = r.status === 'SUCCESS' ? 'success' : 'error'
+        if (out.ended === 'error') out.error = r.error || r.response || String(r.status ?? 'agy failed')
+      }
+    })
+
+    const timer = spec.budget?.minutes === undefined ? undefined
+      : setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, spec.budget.minutes * 60_000)
+
+    child.on('error', (e) => { clearTimeout(timer); done({ ...out, ended: 'error', error: e.message }) })
+    child.on('close', async (code) => {
+      clearTimeout(timer)
+      await finished(transcript).catch(() => {})
+      if (failed) done({ ...out, ended: 'error', error: failed })
+      else if (timedOut) done({ ...out, ended: 'timeout', error: `hit its ${spec.budget?.minutes} minute budget` })
+      else if (!seenResult) done({ ...out, error: stderr.trim() || `agy exited with code ${code} and no result` })
+      else done(out)
+    })
+  })
+}

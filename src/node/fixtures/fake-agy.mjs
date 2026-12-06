@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+// A stand-in for `agy -p --output-format stream-json`. Writes argv to $FAKE_ARGV and pid to $FAKE_PID,
+// then plays $FAKE_SCENARIO: success, error, sleep or crash.
+import { writeFileSync } from 'node:fs'
+
+const argv = process.argv.slice(2)
+if (process.env.FAKE_ARGV) writeFileSync(process.env.FAKE_ARGV, JSON.stringify(argv))
+if (process.env.FAKE_PID) writeFileSync(process.env.FAKE_PID, String(process.pid))
+
+const flag = (name) => {
+  const i = argv.indexOf(name)
+  return i === -1 ? undefined : argv[i + 1]
+}
+const conv = flag('--resume') ?? '11111111-1111-4111-8111-111111111111'
+const line = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+
+const scenario = process.env.FAKE_SCENARIO ?? 'success'
+if (scenario === 'crash') {
+  process.stderr.write('fake-agy: boom\n')
+  process.exit(1)
+}
+
+line({
+  event: 'init',
+  conversation_id: conv,
+  init: {
+    model: flag('--model') ?? 'gemini-4-carbon-low',
+    cwd: process.cwd(),
+    tools: ['view_file', 'grep_search', 'run_command'],
+    permission_mode: argv.includes('--mode') ? flag('--mode') : 'always-proceed',
+  },
+})
+
+if (scenario === 'success') {
+  line({
+    event: 'result',
+    result: {
+      conversation_id: conv,
+      status: 'SUCCESS',
+      response: 'done',
+      num_turns: 2,
+      ...(flag('--json-schema') ? { structured_output: { score: 0.9, reason: 'ok', citations: [] } } : {}),
+    },
+  })
+} else if (scenario === 'error') {
+  line({
+    event: 'result',
+    result: { conversation_id: conv, status: 'ERROR', error: 'quota exceeded', num_turns: 1 },
+  })
+} else if (scenario === 'sleep') {
+  setTimeout(() => line({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', num_turns: 1 } }), 60_000)
+}
