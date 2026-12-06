@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo the Lead dispatches each task to an agent in Herdr. Agents never commit: the Lead reviews each task and commits it.
 
-**Status: In build.** Archie approved architecture v3 and asked for the build phase by phase on 2026-12-06; this plan covers phase 1. Task A landed 2026-12-06.
+**Status: In build.** Archie approved architecture v3 and asked for the build phase by phase on 2026-12-06; this plan covers phase 1. Tasks A to E landed 2026-12-06.
 
 **Goal:** `gw run <routine.ts>` runs a routine whose agent steps are real headless Claude Code sessions. It writes a run folder, stays within its budgets and limits, and shows the run live on the canvas.
 
@@ -278,6 +278,11 @@ _Avoid_: system prompt, preamble
 **Files:**
 - Create: `src/core/ceiling.ts` (pure), `src/node/gw.ts`, `src/core/ceiling.test.ts`, `src/node/gw.test.ts`, `src/node/fixtures/one-step.ts`, `src/node/fixtures/limit-loop.ts`, `.gw/routines/smoke.ts`.
 - Modify: `README.md`.
+- Modify, for the review fixes below: `src/core/run.ts`, `src/core/conditions.ts`, `src/core/core.test.ts`, `src/node/executor.ts`, `src/node/executor.test.ts`, `src/demo.ts`, `src/live.ts`, `src/live.test.ts`.
+
+**Review fixes, added by the Lead after Tasks D and E landed (do these first, test-first):**
+1. **All spend counts toward a loop's `usd` limit.** `Effects.judge` may return `usd`, and the runner adds it. An attempt that fails still spent money: the executor throws an error carrying `usd`, and the runner adds it before handling the failure. Test: a loop with `limits.usd` stops when judge spend plus failed-attempt spend reaches it.
+2. **The run log ends with an explicit line.** `run()` emits `{ type: 'end', state }` as its last event, whatever the outcome. The canvas uses it to finish a run, replacing its guess from the last block's state in `useRunLog`. `demo.ts`'s reducer handles it.
 
 **Interfaces:**
 - Consumes: `validate` (A), `createRun` (B), `start`/`resume` (C), `createExecutor` (E), `run` (A).
