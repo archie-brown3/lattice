@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { Routine, RunState, Verdict } from './core/model.ts'
-import { run, type Executor, type RunEvent } from './core/run.ts'
+import { run, type Attempt, type Executor, type RunEvent } from './core/run.ts'
 
 // A scripted world for the demo: two procedures to migrate, CI fails the first
 // attempt so the feedback path shows, and the human gate waits for a click.
@@ -14,16 +14,18 @@ export type Live = {
   feedback: Record<string, string>
   exits: Record<string, { state: string; reason: string }>
   log: string[]
+  /** The latest attempt of each step, from the run log. */
+  attempts: Record<string, Attempt>
   usd: number
   started: number
   finished?: string
 }
 
-const fresh = (): Live => ({ states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], usd: 0, started: Date.now() })
+export const fresh = (): Live => ({ states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {}, usd: 0, started: Date.now() })
 
-type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'done'; state: string } | { type: 'reset' }
+export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'done'; state: string } | { type: 'reset' }
 
-function reduce(s: Live, a: Action): Live {
+export function reduce(s: Live, a: Action): Live {
   switch (a.type) {
     case 'reset': return fresh()
     case 'step': return { ...s, states: { ...s.states, [a.id]: a.state }, log: a.state === 'running' && a.id === 'actuator' ? [] : s.log }
@@ -38,7 +40,7 @@ function reduce(s: Live, a: Action): Live {
     case 'log': return { ...s, log: [...s.log, a.line].slice(-4) }
     case 'output': return { ...s, outputs: { ...s.outputs, [a.id]: a.output }, usd: s.usd + a.usd }
     case 'done': return { ...s, finished: a.state }
-    case 'attempt': return s
+    case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
   }
 }
 

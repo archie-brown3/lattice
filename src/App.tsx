@@ -4,17 +4,15 @@ import '@xyflow/react/dist/base.css'
 import { ExitNode, LoopNode, StepNode, type ExitData, type ExitRow, type LoopData, type StepData } from './nodes'
 import { exitId, toGraph } from './graph.ts'
 import { edgeAxis, layout } from './layout.ts'
-import { useDemoRun } from './demo.ts'
+import { useDemoRun, type Live } from './demo.ts'
+import { fetchRoutine, useRunLog } from './live.ts'
 import { effectMigration } from './core/examples.ts'
 import { describe, leaves, refsOf } from './core/conditions.ts'
 import { validate } from './core/validate.ts'
 import { find } from './core/walk.ts'
-import type { Block, RunState } from './core/model.ts'
+import type { Block, Routine, RunState } from './core/model.ts'
 
 const nodeTypes = { step: StepNode, loop: LoopNode, exit: ExitNode }
-const routine = effectMigration
-const graph = toGraph(routine)
-const issues = validate(routine)
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
 function describeBlock(b: Block): { kind: string; meta: string; params: [string, string][] } {
@@ -32,9 +30,13 @@ function describeBlock(b: Block): { kind: string; meta: string; params: [string,
 const summary = (o?: Record<string, unknown>) => o && Object.keys(o).length
   ? Object.entries(o).map(([k, v]) => `${k} ${String(v)}`).join(' · ') : undefined
 
-function Canvas() {
-  const demo = useDemoRun(routine)
+/** What the canvas shows and how it is driven: the scripted demo can be paused and restarted; a real run is only watched. */
+type Source = { live: Live; runId?: string; paused?: boolean; waitingOn?: string | null; togglePause?: () => void; approve?: () => void; restart?: () => void }
+
+function Canvas({ routine, source: demo }: { routine: Routine; source: Source }) {
   const { live } = demo
+  const graph = useMemo(() => toGraph(routine), [routine])
+  const issues = useMemo(() => validate(routine), [routine])
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [lit, setLit] = useState<string[] | null>(null)
   const [now, setNow] = useState(() => Date.now())
@@ -63,12 +65,13 @@ function Canvas() {
       } else if (n.kind === 'block' && n.block) {
         const b = n.block
         const state: RunState = live.states[b.id] ?? 'idle'
+        const attempt = live.attempts[b.id]
         const info = describeBlock(b)
         const agent = b.kind === 'step' && b.run.kind === 'agent'
         const expanded = open[b.id] ?? ((agent && state === 'running') || state === 'waiting')
         d[b.id] = {
           id: b.id, title: b.title ?? b.id, ...info, state, expanded,
-          result: state === 'running' ? undefined : summary(live.outputs[b.id]),
+          result: state === 'running' ? undefined : [attempt && `#${attempt.n} · $${attempt.usd.toFixed(2)}`, summary(live.outputs[b.id])].filter(Boolean).join(' · ') || undefined,
           highlighted: !!lit?.includes(b.id), toggle: toggle(b.id, expanded), onSize,
           approve: demo.waitingOn === b.id ? demo.approve : undefined,
           log: agent ? live.log : undefined,
@@ -105,7 +108,7 @@ function Canvas() {
       } satisfies LoopData
     }
     return d
-  }, [live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed])
+  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed])
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([
     ...graph.loops.map((l) => ({ id: l.id, type: 'loop', parentId: graph.parentOf[l.id], position: { x: 0, y: 0 }, data: {}, style: { width: 320, height: 200 }, selectable: false })),
@@ -118,7 +121,7 @@ function Canvas() {
     const flowing = t === 'running' || t === 'waiting'
     const down = edgeAxis(graph, source, target) === 'DOWN'
     return { id: `${source}-${target}`, source, target, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', label, type: 'smoothstep', animated: flowing, className: flowing ? 'live' : undefined, pathOptions: { borderRadius: 10 } }
-  }), [live.states])
+  }), [graph, live.states])
 
   const sizeable = graph.nodes.map((n) => n.id)
   const key = sizeable.map((id) => `${id}:${sizes[id]?.width}x${sizes[id]?.height}`).join('|')
@@ -144,7 +147,7 @@ function Canvas() {
   }, [key, fonts]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const status = live.finished
-    ? (live.finished === 'done' ? 'Run finished, all items migrated' : `Run stopped: ${live.finished}`)
+    ? (live.finished === 'done' ? (demo.runId ? 'Run finished' : 'Run finished, all items migrated') :`Run stopped: ${live.finished}`)
     : demo.waitingOn ? 'Waiting on your review'
     : `${demo.paused ? 'Paused' : 'Running'}, ${clock(elapsed)}`
   const statusState = live.finished === 'done' ? 'done' : live.finished ? 'failed' : demo.waitingOn ? 'waiting' : demo.paused ? 'idle' : 'running'
@@ -155,15 +158,15 @@ function Canvas() {
     <div className="app">
       <header className="bar">
         <span className="brand"><span className="mark" aria-hidden="true" />Graph Wizard</span>
-        <span className="crumb">Routines <span>/</span> <b>{routine.name}</b></span>
+        <span className="crumb">Routines <span>/</span> <b>{routine.name}</b>{demo.runId && <> <span>/</span> {demo.runId}</>}</span>
         <span className="status" data-state={statusState}><span className="dot" aria-hidden="true" />{status}</span>
         <span className="grow" />
         <span className="valid" title={issues.map((i) => `${i.level}: ${i.message}`).join('\n') || 'Meets every factory principle'}>
           {errors ? `${errors} error${errors > 1 ? 's' : ''}` : warnings ? `${warnings} warning${warnings > 1 ? 's' : ''}` : 'Valid routine'}
         </span>
         {demo.waitingOn && <span className="inbox">1 needs you</span>}
-        <button className="btn" onClick={demo.togglePause} disabled={!!live.finished || !!demo.waitingOn}>{demo.paused ? 'Resume' : 'Pause'}</button>
-        <button className="btn" onClick={() => { demo.restart(); setOpen({}) }}>Restart</button>
+        {demo.togglePause && <button className="btn" onClick={demo.togglePause} disabled={!!live.finished || !!demo.waitingOn}>{demo.paused ? 'Resume' : 'Pause'}</button>}
+        {demo.restart && <button className="btn" onClick={() => { demo.restart?.(); setOpen({}) }}>Restart</button>}
       </header>
       <ReactFlow
         className={phase === 'settled' ? 'settled' : phase === 'loading' ? 'loading' : undefined}
@@ -177,6 +180,30 @@ function Canvas() {
   )
 }
 
+function DemoCanvas() {
+  return <Canvas routine={effectMigration} source={useDemoRun(effectMigration)} />
+}
+
+function RunCanvas({ runId, routine }: { runId: string; routine: Routine }) {
+  return <Canvas routine={routine} source={{ live: useRunLog(runId, routine), runId }} />
+}
+
+/** `?run=<id>` shows that run from .gw/runs/<id>/; without it the scripted demo plays. */
+function RunLoader({ runId }: { runId: string }) {
+  const [found, setFound] = useState<{ routine: Routine } | { error: string }>()
+  useEffect(() => { fetchRoutine(runId).then((routine) => setFound({ routine }), (e: Error) => setFound({ error: e.message })) }, [runId])
+  if (found && 'routine' in found) return <RunCanvas runId={runId} routine={found.routine} />
+  return (
+    <div className="app">
+      <header className="bar">
+        <span className="brand"><span className="mark" aria-hidden="true" />Graph Wizard</span>
+        <span className="status" data-state={found ? 'failed' : 'running'}><span className="dot" aria-hidden="true" />{found ? found.error : `Loading run ${runId}`}</span>
+      </header>
+    </div>
+  )
+}
+
 export default function App() {
-  return <ReactFlowProvider><Canvas /></ReactFlowProvider>
+  const runId = new URLSearchParams(location.search).get('run')
+  return <ReactFlowProvider>{runId ? <RunLoader runId={runId} /> : <DemoCanvas />}</ReactFlowProvider>
 }
