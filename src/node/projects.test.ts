@@ -1,0 +1,204 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { Routine } from '../core/model.ts'
+import type { RunEvent } from '../core/run.ts'
+import { createRun } from './run-folder.ts'
+import {
+  addProject, attempt, configDir, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject,
+} from './projects.ts'
+
+const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `gw-projects-${what}-`))
+const folder = (name: string) => { const d = path.join(tmp('folder'), name); fs.mkdirSync(d); return d }
+const routine: Routine = {
+  name: 'tidy',
+  trigger: { kind: 'manual' },
+  blocks: [{ kind: 'step', id: 'work', run: { kind: 'command', command: 'true' } }],
+}
+const write = (project: string, rel: string, text: string) => {
+  const file = path.join(project, '.gw', rel)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+}
+const runIn = (project: string, events: RunEvent[] = []) => {
+  const r = createRun(path.join(project, '.gw', 'runs'), routine)
+  for (const e of events) r.append(e)
+  return r
+}
+const lines = (file: string, items: object[]) => fs.writeFileSync(file, items.map((i) => JSON.stringify(i) + '\n').join(''))
+
+test('adding a folder registers it and creates .gw', () => {
+  const cfg = tmp('cfg')
+  const dir = folder('notes')
+  const p = addProject(dir, cfg)
+  assert.equal(listProjects(cfg).length, 1)
+  assert.deepEqual(listProjects(cfg)[0], { id: 'notes', name: 'notes', path: dir, missing: false, git: false })
+  assert.deepEqual(p, listProjects(cfg)[0])
+  for (const d of ['routines', 'roles', 'runs']) assert.ok(fs.existsSync(path.join(dir, '.gw', d)))
+  fs.mkdirSync(path.join(dir, '.git'))
+  assert.equal(listProjects(cfg)[0]!.git, true)
+})
+
+test('adding refuses a folder that does not exist', () => {
+  assert.throws(() => addProject(path.join(tmp('x'), 'nope'), tmp('cfg')), /does not exist/)
+})
+
+test('shared roles copy into a new project, never over its own', () => {
+  const cfg = tmp('cfg')
+  fs.mkdirSync(path.join(cfg, 'roles'))
+  fs.writeFileSync(path.join(cfg, 'roles', 'a.md'), 'from config')
+  const dir = folder('p')
+  write(dir, 'roles/b.md', 'mine')
+  fs.writeFileSync(path.join(cfg, 'roles', 'b.md'), 'from config')
+  addProject(dir, cfg)
+  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/a.md'), 'utf8'), 'from config')
+  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/b.md'), 'utf8'), 'mine')
+})
+
+test('ids are unique and adding twice returns the same project', () => {
+  const cfg = tmp('cfg')
+  const a = folder('Notes')
+  const b = folder('Notes')
+  const first = addProject(a, cfg)
+  const second = addProject(b, cfg)
+  assert.equal(first.id, 'notes')
+  assert.equal(second.id, 'notes-2')
+  assert.deepEqual(addProject(a, cfg), first)
+  assert.equal(listProjects(cfg).length, 2)
+  assert.equal(projectPath('notes-2', cfg), b)
+  assert.equal(projectPath('nope', cfg), undefined)
+  removeProject('notes', cfg)
+  assert.deepEqual(listProjects(cfg).map((p) => p.id), ['notes-2'])
+  assert.ok(fs.existsSync(a), 'removing unregisters only')
+})
+
+test('configDir honours GW_CONFIG_DIR', () => {
+  const was = process.env.GW_CONFIG_DIR
+  process.env.GW_CONFIG_DIR = '/somewhere'
+  try { assert.equal(configDir(), '/somewhere') } finally {
+    if (was === undefined) delete process.env.GW_CONFIG_DIR; else process.env.GW_CONFIG_DIR = was
+  }
+})
+
+test('a missing project folder lists as missing', () => {
+  const cfg = tmp('cfg')
+  const dir = folder('gone')
+  addProject(dir, cfg)
+  fs.rmSync(dir, { recursive: true })
+  assert.equal(listProjects(cfg)[0]!.missing, true)
+  assert.deepEqual(listRoutines(dir), [])
+  assert.deepEqual(listRuns(dir), [])
+})
+
+test('routines list json as editable and ts as read-only', async () => {
+  const dir = folder('p')
+  write(dir, 'routines/tidy.json', JSON.stringify(routine))
+  write(dir, 'routines/hand.ts', `export default ${JSON.stringify({ ...routine, name: 'hand' })}`)
+  write(dir, 'routines/notes.txt', 'ignored')
+  const list = listRoutines(dir)
+  assert.deepEqual(list.map((r) => [r.file, r.name, r.editable]), [['hand.ts', 'hand', false], ['tidy.json', 'tidy', true]])
+  const detail = await readRoutine(dir, 'hand.ts')
+  assert.equal(detail.routine?.name, 'hand')
+  assert.equal(detail.editable, false)
+  assert.deepEqual(detail.ceiling, { usd: 0, unbounded: [] })
+})
+
+test('a broken routine lists with its error', async () => {
+  const dir = folder('p')
+  write(dir, 'routines/bad.json', 'not json')
+  write(dir, 'routines/shape.json', JSON.stringify({ name: 'x' }))
+  const [bad, shape] = listRoutines(dir)
+  assert.match(bad!.loadError!, /JSON/)
+  assert.equal(bad!.errors, 1)
+  assert.equal(bad!.name, 'bad')
+  assert.ok(shape!.errors > 0, 'a shape error counts')
+  const detail = await readRoutine(dir, 'bad.json')
+  assert.equal(detail.routine, undefined)
+  assert.match(detail.loadError!, /JSON/)
+  await assert.rejects(readRoutine(dir, '../x.json'), /not a safe/)
+})
+
+test('a routine with a missing role reports it', async () => {
+  const dir = folder('p')
+  write(dir, 'routines/r.json', JSON.stringify({ ...routine, blocks: [{ kind: 'step', id: 's', run: { kind: 'agent', role: 'ghost-role-xyz' } }] }))
+  const detail = await readRoutine(dir, 'r.json')
+  assert.ok(detail.issues.some((i) => i.rule === 'role-missing'))
+  assert.equal(detail.errors, detail.issues.filter((i) => i.level === 'error').length)
+})
+
+test('runs report status from end, pid or neither', () => {
+  const dir = folder('p')
+  const done = runIn(dir, [{ type: 'end', state: 'done' }])
+  const running = runIn(dir, [{ type: 'step', id: 'work', state: 'running' }])
+  fs.writeFileSync(path.join(running.dir, 'pid'), String(process.pid))
+  const dead = runIn(dir, [{ type: 'step', id: 'work', state: 'running' }])
+  fs.writeFileSync(path.join(dead.dir, 'pid'), '999999')
+  const nopid = runIn(dir)
+  const byId = Object.fromEntries(listRuns(dir).map((r) => [r.id, r]))
+  assert.equal(byId[done.id]!.status, 'done')
+  assert.equal(byId[running.id]!.status, 'running')
+  assert.equal(byId[dead.id]!.status, 'stopped')
+  assert.equal(byId[nopid.id]!.status, 'stopped')
+  assert.equal(byId[done.id]!.routine, 'tidy')
+  assert.ok(byId[done.id]!.ended)
+})
+
+test('a run with no end and a dead pid lists as stopped', () => {
+  const dir = folder('p')
+  const r = runIn(dir, [{ type: 'step', id: 'work', state: 'running' }])
+  fs.writeFileSync(path.join(r.dir, 'pid'), '999999')
+  fs.writeFileSync(path.join(r.dir, 'questions.jsonl'), JSON.stringify({ id: 'q1', kind: 'approve', at: 'g', text: 'ok?' }) + '\n')
+  assert.equal(listRuns(dir)[0]!.status, 'stopped')
+})
+
+test('a live run with a question waiting is waiting-on-you', () => {
+  const dir = folder('p')
+  const r = runIn(dir)
+  fs.writeFileSync(path.join(r.dir, 'pid'), String(process.pid))
+  lines(path.join(r.dir, 'questions.jsonl'), [{ id: 'q1', kind: 'approve', at: 'g', text: 'ok?' }])
+  assert.equal(listRuns(dir)[0]!.status, 'waiting-on-you')
+  assert.equal(listRuns(dir)[0]!.questions, 1)
+})
+
+test('run cost sums the attempts, and runs list newest first', () => {
+  const dir = folder('p')
+  const first = runIn(dir, [])
+  const attemptEv = (n: number, usd: number): RunEvent => ({ type: 'attempt', step: 'work', attempt: { n, usd, dir: `work/${n}`, ended: 'success' } })
+  const second = runIn(dir, [attemptEv(1, 0.1), attemptEv(2, 0.05)])
+  const list = listRuns(dir)
+  assert.deepEqual(list.map((r) => r.id), [second.id, first.id].sort().reverse())
+  assert.equal(list.find((r) => r.id === second.id)!.usd, 0.15)
+  assert.ok(!Number.isNaN(Date.parse(list[0]!.started)))
+})
+
+test('questions are those not yet answered', () => {
+  const dir = folder('p')
+  const r = runIn(dir)
+  assert.deepEqual(questions(dir, r.id), [])
+  lines(path.join(r.dir, 'questions.jsonl'), [
+    { id: 'q1', kind: 'approve', at: 'g', text: 'ok?' },
+    { id: 'q2', kind: 'escalation', at: 's', reason: 'stuck', to: { person: 'archie' } },
+  ])
+  assert.equal(questions(dir, r.id).length, 2)
+  lines(path.join(r.dir, 'answers.jsonl'), [{ id: 'q1', kind: 'approve', approved: true }])
+  assert.deepEqual(questions(dir, r.id).map((q) => q.id), ['q2'])
+  assert.throws(() => questions(dir, '../x'), /not a safe/)
+})
+
+test('attempt reads manifest and result when present', () => {
+  const dir = folder('p')
+  const r = runIn(dir)
+  const d = r.attemptDir('work', 1)
+  fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify({ model: 'haiku' }))
+  fs.writeFileSync(path.join(d, 'result.json'), JSON.stringify({ status: 'done', summary: 's' }))
+  assert.deepEqual(attempt(dir, r.id, 'work', 1), {
+    step: 'work', n: 1, manifest: { model: 'haiku' }, result: { status: 'done', summary: 's' }, transcriptPath: path.join(d, 'transcript.jsonl'),
+  })
+  r.attemptDir('work', 2)
+  const bare = attempt(dir, r.id, 'work', 2)
+  assert.equal(bare.manifest, undefined)
+  assert.equal(bare.result, undefined)
+  assert.throws(() => attempt(dir, r.id, '..', 1), /not a safe/)
+})

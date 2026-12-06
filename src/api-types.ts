@@ -1,0 +1,25 @@
+// The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types only, so both sides import it
+// and a future daemon implements exactly this. No UI module imports `src/node/*`.
+import type { Escalation, Routine } from './core/model.ts'
+import type { Issue } from './core/validate.ts'
+
+export type ProjectSummary = { id: string; name: string; path: string; missing: boolean; git: boolean }
+export type RoutineSummary = { file: string; name: string; editable: boolean; errors: number; warnings: number; loadError?: string }
+export type RoutineDetail = RoutineSummary & { routine?: Routine; issues: Issue[]; ceiling?: { usd: number | null; unbounded: string[] } }
+export type RunStatus = 'running' | 'waiting-on-you' | 'done' | 'limit' | 'failed' | 'waiting' | 'paused' | 'stopped'
+export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; questions: number }
+export type QuestionItem =
+  | { id: string; kind: 'approve'; at: string; text: string }
+  | { id: string; kind: 'escalation'; at: string; reason: string; to: Escalation['to'] }
+export type Reply =
+  | { id: string; kind: 'approve'; approved: boolean }
+  | { id: string; kind: 'escalation'; decision: 'continue' | 'stop' | 'later'; note?: string; by: string } // 'later': no answer, so the run pauses
+export type AttemptDetail = { step: string; n: number; manifest?: unknown; result?: unknown; transcriptPath: string }
+export type ApiError = { error: string }
+
+/** What the server needs to start, stop and prompt. Server-side only; here so the handler and the launcher share it without importing each other. */
+export type Launcher = {
+  start(project: string, file: string, o: { harness: 'claude' | 'agy' }): Promise<{ run: string }>
+  stop(project: string, run: string): { stopped: boolean; reason?: string }
+  prompt(project: string, text: string, file?: string): Promise<{ ok: boolean; summary: string; file?: string; usd: number }>
+}
