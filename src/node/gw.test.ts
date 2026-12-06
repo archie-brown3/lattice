@@ -480,3 +480,152 @@ test('set takes plain words as a string and --unset deletes', () => {
   // Giving both a value and --unset is an error.
   assert.equal(t.gwRun(['set', file, 'build', 'title', 'nope', '--unset']).code, 1)
 })
+
+// ── Phase 6 Task F: calls, branch cases, and Stop through the signal ──
+
+const root = path.resolve(here('../..'))
+/** `gw` from the worktree root, where the fixtures' call paths (src/node/fixtures/...) resolve. */
+const fromRoot = (args: string[]) => {
+  const r = spawnSync('node', [gw, ...args], { cwd: root, encoding: 'utf8', input: '' })
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr }
+}
+const issuesOf = (stdout: string) => JSON.parse(stdout).issues as { level: string; rule: string; at: string; message: string }[]
+const jsonRoutine = (t: ReturnType<typeof repo>, name: string, r: object) => {
+  const file = path.join(t.dir, '.gw/routines', name)
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify(r))
+  return file
+}
+const manual = { trigger: { kind: 'manual' } }
+const agentStep = (id: string, extra: object = {}) => ({ kind: 'step', id, run: { kind: 'agent', role: 'example', budget: { usd: 0.1, turns: 3 } }, ...extra })
+/** A temp project holding the parent and child fixtures where their call path points. */
+function callRepo() {
+  const t = repo()
+  mkdirSync(path.join(t.dir, 'src/node/fixtures'), { recursive: true })
+  for (const f of ['blocks-parent.ts', 'blocks-child.ts']) copyFileSync(fixture(f.replace('.ts', '')), path.join(t.dir, 'src/node/fixtures', f))
+  return { ...t, parent: path.join(t.dir, 'src/node/fixtures/blocks-parent.ts') }
+}
+const topicAndLine = JSON.stringify({ status: 'done', summary: 'ok', outputs: { topic: 'cats', line: 'cats purr' } })
+
+test('gw validate reports a call cycle', () => {
+  const r = fromRoot(['validate', fixture('blocks-cycle-a'), '--json'])
+  assert.equal(r.code, 1, r.stdout)
+  const cycle = issuesOf(r.stdout).find((i) => i.rule === 'call-cycle')
+  assert.ok(cycle, r.stdout)
+  assert.match(cycle.message, /blocks-cycle-a\.ts → .*blocks-cycle-b\.ts → .*blocks-cycle-a\.ts/)
+})
+
+test('gw validate reports a missing callee', () => {
+  const t = repo()
+  const file = jsonRoutine(t, 'm.json', { name: 'm', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/ghost.json' }] })
+  const r = t.gwRun(['validate', file, '--json'])
+  assert.equal(r.code, 1)
+  assert.ok(issuesOf(r.stdout).some((i) => i.rule === 'call-missing' && i.at === 'c'))
+})
+
+test('with keys must match the callee inputs', () => {
+  const t = repo()
+  jsonRoutine(t, 'kid.json', { name: 'kid', ...manual, inputs: ['topic'], blocks: [agentStep('s', { in: ['topic'] })] })
+  const file = jsonRoutine(t, 'p.json', { name: 'p', ...manual, blocks: [agentStep('pick', { out: ['x'] }), { kind: 'call', id: 'c', routine: '.gw/routines/kid.json', with: { wrong: 'pick.x' } }] })
+  const r = t.gwRun(['validate', file, '--json'])
+  assert.equal(r.code, 1)
+  assert.equal(issuesOf(r.stdout).filter((i) => i.rule === 'call-inputs').length, 2) // "wrong" is not taken; "topic" is not passed
+})
+
+test('gw validate --json reports the ceiling with callees', () => {
+  const r = fromRoot(['validate', fixture('blocks-parent'), '--json'])
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.deepEqual(out.ok, true)
+  assert.ok(Math.abs(out.ceiling.usd - 0.3) < 1e-9, `0.10 + 0.20, got ${out.ceiling.usd}`)
+  assert.deepEqual(out.ceiling.unbounded, [])
+  assert.match(fromRoot(['validate', fixture('blocks-parent')]).stdout, /Cost ceiling: \$0\.3\d*\s*$/)
+})
+
+test('gw run refuses a call error before the cost prompt and creates nothing', () => {
+  const t = repo()
+  const file = jsonRoutine(t, 'm.json', { name: 'm', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/ghost.json' }] })
+  const r = t.gwRun(['run', file, '--yes', ...withFake])
+  assert.equal(r.code, 1)
+  assert.match(r.stdout, /call-missing/)
+  assert.ok(!existsSync(path.join(t.dir, '.gw/runs')))
+})
+
+test('gw run runs a call as a linked child run', () => {
+  const t = callRepo()
+  const r = t.gwRun(['run', t.parent, '--yes', '--json', ...withFake], { env: { FAKE_RESULT: topicAndLine } })
+  assert.equal(r.code, 0, r.stderr + r.stdout)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.state, 'done')
+  const call = readLog(out.dir).map((l) => l.event).find((e) => e.type === 'call')
+  assert.ok(call && call.type === 'call')
+  const child = path.join(path.dirname(out.dir), call.run)
+  assert.ok(existsSync(path.join(child, 'parent.json')))
+  assert.partialDeepStrictEqual(readLog(child).at(-1)!.event, { type: 'end', state: 'done' })
+  assert.ok(existsSync(path.join(out.dir, 'calls.json')), 'the callee is part of the parent snapshot')
+})
+
+test('gw add --case puts a block in a branch case, and --case else in its else list', () => {
+  const t = repo()
+  const file = '.gw/routines/r.json'
+  t.gwRun(['new', file])
+  assert.equal(t.gwRun(['add', file, JSON.stringify({ kind: 'branch', id: 'b', on: { kind: 'check', ref: 'x.ok', op: '==', value: true }, cases: {} }), '--force']).code, 0) // an empty branch is invalid until it has a case
+  const cmd = (id: string) => JSON.stringify({ kind: 'step', id, run: { kind: 'command', command: 'true' } })
+  const a = t.gwRun(['add', file, cmd('yes'), '--in', 'b', '--case', 'pass', '--force', '--json'])
+  assert.equal(a.code, 0, a.stdout + a.stderr)
+  assert.equal(t.gwRun(['add', file, cmd('no'), '--in', 'b', '--case', 'else', '--force']).code, 0)
+  const b = JSON.parse(t.gwRun(['show', file, '--json']).stdout).routine.blocks[0]
+  assert.deepEqual(b.cases.pass.map((x: { id: string }) => x.id), ['yes'])
+  assert.deepEqual(b.else.map((x: { id: string }) => x.id), ['no'])
+  assert.equal(t.gwRun(['add', file, cmd('z'), '--case', 'pass']).code, 1) // --case needs --in
+})
+
+test('gw show prints branch cases, else and map bodies', () => {
+  const t = repo()
+  const file = jsonRoutine(t, 's.json', { name: 's', ...manual, blocks: [
+    agentStep('plan', { out: ['list', 'kind'] }),
+    { kind: 'branch', id: 'b', on: 'plan.kind', cases: { fix: [{ kind: 'step', id: 'f', run: { kind: 'command', command: 'true' } }] }, else: [{ kind: 'step', id: 'e', run: { kind: 'command', command: 'true' } }] },
+    { kind: 'map', id: 'm', over: 'plan.list', as: 'item', max: 2, body: [{ kind: 'step', id: 'w', run: { kind: 'command', command: 'true' } }] },
+  ] })
+  const out = t.gwRun(['show', file]).stdout
+  assert.match(out, /^branch b$\n^  \[case fix\]$\n^    step f$\n^  \[else\]$\n^    step e$/m)
+  assert.match(out, /^map m$\n^  step w$/m)
+})
+
+/** A parent that only calls a child whose one step sleeps, run under --inbox in its own process group. */
+function sleepingChild() {
+  const t = repo()
+  jsonRoutine(t, 'kid.json', { name: 'kid', ...manual, blocks: [agentStep('nap')] })
+  const file = jsonRoutine(t, 'dad.json', { name: 'dad', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/kid.json' }] })
+  const pidFile = path.join(t.dir, 'agent.pid')
+  const r = inboxRun(t, file, { FAKE_SCENARIO: 'sleep', FAKE_PID: pidFile }, true)
+  const childDir = async () => {
+    const dir = await r.ready()
+    const call = await until(() => readLog(dir).map((l) => l.event).find((e) => e.type === 'call'))
+    return { dir, child: path.join(path.dirname(dir), (call as { run: string }).run), agent: Number(await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8'))) }
+  }
+  return { r, childDir }
+}
+
+test('a child run carries the parent pid, so the app sees it as running', async () => {
+  const { r, childDir } = sleepingChild()
+  const { dir, child } = await childDir()
+  assert.equal(readFileSync(path.join(child, 'pid'), 'utf8'), readFileSync(path.join(dir, 'pid'), 'utf8'))
+  r.child.kill('SIGTERM')
+  await r.exited
+})
+
+test('SIGTERM cancels the child run through the signal, then logs the parent stop', async () => {
+  const { r, childDir } = sleepingChild()
+  const { dir, child, agent } = await childDir()
+  r.child.kill('SIGTERM')
+  assert.equal(await r.exited, 1)
+  const kid = readLog(child).map((l) => l.event)
+  assert.ok(kid.some((e) => e.type === 'step' && e.id === 'nap' && e.state === 'cancelled'), 'the child step ends cancelled, not failed by a kill')
+  assert.partialDeepStrictEqual(kid.at(-1), { type: 'end', state: 'failed' })
+  const log = readLog(dir).map((l) => l.event)
+  assert.deepEqual(log.at(-2), { type: 'exit', at: 'dad', state: 'failed', reason: 'stopped from the app' })
+  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'failed' })
+  assert.equal(log.filter((e) => e.type === 'end').length, 1)
+  await until(() => { try { process.kill(agent, 0); return false } catch { return true } })
+})

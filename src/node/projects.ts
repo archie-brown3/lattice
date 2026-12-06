@@ -11,7 +11,7 @@ import { validate, type Issue } from '../core/validate.ts'
 import type {
   AttemptDetail, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunStatus, RunSummary,
 } from '../api-types.ts'
-import { roleIssues } from './gw.ts'
+import { checkRoutine, roleIssues } from './gw.ts'
 import { readLog } from './run-folder.ts'
 
 const JUDGE_USD = 0.25 // default, review: matches `gw`'s cap on one judge session
@@ -152,12 +152,13 @@ export async function readRoutine(project: string, file: string): Promise<Routin
   if (!file.endsWith('.json') && !file.endsWith('.ts')) throw new Error(`"${file}" is not a routine file`)
   const editable = file.endsWith('.json')
   const loaded = editable ? parseJson(full) : await loadTs(full)
-  const issues = loaded.routine ? issuesOf(project, loaded.routine) : []
+  // The callees are loaded so a `call` shows its callee's issues and cost, as `gw validate` does.
+  const { issues, calls } = loaded.routine ? await checkRoutine(project, loaded.routine, path.join('.gw', 'routines', file)) : { issues: [], calls: {} }
   const detail = summarise(file, editable, loaded, issues)
   if (!loaded.routine) return { ...detail, issues }
-  // A routine that fails its shape check has no meaningful ceiling.
+  // A routine that fails its checks has no meaningful ceiling.
   const sound = errorsOf(issues) === 0
-  return { ...detail, routine: loaded.routine, issues, ...(sound ? { ceiling: ceiling(loaded.routine, JUDGE_USD) } : {}) }
+  return { ...detail, routine: loaded.routine, issues, ...(sound ? { ceiling: ceiling(loaded.routine, JUDGE_USD, calls) } : {}) }
 }
 
 // ── runs ──────────────────────────────────────────────────────────
@@ -213,11 +214,11 @@ function summariseRun(project: string, id: string): RunSummary {
   }
 }
 
-/** Newest first. Run ids start with their timestamp, so the id sorts by start. */
+/** Newest first, without child runs: a parent's `call` node links to its own. Run ids start with their timestamp, so the id sorts by start. */
 export function listRuns(project: string): RunSummary[] {
   const root = path.join(project, '.gw', 'runs')
   if (!existsSync(root)) return []
-  return readdirSync(root).filter((d) => SAFE_ID.test(d)).sort().reverse().map((id) => summariseRun(project, id))
+  return readdirSync(root).filter((d) => SAFE_ID.test(d) && !existsSync(path.join(root, d, 'parent.json'))).sort().reverse().map((id) => summariseRun(project, id))
 }
 
 function readJson(file: string): unknown {

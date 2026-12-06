@@ -275,3 +275,31 @@ test('the example project copies the starter into the config folder once, and re
   assert.equal(fs.readFileSync(path.join(p.path, 'mine.txt'), 'utf8'), 'kept', 'a second add never overwrites the copy')
   assert.equal(listProjects(cfg).length, 1)
 })
+
+// ── Phase 6 Task F: callees in the app ────────────────────────────
+
+const agent = (id: string, usd: number, extra: object = {}) => ({ kind: 'step', id, run: { kind: 'agent', role: 'example', budget: { usd, turns: 2 } }, ...extra })
+
+test('readRoutine counts a callee in the ceiling and reports a missing one', async () => {
+  const dir = folder('p')
+  write(dir, 'roles/example.md', '---\nname: example\nskills: []\nhooks: []\n---\nrules\n')
+  write(dir, 'routines/kid.json', JSON.stringify({ ...routine, name: 'kid', inputs: ['t'], blocks: [agent('k', 0.2, { in: ['t'] })] }))
+  write(dir, 'routines/dad.json', JSON.stringify({ ...routine, name: 'dad', blocks: [agent('d', 0.1, { out: ['x'] }), { kind: 'call', id: 'c', routine: '.gw/routines/kid.json', with: { t: 'd.x' } }] }))
+  const ok = await readRoutine(dir, 'dad.json')
+  assert.equal(ok.errors, 0, JSON.stringify(ok.issues))
+  assert.ok(Math.abs(ok.ceiling!.usd! - 0.3) < 1e-9, `got ${ok.ceiling?.usd}`)
+
+  write(dir, 'routines/lost.json', JSON.stringify({ ...routine, name: 'lost', blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/ghost.json' }] }))
+  const lost = await readRoutine(dir, 'lost.json')
+  assert.ok(lost.issues.some((i) => i.rule === 'call-missing'))
+  assert.equal(lost.errors, lost.issues.filter((i) => i.level === 'error').length)
+  assert.equal(lost.ceiling, undefined)
+})
+
+test('listRuns hides a child run, which its parent links to', () => {
+  const dir = folder('p')
+  const parent = runIn(dir, [{ type: 'end', state: 'done' }])
+  const child = runIn(dir, [{ type: 'end', state: 'done' }])
+  fs.writeFileSync(path.join(child.dir, 'parent.json'), JSON.stringify({ run: parent.id, at: 'c' }))
+  assert.deepEqual(listRuns(dir).map((r) => r.id), [parent.id])
+})

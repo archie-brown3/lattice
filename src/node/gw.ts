@@ -19,11 +19,13 @@ import * as agyHost from './host-agy.ts'
 import * as claudeHost from './host-claude.ts'
 import type { Host } from './host-claude.ts'
 import { snapshotRoles } from './role-kit.ts'
+import { loadCalls, loadRoutine } from './routines.ts'
 import { createRun } from './run-folder.ts'
 
 const CONFIRM_ABOVE_USD = 5 // default, review
 const JUDGE_USD = 0.25 // default, review: the cap on one judge session
 const CANVAS = 'http://localhost:5173'
+const STOP_GRACE_MS = 2000 // default, review: how long Stop waits for the runner to wind down before writing its own stop lines
 const EXIT = { done: 0, limit: 2, waiting: 3, paused: 4, failed: 1 } as const
 const MODEL_FILE = fileURLToPath(new URL('../core/model.ts', import.meta.url))
 const USAGE =
@@ -32,7 +34,7 @@ const USAGE =
   '       gw ui [--port 4317]\n' +
   '       gw new <file.json> [--name <name>] [--json]\n' +
   '       gw show <file> [--json]\n' +
-  '       gw add <file> <block-json | -> [--in <id> [--branch <n>] | --after <id> | --before <id>] [--force] [--json]\n' +
+  '       gw add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]\n' +
   '       gw wrap <file> <id,id,...> <block-json | -> [--force] [--json]\n' +
   '       gw set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]\n' +
   '       gw rm <file> <id> [--force] [--json]\n' +
@@ -119,18 +121,6 @@ function inbox(dir: string) {
   return { ask, answer }
 }
 
-async function load(file: string): Promise<Routine> {
-  const full = path.resolve(file)
-  if (full.endsWith('.json')) {
-    const parsed = JSON.parse(readFileSync(full, 'utf8'))
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${file} must contain a JSON Routine object`)
-    return parsed as Routine
-  }
-  const mod = await import(pathToFileURL(full).href)
-  if (!mod.default || typeof mod.default !== 'object') throw new Error(`${file} has no default export: export default a Routine`)
-  return mod.default
-}
-
 /** Checks that every role, skill, and hook referenced by the routine can be snapshotted cleanly. */
 export function roleIssues(repo: string, r: Routine, home = homedir()): Issue[] {
   const roles = referencedRoles(r)
@@ -169,6 +159,7 @@ function parse(argv: string[]) {
         after: { type: 'string' },
         before: { type: 'string' },
         branch: { type: 'string' },
+        case: { type: 'string' },
         name: { type: 'string' },
         harness: { type: 'string' },
         'claude-bin': { type: 'string' },
@@ -218,10 +209,15 @@ function printIssues(issues: Issue[]) {
   for (const i of issues) say(`${i.level} ${i.rule} at ${i.at}: ${i.message}`)
 }
 
-function allIssues(repo: string, routine: Routine): Issue[] {
+/** Everything wrong with a routine before it runs: the validator, then its callees (loaded, checked, cycle-free) and the roles of all of them. `self` is the routine's own path from the project folder. */
+export async function checkRoutine(repo: string, routine: Routine, self?: string): Promise<{ issues: Issue[]; calls: Record<string, Routine> }> {
   const base = validate(routine)
-  return base.some((i) => i.rule === 'shape') ? base : [...base, ...roleIssues(repo, routine)]
+  if (base.some((i) => i.rule === 'shape')) return { issues: base, calls: {} }
+  const { calls, issues: callIssues } = await loadCalls(routine, repo, self)
+  const roles = [routine, ...Object.values(calls)].flatMap((r) => roleIssues(repo, r))
+  return { issues: [...base, ...callIssues, ...roles], calls }
 }
+const selfOf = (repo: string, file: string) => path.relative(repo, path.resolve(file))
 
 function showBlocks(blocks: Block[], depth = 0) {
   const pad = '  '.repeat(depth)
@@ -231,7 +227,7 @@ function showBlocks(blocks: Block[], depth = 0) {
     else if (b.kind === 'parallel') {
       b.branches.forEach((branch, n) => { say(`${pad}  [${n}]`); showBlocks(branch, depth + 2) })
     } else if (b.kind === 'branch') {
-      for (const [k, list] of Object.entries(b.cases)) { say(`${pad}  [${k}]`); showBlocks(list, depth + 2) }
+      for (const [k, list] of Object.entries(b.cases)) { say(`${pad}  [case ${k}]`); showBlocks(list, depth + 2) }
       if (b.else) { say(`${pad}  [else]`); showBlocks(b.else, depth + 2) }
     }
   }
@@ -239,8 +235,8 @@ function showBlocks(blocks: Block[], depth = 0) {
 
 async function runShow(file: string, json?: boolean): Promise<number> {
   let routine: Routine
-  try { routine = await load(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
-  const issues = allIssues(projectOf(file), routine)
+  try { routine = await loadRoutine(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
+  const { issues } = await checkRoutine(projectOf(file), routine, selfOf(projectOf(file), file))
   const ok = !issues.some((i) => i.level === 'error')
   if (json) say(JSON.stringify({ ok, editable: editable(file), issues, routine }))
   else {
@@ -290,6 +286,7 @@ function runEdit(command: string, rest: string[], v: Opts): number {
     const at: Place = {
       ...(v.in !== undefined ? { in: v.in } : {}),
       ...(v.branch !== undefined ? { branch: Number(v.branch) } : {}),
+      ...(v.case !== undefined ? { case: v.case } : {}),
       ...(v.after !== undefined ? { after: v.after } : {}),
       ...(v.before !== undefined ? { before: v.before } : {}),
     }
@@ -348,20 +345,20 @@ async function main(argv: string[]): Promise<number> {
   const harness: 'claude' | 'agy' = rawHarness
 
   let routine: Routine
-  try { routine = await load(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
+  try { routine = await loadRoutine(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
 
   const repo = projectOf(file)
-  const issues = allIssues(repo, routine)
+  const { issues, calls } = await checkRoutine(repo, routine, selfOf(repo, file))
   const ok = !issues.some((i) => i.level === 'error')
-  if (command === 'validate' || !ok) {
-    if (json) say(JSON.stringify({ ok, issues }))
-    else for (const i of issues) say(`${i.level} ${i.rule} at ${i.at}: ${i.message}`)
+  const cost = ok ? ceiling(routine, JUDGE_USD, calls) : undefined // a routine that fails its checks has no meaningful ceiling
+  const ceilingText = !cost ? '' : cost.usd === null ? `unbounded (no dollar budget on ${cost.unbounded.join(', ')})` : `$${cost.usd}`
+  if (command === 'validate' || !cost) {
+    if (json) say(JSON.stringify({ ok, issues, ...(cost ? { ceiling: cost } : {}) }))
+    else { printIssues(issues); if (cost) say(`Cost ceiling: ${ceilingText}`) }
     return ok ? 0 : 1
   }
-  if (!json) for (const i of issues) say(`${i.level} ${i.rule} at ${i.at}: ${i.message}`)
+  if (!json) printIssues(issues)
 
-  const cost = ceiling(routine, JUDGE_USD)
-  const ceilingText = cost.usd === null ? `unbounded (no dollar budget on ${cost.unbounded.join(', ')})` : `$${cost.usd}`
   const terminalIo = terminal()
   const { close } = terminalIo
   if (!yes && (cost.usd === null || cost.usd > CONFIRM_ABOVE_USD)) {
@@ -372,7 +369,7 @@ async function main(argv: string[]): Promise<number> {
   const folder = createRun(path.join(repo, '.gw/runs'), routine)
   const host = pickHost(harness, args.values['claude-bin'], args.values['agy-bin'])
   const { ask, answer } = useInbox ? inbox(folder.dir) : terminalIo
-  const executor = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, judgeUsd: JUDGE_USD })
+  const executor = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, judgeUsd: JUDGE_USD, calls })
 
   if (useInbox) {
     // The app that started this run may go away; a closed pipe must not end a run that is waiting on a question.
@@ -382,24 +379,36 @@ async function main(argv: string[]): Promise<number> {
   }
   if (!json) { say(`Run ${folder.id}\nFolder ${folder.dir}\nWatch  ${CANVAS}/?run=${folder.id}\nHarness ${harness}\nCost ceiling: ${ceilingText}`) }
   let lastEscalation: { at: string; reason: string } | undefined
-  let stopped = false
+  let stopping = false // Stop from the app: the signal is aborted and the runner is winding down
+  let stopped = false // the stop lines are written; nothing more reaches the log
   const emit = (e: RunEvent) => {
-    if (stopped) return
+    if (stopped || (stopping && e.type === 'end')) return // the stop writes its own last two lines
     if (e.type === 'escalation') lastEscalation = { at: e.at, reason: e.reason }
     folder.append(e)
   }
+  const stop = new AbortController()
+  let stopNow!: () => void
+  const stopRequested = new Promise<void>((r) => { stopNow = r })
   if (useInbox) process.on('SIGTERM', () => {
-    if (stopped) return // the group signal below reaches us too
-    // Stop from the app: log it once, end the log, and take the session processes with us (we lead our own process group when started by the launcher).
-    stopped = true
-    folder.append({ type: 'exit', at: routine.name, state: 'failed', reason: 'stopped from the app' })
-    folder.append({ type: 'end', state: 'failed' })
-    try { process.kill(-process.pid, 'SIGTERM') } catch { /* not a group leader */ }
-    process.exit(EXIT.failed)
+    if (stopping) return // the group signal below reaches us too
+    stopping = true
+    stop.abort() // the runner ends its steps and any child runs cancelled, which kills their sessions
+    stopNow()
   })
   try {
     // The runner is the only writer of log.jsonl, through the run folder's one appender.
-    const result = await run(routine, executor, emit)
+    const running = run(routine, executor, emit, { signal: stop.signal })
+    // A question nobody can answer must not hold the stop, so the runner gets a grace period to wind down.
+    const grace = stopRequested.then(() => Promise.race([running.catch(() => {}), new Promise((r) => setTimeout(r, STOP_GRACE_MS))]))
+    const result = await Promise.race([running, grace.then(() => undefined)])
+    if (stopping) {
+      stopped = true
+      folder.append({ type: 'exit', at: routine.name, state: 'failed', reason: 'stopped from the app' })
+      folder.append({ type: 'end', state: 'failed' })
+      try { process.kill(-process.pid, 'SIGTERM') } catch { /* not a group leader: no sessions to take with us */ }
+      process.exit(EXIT.failed)
+    }
+    if (!result) return 1
     if (json) {
       say(JSON.stringify({
         id: folder.id, dir: folder.dir, state: result.state, usd: result.usd, harness, ceiling: cost,

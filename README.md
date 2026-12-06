@@ -43,9 +43,12 @@ A routine is a structured program, not a free-form graph. Seven block types nest
 - `loop` repeats a body until a condition holds, within hard limits. Runnable.
 - `gate` checks a condition mid-flow; failing sends the work round again or stops the run. Runnable.
 - `parallel` fans out and joins its branches: `all`, `any`, `first` (the rest are cancelled) or `best` by a condition.
-- `branch` routes on a verdict or a value.
-- `map` runs its body once per item of a list, with a hard max and a concurrency, and joins like a parallel.
-- `call` runs another routine as a child run.
+- `branch` routes on a verdict or a value. On a condition its cases are `pass` and `fail`, and a missing case is skipped. On a value (a ref such as `triage.kind`) each case is a value; a value no case lists fails the run, so add an `else`.
+- `map` runs its body once per item of a list. It has a hard `max` (a longer list is flagged as a limit and runs nothing) and a `concurrency` from 1 to `max`, and joins like a parallel. Each item is bound as `as`; read the results as `<map>.results` or `<map>.result`, never from inside the body.
+- `call` runs another routine as a child run. The path is relative to the project folder, `with` maps the callee's `inputs` to refs, and the callee's cost ceiling is added to the caller's.
+- **Joins** settle a `parallel` or `map` once its candidates finish. `all` needs every candidate, `any` at least one, `first` takes the first to succeed and cancels the rest, and `best` ranks the candidates that pass a condition reading `candidate.<field>` by its score. Each candidate must end in a step with `out`.
+- **Writers.** `parallel-writers` warns when two writer steps can run at once, because they share one working tree and can collide: make all but one readonly, or set concurrency 1.
+- **Child runs.** A called routine runs in its own folder under `.gw/runs/` with its own log and a `parent.json`. The parent's call node links to it, and it opens as its own `?run=`. The runs list shows parents only. Stop on the parent cancels the child too.
 
 A loop's `until` is a condition object it is judged against, never the agent's own say-so:
 
@@ -92,7 +95,7 @@ npm run gw -- validate <routine.json|routine.ts> [--json]
 npm run gw -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]
 ```
 
-- `validate` prints the validator's issues (including missing roles, skills, or hooks) and exits 1 on any error. `--json` prints them as one object, for agents.
+- `validate` prints the validator's issues (including missing roles, skills, or hooks, and a `call`'s callees: `call-missing`, `call-cycle`, `call-inputs`, `call-invalid`) and exits 1 on any error. It ends with `Cost ceiling: …`, callees included. `--json` prints `{ ok, issues, ceiling }` as one object, for agents.
 - `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness agy` switches to the headless `agy` CLI adapter; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
 - Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 4 paused (unanswered escalation), 1 failed or refused.
 - A real run starts headless Claude Code sessions and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
@@ -112,7 +115,7 @@ Run it with `npm run dev`, or `npm run build && npm run gw -- ui` (serves on 127
 ```bash
 npm run gw -- new <file.json> [--name <name>] [--json]
 npm run gw -- show <file> [--json]
-npm run gw -- add <file> <block-json | -> [--in <id> [--branch <n>] | --after <id> | --before <id>] [--force] [--json]
+npm run gw -- add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]
 npm run gw -- wrap <file> <id,id,...> <block-json | -> [--force] [--json]
 npm run gw -- set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]
 npm run gw -- rm <file> <id> [--force] [--json]
@@ -120,6 +123,7 @@ npm run gw -- rm <file> <id> [--force] [--json]
 
 - **The file.** An editable routine is a plain `.json` `Routine` under `<project>/.gw/routines/`. `.ts` routines run and show (`editable: false`) but edits refuse them; start a `.json` with `gw new`.
 - **The project** is the folder holding the `.gw/` the file sits under, wherever `gw` runs from, so roles and runs use that project. A file outside any `.gw/` uses the current directory.
+- **Branches and maps.** `--in <map>` adds to a map's body, `--in <branch> --case <name>` to one case of a branch, and `--case else` to its else list. `show` prints each case as `[case <name>]`, the else as `[else]`, and a map's body like a loop's.
 - **Blocks go in as JSON**; pass `-` to read from stdin when shell quoting would mangle a prompt. `set` values are JSON, or plain words taken as a string; `--unset` deletes the field. `@routine` addresses the routine itself.
 - **Refused unless forced.** An edit that would add a validator error is refused and the file stays unchanged; `--force` writes it anyway, except a `shape` error (a malformed block). `show` lists block ids and issues after every edit. Run `gw` with no arguments for usage and the path to the block shapes (`src/core/model.ts`).
 

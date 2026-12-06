@@ -310,6 +310,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       if (!callee) throw new Error(`call ${c.id}: routine ${c.routine} was not loaded`)
       const child = createRun(path.dirname(d.run.dir), callee)
       writeFileSync(path.join(child.dir, 'parent.json'), JSON.stringify({ run: d.run.id, at: c.id }))
+      if (existsSync(path.join(d.run.dir, 'pid'))) copyFileSync(path.join(d.run.dir, 'pid'), path.join(child.dir, 'pid')) // the child lives and dies with the parent process
       ctx.started(child.id)
       const res = await run(callee, createExecutor({ ...d, run: child, routine: callee, kits }), child.append, { inputs: ctx.inputs, signal: ctx.signal })
       return { run: child.id, state: res.state, outputs: res.outputs, usd: res.usd }
