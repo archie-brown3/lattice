@@ -27,6 +27,7 @@ export type ExecutorDeps = {
 export const DEFAULT_CONTEXT_TOKENS = 20_000 // default, review
 const CHARS_PER_TOKEN = 4
 const JUDGE_TOOLS = ['Read', 'Grep', 'Glob']
+const JUDGE_MODEL = 'haiku' // default, review: a judge with no model must not fall back to the CLI default (Opus)
 const RUNS_DENY = ['Read(./.gw/runs/**)', 'Grep(./.gw/runs/**)', 'Glob(./.gw/runs/**)']
 const JUDGE_SCHEMA = {
   type: 'object',
@@ -268,7 +269,9 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const prompt = `Inspect (${inspects.join(', ')}) and return JSON with score (0..1), reason, and citations (exact quotes from inspected files/transcripts).\n\nOutputs under judgment:\n${JSON.stringify(seen, null, 2)}`
 
     const out = await d.host.start({
-      cwd, prompt, instructionsFile, settings: 'isolated', model: cond.model,
+      // A judge needs only what it inspects: safe mode drops the personal plugins, skills and MCP servers (a
+      // ~130k-token prefix, and a way round `inspects`); deny rules and the instructions file still apply.
+      cwd, prompt, instructionsFile, settings: 'safe', model: cond.model ?? JUDGE_MODEL,
       pluginDir: cond.role && kits[cond.role] ? kits[cond.role].pluginDir : undefined,
       hooks: cond.role && kits[cond.role] && Object.keys(kits[cond.role].hooksJson).length > 0 ? kits[cond.role].hooksJson : undefined,
       addDirs, readonly: { deny },
@@ -280,8 +283,8 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const { valid, rejected } = verifyCitations(raw.citations, { repo: d.repo, evidenceDir, wantsFiles, wantsTranscript })
     writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       judge: n, criteria: cond.criteria, inspects, cwd, addDirs, deny,
-      session: out.session, settings: 'isolated', harness, tools: JUDGE_TOOLS,
-      model: cond.model, budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
+      session: out.session, settings: 'safe', harness, tools: JUDGE_TOOLS,
+      model: cond.model ?? JUDGE_MODEL, budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
       ended: out.ended, usd: out.usd, turns: out.turns, citations: valid, rejected,
     }, null, 2))
     return { score: raw.score, reason: raw.reason, citations: valid, usd: out.usd }

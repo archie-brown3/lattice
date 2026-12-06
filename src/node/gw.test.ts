@@ -39,7 +39,7 @@ test('gw run with the fake exits 0 and writes a run folder', () => {
   const log = readLog(out.dir).map((l) => l.event)
   assert.deepEqual(log[0], { type: 'step', id: 'work', state: 'running' })
   assert.ok(log.some((e) => e.type === 'attempt'))
-  assert.deepEqual(log.at(-1), { type: 'end', state: 'done' })
+  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'done' })
 })
 
 test('a loop that hits its limit exits 2 and logs it', () => {
@@ -51,7 +51,7 @@ test('a loop that hits its limit exits 2 and logs it', () => {
   const exit = log.filter((e) => e.type === 'exit').at(-1)
   assert.equal(exit?.type === 'exit' && exit.state, 'limit')
   assert.equal(exit?.type === 'exit' && exit.at, 'loop')
-  assert.deepEqual(log.at(-1), { type: 'end', state: 'limit' })
+  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'limit' })
 })
 
 test('the cost prompt shows before a run over the threshold, and declining exits 1 with no run', () => {
@@ -133,7 +133,7 @@ test('an unanswered escalation ends the run paused with exit 4', () => {
   assert.equal(out.state, 'paused')
   assert.deepEqual(out.paused, { at: 'work', reason: 'which db?' })
   const log = readLog(out.dir).map((l) => l.event)
-  assert.deepEqual(log.at(-1), { type: 'end', state: 'paused' })
+  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'paused' })
 })
 
 test('answering y with a note continues and logs the answer', () => {
@@ -156,7 +156,7 @@ test('a pinned change with answer n stops the run', () => {
   assert.equal(r.code, 1, r.stderr)
   const log = readLog(t.runDir(r.stdout)).map((l) => l.event)
   assert.ok(log.some((e) => e.type === 'pin-changed'))
-  assert.deepEqual(log.at(-1), { type: 'end', state: 'failed' })
+  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'failed' })
 })
 
 test('gw validate reports a missing role skill', () => {
@@ -279,7 +279,7 @@ test('SIGTERM logs a stop and ends failed', async () => {
   assert.equal(await r.exited, 1)
   const log = readLog(dir).map((l) => l.event)
   assert.deepEqual(log.at(-2), { type: 'exit', at: 'one-step', state: 'failed', reason: 'stopped from the app' })
-  assert.deepEqual(log.at(-1), { type: 'end', state: 'failed' })
+  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'failed' })
   // Its session process went with it.
   await until(() => { try { process.kill(agent, 0); return false } catch { return true } })
 })

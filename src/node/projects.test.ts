@@ -173,6 +173,13 @@ test('run cost sums the attempts, and runs list newest first', () => {
   assert.ok(!Number.isNaN(Date.parse(list[0]!.started)))
 })
 
+test('a finished run costs what its end event says, judges included', () => {
+  const dir = folder('p')
+  const attemptEv: RunEvent = { type: 'attempt', step: 'work', attempt: { n: 1, usd: 0.01, dir: 'work/1', ended: 'success' } }
+  const r = runIn(dir, [attemptEv, { type: 'end', state: 'failed', usd: 1.74 }])
+  assert.equal(listRuns(dir).find((x) => x.id === r.id)!.usd, 1.74)
+})
+
 test('questions are those not yet answered', () => {
   const dir = folder('p')
   const r = runIn(dir)

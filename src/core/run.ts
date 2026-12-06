@@ -29,7 +29,7 @@ export type RunEvent =
   /** null: no one answered. */
   | { type: 'answer'; at: string; answer: Answer | null }
   /** The run log's last line, whatever the outcome. */
-  | { type: 'end'; state: EndState }
+  | { type: 'end'; state: EndState; usd?: number } // usd: the run's whole spend, judges included
 
 export type EndState = 'done' | 'limit' | 'failed' | 'waiting' | 'paused'
 type Signal = 'ok' | 'retry' | 'exit' | 'limit' | 'failed' | 'waiting' | 'paused'
@@ -233,6 +233,6 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
 
   const s = await seq(r.blocks)
   const state = s === 'ok' ? 'done' : s === 'retry' ? 'failed' : s === 'exit' ? 'done' : s
-  emit({ type: 'end', state })
+  emit({ type: 'end', state, usd })
   return { state, outputs, usd }
 }

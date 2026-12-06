@@ -89,6 +89,15 @@ test('isolated adds the role plugin to the full setup, without safe mode', async
   assert.ok(!a.includes('--strict-mcp-config'))
 })
 
+test('safe runs in safe mode with no personal setup, keeping deny rules', async () => {
+  const safe = setup('success', { settings: 'safe', pluginDir: '/tmp/role-plugin', readonly: { deny: ['Read(./x/**)'] } })
+  await start(safe.spec)
+  const a = safe.argv()
+  assert.ok(a.includes('--safe-mode'))
+  assert.ok(!a.includes('--plugin-dir'))
+  assert.deepEqual(JSON.parse(String(pairs(a)['--settings'])), { permissions: { deny: ['Read(./x/**)'] } })
+})
+
 test('inherit passes none of the isolation flags', async () => {
   const inh = setup('success', { settings: 'inherit', pluginDir: '/tmp/role-plugin' })
   await start(inh.spec)

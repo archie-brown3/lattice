@@ -235,6 +235,8 @@ test('a judge scores through a read-only structured session', async () => {
   assert.equal(spec.cwd, t.repo)
   assert.ok(spec.readonly?.deny.includes('Read(./.gw/runs/**)'))
   assert.ok(spec.jsonSchema)
+  assert.equal(spec.settings, 'safe', 'a judge loads none of the personal setup: only what it inspects')
+  assert.equal(spec.model, 'haiku', 'a judge with no model runs on Haiku, not the CLI default')
   assert.ok(spec.instructionsFile.startsWith(path.join(t.folder.dir, 'judges', '1')))
   assert.ok(existsSync(path.join(t.folder.dir, 'judges', '1', 'manifest.json')))
 })

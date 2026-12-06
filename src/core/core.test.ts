@@ -248,6 +248,10 @@ test('judge spend and failed-attempt spend count toward a loop usd limit', async
   const lost = await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, failing)
   assert.equal(lost.state, 'failed')
   assert.equal(lost.usd, 0.7, 'a failed attempt still spent money')
+
+  const events: RunEvent[] = []
+  await run(r, exec, (e) => events.push(e))
+  assert.deepEqual(events.at(-1), { type: 'end', state: 'limit', usd: 1.2 }, 'the end event carries the whole spend, judges included')
 })
 
 test('the run log ends with an explicit end event, whatever the outcome', async () => {
@@ -258,12 +262,12 @@ test('the run log ends with an explicit end event, whatever the outcome', async 
   for (const [r, state] of states) {
     const events: RunEvent[] = []
     await run(r, { ...effects({ command: async () => ({ code: 1, output: '' }) }), ...idle, step: async () => ({ output: {} }) }, (e) => events.push(e))
-    assert.deepEqual(events.at(-1), { type: 'end', state })
+    assert.partialDeepStrictEqual(events.at(-1), { type: 'end', state })
     assert.equal(events.filter((e) => e.type === 'end').length, 1)
   }
   const events: RunEvent[] = []
   await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, { ...effects(), ...idle, step: async () => { throw new Error('x') } }, (e) => events.push(e))
-  assert.deepEqual(events.at(-1), { type: 'end', state: 'failed' })
+  assert.partialDeepStrictEqual(events.at(-1), { type: 'end', state: 'failed' })
 })
 
 // ── phase 2: pin, escalation and judge policy ─────────────────────
@@ -373,7 +377,7 @@ test('an unanswered escalation pauses by default', async () => {
   assert.equal(res.state, 'paused')
   const exit = w.events.filter((e) => e.type === 'exit').at(-1)
   assert.ok(exit && exit.type === 'exit' && exit.state === 'paused' && /escalation unanswered/.test(exit.reason))
-  assert.deepEqual(w.events.at(-1), { type: 'end', state: 'paused' })
+  assert.partialDeepStrictEqual(w.events.at(-1), { type: 'end', state: 'paused' })
   assert.deepEqual(w.events.find((e) => e.type === 'answer'), { type: 'answer', at: 'fix', answer: null })
 })
 

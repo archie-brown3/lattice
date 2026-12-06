@@ -11,7 +11,7 @@ import path from 'node:path'
 import type { AgentRun, Budget } from '../core/model.ts'
 
 export type SessionSpec = {
-  cwd: string; prompt: string; instructionsFile: string; settings: 'isolated' | 'inherit'
+  cwd: string; prompt: string; instructionsFile: string; settings: 'isolated' | 'inherit' | 'safe' // safe: --safe-mode, none of the personal setup (judges)
   model?: string; effort?: AgentRun['effort']; budget?: Budget
   jsonSchema?: object; tools?: string[]
   pluginDir?: string // --plugin-dir: the role's skills (isolated only)
@@ -57,6 +57,7 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   // isolated: the user's plugins, hooks and MCP plus the role's skills via --plugin-dir, but not the personal
   // ~/.claude/CLAUDE.md, whose rules are written for interactive sessions. inherit: the user's setup as is.
   // ponytail: one exclusion for v1 (Archie, 2026-12-06); per-part switches are on the guardrails backlog.
+  if (spec.settings === 'safe') args.push('--safe-mode')
   if (spec.settings === 'isolated' && spec.pluginDir) args.push('--plugin-dir', spec.pluginDir)
   const settingsObj: Record<string, unknown> = {}
   if (spec.hooks && Object.keys(spec.hooks).length > 0) settingsObj.hooks = spec.hooks

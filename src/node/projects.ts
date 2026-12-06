@@ -194,7 +194,8 @@ function summariseRun(project: string, id: string): RunSummary {
   const routine = (() => {
     try { return (JSON.parse(readFileSync(path.join(dir, 'routine.json'), 'utf8')) as Routine).name } catch { return id }
   })()
-  const usd = events.reduce((sum, e) => sum + (e.type === 'attempt' ? e.attempt.usd : 0), 0)
+  // The end event carries the runner's total, judges included; a run still going (or killed) sums its attempts so far.
+  const usd = end?.usd ?? events.reduce((sum, e) => sum + (e.type === 'attempt' ? e.attempt.usd : 0), 0)
   return {
     id, routine, status, questions: open, usd: Math.round(usd * 1e6) / 1e6,
     started: log[0]?.at ?? statSync(dir).birthtime.toISOString(),

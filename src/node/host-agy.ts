@@ -28,7 +28,7 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     args.push('--mode', 'plan')
   } else {
     args.push('--dangerously-skip-permissions')
-    if (spec.settings === 'isolated') args.push('--disable-slash-commands')
+    if (spec.settings !== 'inherit') args.push('--disable-slash-commands')
   }
   for (const dir of spec.addDirs ?? []) args.push('--add-dir', dir)
   if (spec.model && !CLAUDE_ALIASES.has(spec.model)) args.push('--model', spec.model)
