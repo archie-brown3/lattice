@@ -374,19 +374,19 @@ Checked against `claude` **2.1.337** (`claude --help`, and strings in the instal
    - `inherit` loads everything.
 
    The rest of isolation (only the role's skills and hooks) stays in phase 2. Still to verify in the acceptance run: that the flags really drop the user's `CLAUDE.md` (M2), and whether Claude Code loads a repo's `AGENTS.md` at all or only `CLAUDE.md`. If only `CLAUDE.md`, the executor adds `AGENTS.md` as a context source.
-2. **A `blocked` or `escalate` result, or a bad `result.json`, fails the run** with a named reason. Making it a failed attempt that the loop retries would need a new signal in `run.ts`. Default, review.
+2. **A `blocked` or `escalate` result, or a bad `result.json`, fails the run** with a named reason. Making it a failed attempt that the loop retries would need a new signal in `run.ts`. Decided by Archie, 2026-12-06.
 3. **A minimal judge in phase 1** (Task E), because both shipped examples use judges. `inspects` is recorded but not enforced until phase 2. Default, review.
 4. **A role's `skills` and `hooks`** are recorded in the manifest but not loaded on their own until phase 2. Under `isolated`, user-level skills don't load; project skills do.
 5. **An unbounded cost ceiling** asks for confirmation; it is not an error. The threshold is $5, and `DEFAULT_CONTEXT_TOKENS` is 20,000. Defaults, review.
 6. **"Resume" means two things:** session resume (phase 1) and `gw run --resume` (phase 3). The System design's `run(…, prior?)` waits for phase 3.
-7. **The canvas keeps the demo** when there is no `?run=`, rather than deleting `demo.ts`, so the published Loop graph artifact still works. Confirm.
+7. **The canvas keeps the demo** when there is no `?run=`, rather than deleting `demo.ts`, so the published Loop graph artifact still works. Decided by Archie, 2026-12-06.
 8. **Runs are assumed to live in this repo's `.gw/runs/`,** which Vite serves. A run in another repo would need `server.fs.allow`.
 9. **Routine files import the core by relative path,** which works only in this repo. That is fine for the prototype.
 10. **The CLI as the routine-building API.** Archie wants every edit available through the CLI, so an agent can build a whole loop on the canvas with the same tools (`gw new`, `add`, `wrap`, `set`, `validate`). Phase 1 ships only `gw validate` and `gw run`; agents write routine `.ts` files directly and get feedback from `validate`. Phase options for the editing commands:
     - (a) A phase 1 Task G, after F.
     - (b) Their own phase before or alongside the canvas writing back.
 
-    **Recommendation: (b).** The commands share one design with canvas editing: both change the same routine data. Archie decides.
+    **Decided (b)** by Archie, 2026-12-06: their own phase, alongside the canvas writing back. The commands share one design with canvas editing: both change the same routine data.
 11. **Licence:** Claude Code is proprietary and runs on the machine only, outside the open-source bar (Archie, 2026-12-06).
 
 **Cut by ponytail in this pass:**
