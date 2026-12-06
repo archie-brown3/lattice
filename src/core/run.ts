@@ -18,37 +18,48 @@ export type Executor = Effects & {
   call?: (c: Call, ctx: { inputs: Record<string, unknown>; signal?: AbortSignal; started: (run: string) => void }) => Promise<CallOutcome>
   /** Fingerprints of everything pinned for this loop: path → sha256 ('absent' for a pattern that matches nothing). Called at loop start and before every exit. */
   pin: (l: Loop) => Promise<Record<string, string>>
-  /** Asks the target. undefined: no one answered. */
-  escalate: (e: { at: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
+  /** Asks the target. `key` is the map item asking (absent at the top level). undefined: no one answered. */
+  escalate: (e: { at: string; key?: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
   /** Outputs awaiting human review, for backpressure. */
   open?: () => number
   now?: () => number
 }
 
 export type RunEvent =
-  | { type: 'iteration'; loop: string; n: number }
+  | { type: 'iteration'; loop: string; n: number; item?: string }
   | { type: 'step'; id: string; state: RunState; item?: string }
   | { type: 'attempt'; step: string; attempt: Attempt; item?: string }
   | { type: 'verdict'; at: string; verdict: Verdict; item?: string }
   | { type: 'exit'; at: string; state: EndState; reason: string; item?: string }
   /** Which case a branch took: its key, 'else', or null when none matched. */
   | { type: 'route'; at: string; case: string | null; value?: string; item?: string }
-  | { type: 'item'; map: string; index: number; of: number }
+  | { type: 'item'; map: string; index: number; of: number; item?: string }
   | { type: 'join'; at: string; join: 'all' | 'any' | 'first' | 'best'; ok: number; of: number; winner?: number; item?: string }
   | { type: 'call'; at: string; run: string; item?: string }
   /** What a loop pinned when it started; `missing` are patterns that matched nothing, so a typo doesn't silently pin nothing. */
-  | { type: 'pinned'; loop: string; files: string[]; missing: string[] }
-  | { type: 'pin-changed'; loop: string; changed: string[] }
-  | { type: 'escalation'; at: string; reason: string; to: Escalation['to'] }
+  | { type: 'pinned'; loop: string; files: string[]; missing: string[]; item?: string }
+  | { type: 'pin-changed'; loop: string; changed: string[]; item?: string }
+  | { type: 'escalation'; at: string; reason: string; to: Escalation['to']; item?: string }
   /** null: no one answered. */
-  | { type: 'answer'; at: string; answer: Answer | null }
+  | { type: 'answer'; at: string; answer: Answer | null; item?: string }
   /** The run log's last line, whatever the outcome. */
   | { type: 'end'; state: EndState; usd?: number } // usd: the run's whole spend, judges included
 
 export type EndState = 'done' | 'limit' | 'failed' | 'waiting' | 'paused'
 type Signal = 'ok' | 'retry' | 'exit' | 'limit' | 'failed' | 'waiting' | 'paused' | 'cancelled'
-/** Where a block runs: what it can read, which map item it is in, and what stops it. Map items each get their own. */
-type Scope = { outputs: Outputs; iteration: number; key: string; claimed: Set<string>; signal?: AbortSignal }
+/** Spend of one scope and everything under it; `up` is the enclosing scope's, so a loop's usd limit counts only its own. */
+type Tally = { n: number; up?: Tally }
+/** Work an agent claimed and nothing has verified yet, by key + id, with the map item it ran in. */
+type Claims = Map<string, { id: string; key: string }>
+/**
+ * Where a block runs: what it can read, which map item it is in, what stops it and what it spent.
+ * Map items and parallel branches each get their own claims and tally. `why.retry` is the last gate that asked for a retry, for a candidate to report when nothing loops it.
+ */
+type Scope = { outputs: Outputs; iteration: number; key: string; claimed: Claims; tally: Tally; why: { retry?: { at: string; detail: string } }; signal?: AbortSignal }
+const spend = (sc: Scope, n: number) => { for (let t: Tally | undefined = sc.tally; t; t = t.up) t.n += n }
+const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)
+/** How a container block shows once its work ends. A retry is the enclosing loop going round again, so it shows nothing. */
+const AFTER: Partial<Record<Signal, RunState>> = { ok: 'done', limit: 'limit', waiting: 'waiting', paused: 'paused', failed: 'failed', cancelled: 'cancelled' }
 
 export type RunResult = { state: EndState; outputs: Outputs; usd: number }
 
@@ -63,12 +74,16 @@ export type RunResult = { state: EndState; outputs: Outputs; usd: number }
  */
 export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => void = () => {}, opts: { inputs?: Record<string, unknown>; signal?: AbortSignal } = {}): Promise<RunResult> {
   const now = exec.now ?? (() => Date.now())
-  // ponytail: a loop's usd limit counts all spend in the run, so concurrent items can trip it early; per-scope tallies if that bites.
-  let usd = 0
-
-  // All spend counts toward a loop's usd limit, so the judge's goes through the same tally as a step's.
-  const effects: Effects = { ...exec, judge: async (c, seen) => { const j = await exec.judge(c, seen); usd += j.usd ?? 0; return j } }
+  /** What a scope's conditions may call: its signal reaches the executor, and the judge's spend, thrown or not, goes in its tally. */
+  const effectsFor = (sc: Scope): Effects => ({
+    ...exec,
+    command: (c) => exec.command(c, sc.signal),
+    judge: async (c, seen) => {
+      try { const j = await exec.judge(c, seen, sc.signal); spend(sc, j.usd ?? 0); return j } catch (e) { spend(sc, usdOf(e)); throw e }
+    },
+  })
   /** Set once an escalation has ended the run, so nothing asks about the same run twice. */
+  // ponytail: run-wide, so one candidate's unanswered escalation does not stop a sibling asking too; abort siblings when a candidate ends the run (Task F).
   let ended = false
 
   /** Emits an event, tagged with the map item it happened in. */
@@ -77,25 +92,31 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
   const record = (sc: Scope, at: string, v: Verdict) => {
     out(sc, { type: 'verdict', at, verdict: v })
     if (v.pass && (v.authority === 'deterministic' || v.authority === 'human')) {
-      for (const id of sc.claimed) out(sc, { type: 'step', id, state: 'verified' })
+      for (const c of sc.claimed.values()) emit({ type: 'step', id: c.id, state: 'verified', ...(c.key ? { item: c.key } : {}) })
       sc.claimed.clear()
     }
     return v
   }
-  const verdict = async (at: string, c: Parameters<typeof evaluate>[0], sc: Scope) => record(sc, at, await evaluate(c, { iteration: sc.iteration, outputs: sc.outputs, effects }))
+  /** undefined: the scope was cancelled while the condition ran, so nothing is recorded. */
+  const verdict = async (at: string, c: Parameters<typeof evaluate>[0], sc: Scope) => {
+    const v = await evaluate(c, { iteration: sc.iteration, outputs: sc.outputs, effects: effectsFor(sc) })
+    return sc.signal?.aborted ? undefined : record(sc, at, v)
+  }
 
   /**
    * Hands a decision to a person. An answer of continue returns the answer; anything else ends the run
    * (the exit is emitted here) and returns the state it ended in. No target and no answer both take the fallback.
    */
-  async function escalate(sc: Scope, at: string, reason: string, to: Escalation['to'] | undefined, fallback?: Escalation['fallback']): Promise<Answer | 'paused' | 'failed'> {
+  async function escalate(sc: Scope, at: string, reason: string, to: Escalation['to'] | undefined, fallback?: Escalation['fallback']): Promise<Answer | 'paused' | 'failed' | 'cancelled'> {
+    if (sc.signal?.aborted) return 'cancelled'
     const target = to ?? r.escalation?.to
     let answer: Answer | undefined
     if (target) {
-      emit({ type: 'escalation', at, reason, to: target })
-      answer = await exec.escalate({ at, reason, to: target })
-      emit({ type: 'answer', at, answer: answer ?? null })
+      out(sc, { type: 'escalation', at, reason, to: target })
+      answer = await exec.escalate({ at, ...(sc.key ? { key: sc.key } : {}), reason, to: target })
+      out(sc, { type: 'answer', at, answer: answer ?? null })
     }
+    if (sc.signal?.aborted) return 'cancelled'
     if (answer?.decision === 'continue') return answer
     ended = true
     const state = answer || (fallback ?? r.escalation?.fallback) === 'stop' ? 'failed' : 'paused'
@@ -128,12 +149,11 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     }
   }
 
-  /** A block made of other blocks shows running while it works and the state of its outcome after. A retry is the enclosing loop going round again, so it shows nothing. */
+  /** A block made of other blocks shows running while it works and the state of its outcome after. */
   async function container(id: string, sc: Scope, work: () => Promise<Signal>): Promise<Signal> {
     out(sc, { type: 'step', id, state: 'running' })
     const s = await work()
-    const state: Partial<Record<Signal, RunState>> = { ok: 'done', limit: 'limit', waiting: 'waiting', paused: 'paused', failed: 'failed', cancelled: 'cancelled' }
-    if (state[s]) out(sc, { type: 'step', id, state: state[s] })
+    if (AFTER[s]) out(sc, { type: 'step', id, state: AFTER[s] })
     return s
   }
 
@@ -142,7 +162,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     try {
       const res = await exec.step(s, { iteration: sc.iteration, outputs: sc.outputs, key: sc.key, signal: sc.signal })
       if (res.attempt) out(sc, { type: 'attempt', step: s.id, attempt: res.attempt })
-      usd += res.usd ?? 0
+      spend(sc, res.usd ?? 0)
       // A step that comes back after its candidate was cancelled does not count, whatever it returned.
       if (sc.signal?.aborted) { out(sc, { type: 'step', id: s.id, state: 'cancelled' }); return 'cancelled' }
       if (res.escalate) {
@@ -154,14 +174,14 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
       } else sc.outputs[s.id] = res.output ?? {}
     } catch (e) {
       // A failed attempt still spent money: the executor's error carries it.
-      usd += typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0
+      spend(sc, usdOf(e))
       if (sc.signal?.aborted) { out(sc, { type: 'step', id: s.id, state: 'cancelled' }); return 'cancelled' }
       out(sc, { type: 'step', id: s.id, state: 'failed' })
       out(sc, { type: 'exit', at: s.id, state: 'failed', reason: String(e) })
       return 'failed'
     }
     // Agents only ever claim; something else verifies.
-    if (s.run.kind === 'agent' && !s.run.readonly) { sc.claimed.add(s.id); out(sc, { type: 'step', id: s.id, state: 'claimed' }) }
+    if (s.run.kind === 'agent' && !s.run.readonly) { sc.claimed.set(sc.key + s.id, { id: s.id, key: sc.key }); out(sc, { type: 'step', id: s.id, state: 'claimed' }) }
     else out(sc, { type: 'step', id: s.id, state: 'done' })
     return 'ok'
   }
@@ -169,6 +189,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
   async function gate(g: Gate, sc: Scope): Promise<Signal> {
     out(sc, { type: 'step', id: g.id, state: 'running' })
     const v = await verdict(g.id, g.pass, sc)
+    if (!v) { out(sc, { type: 'step', id: g.id, state: 'cancelled' }); return 'cancelled' }
     if (v.pass) { out(sc, { type: 'step', id: g.id, state: 'done' }); return 'ok' }
     if (typeof g.onFail === 'object') {
       out(sc, { type: 'step', id: g.id, state: 'waiting' })
@@ -181,21 +202,23 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     }
     out(sc, { type: 'step', id: g.id, state: 'failed' })
     if (g.onFail === 'stop') { out(sc, { type: 'exit', at: g.id, state: 'failed', reason: v.detail }); return 'failed' }
+    sc.why.retry = { at: g.id, detail: v.detail }
     return 'retry'
   }
 
   async function loop(l: Loop, sc: Scope): Promise<Signal> {
     const started = now()
-    const usdAtStart = usd
+    const usdAtStart = sc.tally.n
     let result: Signal = 'limit'
     let baseline = await exec.pin(l)
     const present = Object.keys(baseline).filter((k) => baseline[k] !== 'absent')
-    emit({ type: 'pinned', loop: l.id, files: present, missing: Object.keys(baseline).filter((k) => baseline[k] === 'absent') })
+    out(sc, { type: 'pinned', loop: l.id, files: present, missing: Object.keys(baseline).filter((k) => baseline[k] === 'absent') })
     /** What moved since the baseline: changed, added or removed keys. */
     const compare = async () => {
       const now = await exec.pin(l)
+      if (sc.signal?.aborted) return { now, changed: [] }
       const changed = [...new Set([...Object.keys(baseline), ...Object.keys(now)])].filter((k) => baseline[k] !== now[k]).sort()
-      if (changed.length) emit({ type: 'pin-changed', loop: l.id, changed })
+      if (changed.length) out(sc, { type: 'pin-changed', loop: l.id, changed })
       return { now, changed }
     }
     /** Escalates a pin change. undefined: the person accepted it, so it becomes the new baseline. */
@@ -204,24 +227,26 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
       if (typeof a === 'string') return a
       baseline = p.now
     }
-    const guardExit = async () => { const p = await compare(); return p.changed.length ? settle(p) : undefined }
+    const guardExit = async () => { const p = await compare(); return sc.signal?.aborted ? 'cancelled' : p.changed.length ? settle(p) : undefined }
     let reason = `hit its limit of ${l.limits.iterations} iterations without ${describe(l.until)}`
     for (let i = 1; i <= l.limits.iterations; i++) {
       if (l.limits.minutes !== undefined && now() - started >= l.limits.minutes * 60_000) { reason = `hit its ${l.limits.minutes}-minute limit`; break }
-      if (l.limits.usd !== undefined && usd - usdAtStart >= l.limits.usd) { reason = `hit its $${l.limits.usd} spending limit`; break }
+      if (l.limits.usd !== undefined && sc.tally.n - usdAtStart >= l.limits.usd) { reason = `hit its $${l.limits.usd} spending limit`; break }
       if (l.backpressure && (exec.open?.() ?? 0) >= l.backpressure.maxOpen) {
         out(sc, { type: 'exit', at: l.id, state: 'waiting', reason: `${l.backpressure.maxOpen} output(s) already await review` })
         return 'waiting'
       }
       // The body shares this scope's outputs and claims; only the iteration is its own.
       const inner: Scope = { ...sc, iteration: i }
-      emit({ type: 'iteration', loop: l.id, n: i })
+      out(sc, { type: 'iteration', loop: l.id, n: i })
       /** 'exit' when the exit holds; a signal when an escalation ended the run; undefined when it failed and the loop goes on. */
       const exitHolds = async (): Promise<Signal | undefined> => {
-        let v = await evaluate(l.until, { iteration: i, outputs: sc.outputs, effects })
+        let v = await evaluate(l.until, { iteration: i, outputs: sc.outputs, effects: effectsFor(sc) })
+        if (sc.signal?.aborted) return 'cancelled'
         let moved: Awaited<ReturnType<typeof compare>> | undefined
         if (v.pass) {
           const p = await compare()
+          if (sc.signal?.aborted) return 'cancelled'
           // The bar moved under the loop, so passing it means nothing: the exit fails, deterministically.
           if (p.changed.length) { moved = p; v = { pass: false, authority: 'deterministic', detail: `pinned files changed: ${p.changed.join(', ')}`, label: v.label } }
         }
@@ -253,7 +278,9 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
 
   async function branch(b: Branch, sc: Scope): Promise<Signal> {
     const value = typeof b.on === 'string' ? resolve(b.on, sc.outputs) : undefined
-    const key = typeof b.on === 'string' ? (value === undefined ? undefined : String(value)) : (await verdict(b.id, b.on, sc)).pass ? 'pass' : 'fail'
+    const v = typeof b.on === 'string' ? undefined : await verdict(b.id, b.on, sc)
+    if (typeof b.on !== 'string' && !v) return 'cancelled'
+    const key = typeof b.on === 'string' ? (value === undefined ? undefined : String(value)) : v?.pass ? 'pass' : 'fail'
     const matched = key !== undefined && Object.hasOwn(b.cases, key)
     const blocks = matched ? b.cases[key] : b.else
     out(sc, { type: 'route', at: b.id, case: matched ? key : blocks ? 'else' : null, value: key })
@@ -264,8 +291,8 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     return 'failed'
   }
 
-  /** Runs n candidates, `concurrency` at a time. Under `first`, the winner aborts the rest; candidates that never started read as cancelled. */
-  async function settle(n: number, concurrency: number, rule: Join, runOne: (i: number, signal: AbortSignal) => Promise<Signal>, parent?: AbortSignal) {
+  /** Runs n candidates, `concurrency` at a time. Under `first`, the winner aborts the rest; candidates that never started read as cancelled. A candidate that throws fails and aborts the rest. */
+  async function pool(n: number, concurrency: number, rule: Join, runOne: (i: number, signal: AbortSignal) => Promise<Signal>, fail: (i: number, e: unknown) => void, parent?: AbortSignal) {
     const ctrl = new AbortController()
     const signal = parent ? AbortSignal.any([parent, ctrl.signal]) : ctrl.signal
     const results: Signal[] = Array(n).fill('cancelled')
@@ -274,7 +301,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     const worker = async () => {
       while (next < n && !signal.aborted) {
         const i = next++
-        results[i] = await runOne(i, signal)
+        try { results[i] = await runOne(i, signal) } catch (e) { results[i] = 'failed'; fail(i, e); ctrl.abort() }
         if (rule === 'first' && results[i] === 'ok' && winner === undefined) { winner = i; ctrl.abort() }
       }
     }
@@ -284,21 +311,23 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
 
   /** Decides a join from its candidates' signals and what each produced (null when it did not end ok). */
   async function join(at: string, sc: Scope, rule: Join, signals: Signal[], produced: (Record<string, unknown> | null)[], winner?: number): Promise<Signal> {
-    const named = typeof rule === 'string' ? rule : 'best'
     const ok = signals.flatMap((s, i) => (s === 'ok' ? [i] : []))
     const firstBad = signals.find((s) => s !== 'ok') ?? 'failed'
     let sig: Signal
     let reason: string | undefined
-    // Whoever needs a person stops the join, whatever the rule.
+    // Whoever needs a person stops the join, whatever the rule; but a `first` winner outranks its cancelled losers.
     const needsPerson = signals.find((s) => s === 'waiting' || s === 'paused')
-    if (needsPerson) sig = needsPerson
+    if (rule === 'first' && winner !== undefined) sig = 'ok'
+    else if (needsPerson) sig = needsPerson
     else if (rule === 'all') sig = ok.length === signals.length ? 'ok' : firstBad
     else if (rule === 'any') sig = ok.length ? 'ok' : firstBad
     else if (rule === 'first') sig = winner !== undefined ? 'ok' : firstBad
     else {
       let top: { i: number; score: number } | undefined
       for (const i of ok) {
-        const v = await verdict(at, rule.best, { ...sc, outputs: { ...sc.outputs, candidate: produced[i] ?? {} } })
+        // Ranking is not a gate: it logs its verdict but verifies nothing.
+        const v = await evaluate(rule.best, { iteration: sc.iteration, outputs: { ...sc.outputs, candidate: produced[i] ?? {} }, effects: effectsFor(sc) })
+        out(sc, { type: 'verdict', at, verdict: v })
         const score = v.score ?? 0
         if (v.pass && (!top || score > top.score)) top = { i, score }
       }
@@ -308,19 +337,36 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     }
     // 'cancelled' leaves a join only when the whole run was cancelled from outside.
     if (sig === 'cancelled' && !sc.signal?.aborted) sig = 'failed'
+    // Every other failure already logged its exit; a join with no candidate that ran (an empty list, no workers) would fail without a word.
+    if (sig === 'failed' && !reason && signals.every((s) => s === 'cancelled')) reason = `no candidate succeeded (${typeof rule === 'string' ? rule : 'best'} of ${signals.length})`
     const result: JoinOutput = { results: produced, ok: ok.length, ...(winner !== undefined ? { winner, result: produced[winner] ?? undefined } : {}) }
     sc.outputs[at] = result
-    out(sc, { type: 'join', at, join: named, ok: ok.length, of: signals.length, ...(winner !== undefined ? { winner } : {}) })
+    out(sc, { type: 'join', at, join: typeof rule === 'string' ? rule : 'best', ok: ok.length, of: signals.length, ...(winner !== undefined ? { winner } : {}) })
     if (reason) out(sc, { type: 'exit', at, state: 'failed', reason })
     return sig
   }
 
   async function parallel(p: Parallel, sc: Scope): Promise<Signal> {
     const rule = p.join ?? 'all'
-    // Branches share the scope's outputs: ids in fixed branches are unique.
-    const { results, winner } = await settle(p.branches.length, p.branches.length, rule, (i, signal) => seq(p.branches[i], { ...sc, signal }), sc.signal)
+    // Branches share the scope's outputs (ids in fixed branches are unique) but each has its own claims and tally.
+    const branches = p.branches.map((): Scope => ({ ...sc, claimed: new Map(), tally: { n: 0, up: sc.tally }, why: {} }))
+    const { results, winner } = await pool(p.branches.length, p.branches.length, rule, (i, signal) => candidate(p.branches[i], { ...branches[i], signal }, branches[i].claimed, sc), (_, e) => out(sc, { type: 'exit', at: p.id, state: 'failed', reason: String(e) }), sc.signal)
     const produced = p.branches.map((br, i) => (results[i] === 'ok' ? sc.outputs[br.at(-1)?.id ?? ''] ?? null : null))
     return join(p.id, sc, rule, results, produced, winner)
+  }
+
+  /**
+   * Runs one candidate's blocks. With no loop round it, a retry is a failure, reported with the gate's detail.
+   * A candidate that ends ok hands its unverified claims to the enclosing scope, where a later gate can verify them.
+   */
+  async function candidate(blocks: Block[], sc: Scope, claimed: Claims, parent: Scope): Promise<Signal> {
+    let s = await seq(blocks, sc)
+    if (s === 'retry') {
+      out(sc, { type: 'exit', at: sc.why.retry?.at ?? '', state: 'failed', reason: sc.why.retry?.detail ?? 'a gate asked for a retry outside a loop' })
+      s = 'failed'
+    }
+    if (s === 'ok') for (const [k, c] of claimed) parent.claimed.set(k, c)
+    return s
   }
 
   async function map(m: MapBlock, sc: Scope): Promise<Signal> {
@@ -334,14 +380,15 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
       return 'limit'
     }
     const rule = m.join ?? 'all'
-    const items: Scope[] = []
-    const { results, winner } = await settle(list.length, m.concurrency ?? 1, rule, (i, signal) => {
-      const item: Scope = { outputs: { ...sc.outputs, [m.as]: list[i] as Outputs[string] }, iteration: sc.iteration, key: `${sc.key}${m.id}[${i}]/`, claimed: new Set(), signal }
-      items[i] = item
-      emit({ type: 'item', map: m.id, index: i, of: list.length })
-      return seq(m.body, item)
-    }, sc.signal)
-    const produced = list.map((_, i) => (results[i] === 'ok' ? items[i].outputs[m.body.at(-1)?.id ?? ''] ?? null : null))
+    const keyOf = (i: number) => `${sc.key}${m.id}[${i}]/`
+    const produced: (Record<string, unknown> | null)[] = list.map(() => null)
+    const { results, winner } = await pool(list.length, m.concurrency ?? 1, rule, async (i, signal) => {
+      const item: Scope = { outputs: { ...sc.outputs, [m.as]: list[i] as Outputs[string] }, iteration: sc.iteration, key: keyOf(i), claimed: new Map(), tally: { n: 0, up: sc.tally }, why: {}, signal }
+      out(sc, { type: 'item', map: m.id, index: i, of: list.length })
+      const s = await candidate(m.body, item, item.claimed, sc)
+      if (s === 'ok') produced[i] = item.outputs[m.body.at(-1)?.id ?? ''] ?? null
+      return s
+    }, (i, e) => out({ ...sc, key: keyOf(i) }, { type: 'exit', at: m.id, state: 'failed', reason: String(e) }), sc.signal)
     return join(m.id, sc, rule, results, produced, winner)
   }
 
@@ -353,26 +400,31 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     const inputs = Object.fromEntries(Object.entries(c.with ?? {}).map(([k, ref]) => [k, resolve(ref, sc.outputs)]))
     try {
       const res = await exec.call(c, { inputs, signal: sc.signal, started: (run) => out(sc, { type: 'call', at: c.id, run }) })
-      usd += res.usd
+      spend(sc, res.usd)
       if (sc.signal?.aborted) return 'cancelled'
       sc.outputs[c.id] = res.outputs
       if (res.state === 'done') return 'ok'
       out(sc, { type: 'exit', at: c.id, state: res.state, reason: `called run ${res.run} ended ${res.state}` })
       return res.state
     } catch (e) {
-      usd += typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0
+      spend(sc, usdOf(e))
       if (sc.signal?.aborted) return 'cancelled'
       out(sc, { type: 'exit', at: c.id, state: 'failed', reason: String(e) })
       return 'failed'
     }
   }
 
-  const top: Scope = { outputs: { ...opts.inputs } as Outputs, iteration: 0, key: '', claimed: new Set(), signal: opts.signal }
-  const s = await seq(r.blocks, top)
+  const top: Scope = { outputs: { ...opts.inputs } as Outputs, iteration: 0, key: '', claimed: new Map(), tally: { n: 0 }, why: {}, signal: opts.signal }
+  let s: Signal
+  try { s = await seq(r.blocks, top) } catch (e) {
+    // The runner is the log's one writer, so whatever threw, the log still ends.
+    emit({ type: 'exit', at: 'run', state: 'failed', reason: String(e) })
+    s = 'failed'
+  }
   const state: EndState = s === 'ok' || s === 'exit' ? 'done' : s === 'retry' || s === 'cancelled' ? 'failed' : s
-  emit({ type: 'end', state, usd })
-  return { state, outputs: top.outputs, usd }
+  emit({ type: 'end', state, usd: top.tally.n })
+  return { state, outputs: top.outputs, usd: top.tally.n }
 }
 
 /** The events that say which map item they happened in. */
-const ITEMED = new Set<RunEvent['type']>(['step', 'attempt', 'verdict', 'exit', 'route', 'join', 'call'])
+const ITEMED = new Set<RunEvent['type']>(['step', 'attempt', 'verdict', 'exit', 'route', 'join', 'call', 'escalation', 'answer', 'iteration', 'pinned', 'pin-changed', 'item'])
