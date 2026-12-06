@@ -83,7 +83,8 @@ export function createLauncher(o: { claudeBin?: string } = {}): Launcher {
           try {
             const r = JSON.parse(out) as { is_error?: boolean; result?: string; total_cost_usd?: number }
             const lines = (r.result ?? '').trim().split('\n')
-            const last = lines.at(-1)?.trim() ?? ''
+            // Agents often name the file with its folder or in backticks; keep just the name.
+            const last = path.basename((lines.at(-1) ?? '').trim().replace(/^`|`$/g, ''))
             const named = SAFE.test(last) && last.endsWith('.json')
             resolve({ ok: !r.is_error, summary: (named ? lines.slice(0, -1) : lines).join('\n').trim(), ...(named ? { file: last } : {}), usd: r.total_cost_usd ?? 0 })
           } catch { resolve({ ok: false, summary: tail(err) || tail(out) || 'the agent returned nothing', usd: 0 }) }

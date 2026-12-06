@@ -77,3 +77,13 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: '
   assert.match(brief, /add a gate/)
   assert.match(brief, /\.gw\/routines\/h\.json/)
 })
+
+test('prompt takes the file name from a path or backticks on the last line', async () => {
+  const dir = project()
+  const bin = path.join(dir, 'fake-claude')
+  writeFileSync(bin, `#!/usr/bin/env node
+process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'Made it.\\n\`.gw/routines/tidy.json\`', total_cost_usd: 0.06 }))
+`)
+  chmodSync(bin, 0o755)
+  assert.deepEqual(await createLauncher({ claudeBin: bin }).prompt(dir, 'make tidy'), { ok: true, summary: 'Made it.', file: 'tidy.json', usd: 0.06 })
+})
