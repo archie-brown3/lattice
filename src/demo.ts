@@ -39,6 +39,7 @@ export function reduce(s: Live, a: Action): Live {
     case 'exit': return { ...s, exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } }, states: { ...s.states, [a.at]: a.state === 'done' ? 'done' : a.state === 'limit' ? 'limit' : a.state === 'waiting' ? 'waiting' : 'failed' } }
     case 'log': return { ...s, log: [...s.log, a.line].slice(-4) }
     case 'output': return { ...s, outputs: { ...s.outputs, [a.id]: a.output }, usd: s.usd + a.usd }
+    case 'pinned': case 'pin-changed': case 'escalation': case 'answer': return s // Task D shows these
     case 'end': return { ...s, finished: a.state }
     case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
   }
@@ -78,7 +79,10 @@ export function useDemoRun(routine: Routine) {
     const exec: Executor = {
       command: async () => { await sleep(1200); ciRuns++; return { code: ciRuns === 1 ? 1 : 0, output: '' } },
       // The judge runs only once CI passes (cheapest check first), so a pass here finishes the item.
-      judge: async () => { await sleep(1500); left--; return { score: 0.91, reason: 'matches the golden pattern' } },
+      judge: async () => { await sleep(1500); left--; return { score: 0.91, reason: 'matches the golden pattern', citations: [{ source: 'file', path: 'golden/effect-rpc.ts', quote: 'Effect.gen' }] } },
+      // The demo pins nothing and nobody is asked: a scripted world has no one to answer.
+      pin: async () => ({}),
+      escalate: async () => ({ decision: 'continue', by: 'demo' }),
       approve: () => new Promise<boolean>((resolve) => {
         setWaitingOn(gate)
         dispatch({ type: 'step', id: gate ?? '', state: 'waiting' })

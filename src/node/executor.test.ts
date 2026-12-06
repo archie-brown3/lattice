@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import type { Routine, Step, AgentRun } from '../core/model.ts'
+import type { AgentRun, Condition, Routine, Step } from '../core/model.ts'
 import { run, type RunEvent } from '../core/run.ts'
 import { evaluate, iterations, judge } from '../core/conditions.ts'
 import { createRun } from './run-folder.ts'
@@ -188,6 +188,8 @@ test('dollar and minute caps are named too, and a harness error keeps its own te
   assert.match(e.reason, /step work attempt 1: Not logged in · Please run \/login/)
 })
 
+const asJudge = (c: Condition) => c as Extract<Condition, { kind: 'judge' }>
+
 test('a judge scores through a read-only structured session', async () => {
   const t = setup({
     routine: { blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'work' } }] },
@@ -195,9 +197,10 @@ test('a judge scores through a read-only structured session', async () => {
   })
   const cond = judge(['is correct'], ['files'], ['work'])
   const v = await evaluate(cond, { iteration: 1, outputs: { work: { a: 1 } }, effects: t.exec })
-  assert.equal(v.pass, true)
-  assert.match(v.detail, /0\.90/)
-  assert.equal((await t.exec.judge(['is correct'], {})).usd, 0.5, 'the judge reports its spend')
+  // phase 2 Task E: the executor will cite evidence; until then the core fails a judge that cites nothing, whatever it scored.
+  assert.equal(v.pass, false)
+  assert.match(v.detail, /no citation.*0\.90/)
+  assert.equal((await t.exec.judge(asJudge(cond), {})).usd, 0.5, 'the judge reports its spend')
   const spec = t.calls[0].spec
   assert.deepEqual(spec.tools, ['Read', 'Grep', 'Glob'])
   assert.equal(spec.budget?.usd, 0.2)
@@ -220,11 +223,11 @@ test('a judge manifest records what it inspects', async () => {
 
 test('a judge session that fails is a failing verdict, not a throw', async () => {
   const t = setup({ script: () => ({ outcome: { ended: 'error', error: 'boom' } }) })
-  const r = await t.exec.judge(['c'], {})
+  const r = await t.exec.judge(asJudge(judge(['c'], ['files'])), {})
   assert.equal(r.score, 0)
   assert.match(r.reason, /boom/)
   const bad = setup({ script: () => ({ outcome: { structured: { score: 'high' } } }) })
-  assert.equal((await bad.exec.judge(['c'], {})).score, 0)
+  assert.equal((await bad.exec.judge(asJudge(judge(['c'], ['files'])), {})).score, 0)
 })
 
 test('command, human and approval steps use the injected effects', async () => {

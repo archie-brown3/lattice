@@ -14,7 +14,7 @@ import { createRun } from './run-folder.ts'
 const CONFIRM_ABOVE_USD = 5 // default, review
 const JUDGE_USD = 0.25 // default, review: the cap on one judge session
 const CANVAS = 'http://localhost:5173'
-const EXIT = { done: 0, limit: 2, waiting: 3, failed: 1 } as const
+const EXIT = { done: 0, limit: 2, waiting: 3, failed: 1, paused: 4 } as const
 const USAGE = 'usage: gw validate <file> [--json]\n       gw run <file> [--yes] [--json] [--claude-bin <path>]\n'
 
 const say = (s: string) => process.stdout.write(s + '\n')

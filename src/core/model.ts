@@ -134,7 +134,12 @@ export type Condition =
 export type Evidence = 'transcript' | 'files' | 'app'
 export type Op = '==' | '!=' | '<' | '<=' | '>' | '>='
 export type Authority = 'deterministic' | 'llm' | 'human' | 'count'
-export type Verdict = { label?: string; pass: boolean; authority: Authority; detail: string; children?: Verdict[] }
+/** A judge's verdict also says what it was allowed to inspect and what it cited. */
+export type Verdict = { label?: string; pass: boolean; authority: Authority; detail: string; inspects?: Evidence[]; citations?: Citation[]; children?: Verdict[] }
+/** A quote a judge gives for its verdict. The runner checks the quote is there before the verdict counts. */
+export type Citation = { source: 'file' | 'transcript'; path: string; line?: number; quote: string }
+/** What a person (or later an agent) answered to an escalation. */
+export type Answer = { decision: 'continue' | 'stop'; note?: string; by: string }
 
 // ── escalation ────────────────────────────────────────────────────
 export type Escalation = {

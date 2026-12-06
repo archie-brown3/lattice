@@ -4,10 +4,9 @@
 import { exec } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { leaves, resolve } from '../core/conditions.ts'
+import { resolve } from '../core/conditions.ts'
 import type { AgentRun, Condition, Result, Role, Routine, Source, Step } from '../core/model.ts'
 import type { Attempt, Executor } from '../core/run.ts'
-import { walk } from '../core/walk.ts'
 import type { resume, SessionOutcome, SessionSpec, start } from './host-claude.ts'
 import type { RunFolder } from './run-folder.ts'
 
@@ -111,10 +110,10 @@ export function createExecutor(d: ExecutorDeps): Executor {
     return (await command(src.command)).output
   }
 
-  async function judge(criteria: string[], seen: Record<string, unknown>) {
+  async function judge(cond: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>) {
+    const { criteria } = cond
     const n = ++judges
     const dir = path.join(d.run.dir, 'judges', String(n))
-    const cond = findJudge(d.routine, criteria)
     mkdirSync(dir, { recursive: true })
     const instructionsFile = path.join(dir, 'instructions.md')
     writeFileSync(instructionsFile,
@@ -129,12 +128,15 @@ export function createExecutor(d: ExecutorDeps): Executor {
       judge: n, criteria, inspects: cond?.inspects ?? [], session: out.session, settings: 'isolated', tools: JUDGE_TOOLS,
       model: cond?.model, budget: { usd: d.judgeUsd }, loaded: out.loaded, ended: out.ended, usd: out.usd, turns: out.turns,
     }, null, 2))
-    return { ...verdictOf(out), usd: out.usd }
+    // phase 2 Task E replaces this: no citations yet, so the core fails every judge verdict until E checks and returns them.
+    return { ...verdictOf(out), citations: [], usd: out.usd }
   }
 
   return {
     command,
     judge,
+    pin: async () => ({}), // phase 2 Task E replaces this: nothing pinned, so no change is ever reported
+    escalate: async () => undefined, // phase 2 Task E replaces this: no answer, so the fallback applies
     approve: (who) => d.ask(`${who}, do you approve?`),
     async step(s, ctx) {
       switch (s.run.kind) {
@@ -188,15 +190,4 @@ function verdictOf(out: SessionOutcome): { score: number; reason: string } {
   if (out.ended !== 'success') return { score: 0, reason: `judge session failed: ${out.error ?? out.ended}` }
   if (!s || typeof s.score !== 'number' || typeof s.reason !== 'string') return { score: 0, reason: 'judge returned no valid score' }
   return { score: s.score, reason: s.reason }
-}
-
-/** Effects.judge gets only criteria, so the condition (and its `inspects`) is found by those criteria. */
-function findJudge(r: Routine, criteria: string[]): Extract<Condition, { kind: 'judge' }> | undefined {
-  const key = JSON.stringify(criteria)
-  for (const { block } of walk(r.blocks)) {
-    const c = block.kind === 'loop' ? block.until : block.kind === 'gate' ? block.pass : undefined
-    const hit = c && leaves(c).find((l) => l.kind === 'judge' && JSON.stringify(l.criteria) === key)
-    if (hit && hit.kind === 'judge') return hit
-  }
-  return undefined
 }

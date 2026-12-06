@@ -1,4 +1,4 @@
-import type { Authority, Condition, Evidence, Op, Verdict } from './model.ts'
+import type { Authority, Citation, Condition, Evidence, Op, Verdict } from './model.ts'
 
 // Constructors, so a routine reads like its intent: until: all(tests('pnpm test'), judge([...]))
 export const tests = (command: string, label?: string): Condition => ({ kind: 'tests', command, label })
@@ -12,7 +12,8 @@ export const any = (...of: Condition[]): Condition => ({ kind: 'any', of })
 /** What evaluating a condition may call out to. Injected, so the core never shells out or calls a model itself. */
 export type Effects = {
   command: (command: string) => Promise<{ code: number; output: string }>
-  judge: (criteria: string[], seen: Record<string, unknown>) => Promise<{ score: number; reason: string; usd?: number }>
+  /** Gets the whole condition, so the executor knows what the judge may inspect. */
+  judge: (c: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>) => Promise<{ score: number; reason: string; citations: Citation[]; usd?: number }>
   approve: (who: string) => Promise<boolean>
 }
 
@@ -62,9 +63,12 @@ async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
       if (c.sees?.length && Object.values(seen).every((v) => v === undefined)) {
         return { pass: false, authority: 'llm', detail: 'insufficient evidence: nothing to judge yet' }
       }
-      const { score, reason } = await ctx.effects.judge(c.criteria, seen)
+      const { score, reason, citations } = await ctx.effects.judge(c, seen)
       const t = c.threshold ?? 0.8
-      return { pass: score >= t, authority: 'llm', detail: `judge scored ${score.toFixed(2)} (needs ${t}): ${reason}` }
+      const seenBy = { inspects: c.inspects, citations }
+      // A verdict nobody can check is not a verdict, whatever the score.
+      if (!citations.length) return { pass: false, authority: 'llm', detail: `no citation: judge scored ${score.toFixed(2)} but cited nothing (${reason})`, ...seenBy }
+      return { pass: score >= t, authority: 'llm', detail: `judge scored ${score.toFixed(2)} (needs ${t}): ${reason}`, ...seenBy }
     }
     case 'iterations':
       return { pass: ctx.iteration >= c.n, authority: 'count', detail: `iteration ${ctx.iteration} of ${c.n}` }

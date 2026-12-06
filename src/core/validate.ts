@@ -1,4 +1,4 @@
-import type { Block, Condition, Loop, Routine } from './model.ts'
+import type { Block, Condition, Escalation, Loop, Routine } from './model.ts'
 import { leaves, refsOf } from './conditions.ts'
 import { walk } from './walk.ts'
 
@@ -34,13 +34,21 @@ export function validate(r: Routine): Issue[] {
 
   // Typed in full, run in stages: what the runner cannot do yet is an error naming the phase it arrives in.
   const notYet = (at: string, what: string, phase: number) => err(at, 'not-yet', `${what} arrives in phase ${phase}`)
-  if (r.escalation) notYet(r.name, 'a routine escalation target', 2)
+  const target = (at: string, to: Escalation['to']) => {
+    if ('step' in to) notYet(at, 'escalating to an agent (with on-call steps)', 4)
+    if ('routine' in to) notYet(at, 'escalating to a routine (with call)', 6)
+  }
+  const noApp = (at: string, c: Condition) => {
+    if (leaves(c).some((x) => x.kind === 'judge' && x.inspects.includes('app'))) err(at, 'not-yet', 'a judge that inspects the app arrives when a routine needs it')
+  }
+  if (r.escalation) target(r.name, r.escalation.to)
   if (r.channels) notYet(r.name, 'message channels', 4)
   for (const { block: b } of walk(r.blocks)) {
     if (b.kind === 'branch' || b.kind === 'map' || b.kind === 'call') notYet(b.id, `a ${b.kind} block`, 6)
     if (b.kind === 'parallel' && b.join && b.join !== 'all') notYet(b.id, "a join other than 'all'", 6)
-    if (b.kind === 'gate' && typeof b.onFail === 'object') notYet(b.id, 'a gate that escalates', 2)
-    if (b.kind === 'loop' && b.pin) notYet(b.id, 'extra pinned paths', 2)
+    if (b.kind === 'gate' && typeof b.onFail === 'object') target(b.id, b.onFail.to)
+    if (b.kind === 'gate') noApp(b.id, b.pass)
+    if (b.kind === 'loop' && b.until) noApp(b.id, b.until)
     if (b.kind === 'step' && b.run.kind === 'agent' && b.run.workers) notYet(b.id, 'an orchestrator with workers', 4)
   }
 
@@ -75,6 +83,10 @@ export function validate(r: Routine): Issue[] {
     const deterministic = [l.until, ...gates].some((c) => leaves(c).some((x) => x.kind === 'tests' || x.kind === 'check'))
     if (hasAgent && !deterministic) {
       warn(l.id, 'back-pressure', 'this loop has an agent but no test or check it can act on; add one so problems are fixed before review')
+    }
+    // `tests` reads files we can't see; the author lists them, or an agent could move the bar.
+    if (!l.pin?.length && [l.until, ...gates].some((c) => leaves(c).some((x) => x.kind === 'tests'))) {
+      warn(l.id, 'pin-tests', '`tests` reads files Graph Wizard can\'t see; list them in `pin` so an agent can\'t change the bar')
     }
     const human = [l.until, ...gates].some((c) => leaves(c).some((x) => x.kind === 'approval'))
       || [...walk(l.body)].some((w) => w.block.kind === 'step' && w.block.run.kind === 'human')

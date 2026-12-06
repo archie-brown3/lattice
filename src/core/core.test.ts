@@ -1,18 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Routine, Step } from './model.ts'
+import type { Answer, Citation, Routine, Step } from './model.ts'
 import { all, approval, check, evaluate, iterations, judge, tests, type Effects } from './conditions.ts'
 import { validate } from './validate.ts'
 import { run, type Executor, type RunEvent } from './run.ts'
 import { effectMigration, featureFactory } from './examples.ts'
 
+const cite: Citation = { source: 'file', path: 'notes.md', quote: 'fine' }
 const effects = (over: Partial<Effects> = {}): Effects => ({
   command: async () => ({ code: 0, output: '' }),
-  judge: async () => ({ score: 1, reason: 'fine' }),
+  judge: async () => ({ score: 1, reason: 'fine', citations: [cite] }),
   approve: async () => true,
   ...over,
 })
 const agent = (id: string, extra: Partial<Step> = {}): Step => ({ kind: 'step', id, run: { kind: 'agent', role: 'builder' }, ...extra })
+/** Pin and escalate for tests that don't care: nothing pinned, no one answers. */
+const idle = { pin: async () => ({}), escalate: async () => undefined }
 const rules = (r: Routine) => validate(r).map((i) => `${i.level}:${i.rule}:${i.at}`)
 
 test('the shipped examples have no errors', () => {
@@ -38,20 +41,20 @@ test('references must name an earlier step, and ids are unique', () => {
 })
 
 test('factory principles show up as warnings', () => {
-  const loop = (until: ReturnType<typeof iterations>, body: Step[] = [agent('a')]): Routine =>
-    ({ name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', body, until, limits: { iterations: 3 } }] })
+  const loop = (until: ReturnType<typeof iterations>, body: Step[] = [agent('a')], pin?: string[]): Routine =>
+    ({ name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', body, until, limits: { iterations: 3 }, pin }] })
   assert.ok(rules(loop(judge(['good'], ['files'], ['a']))).includes('warning:judge-only:l'))
   assert.ok(rules(loop(iterations(3))).includes('warning:count-only:l'))
   assert.ok(rules(loop(iterations(3))).includes('warning:back-pressure:l'))
   assert.ok(rules(loop(all(tests('t'), approval('@me')))).includes('warning:flow-control:l'))
-  assert.ok(!rules(loop(all(tests('t'), judge(['good'], ['files'], ['a'])))).some((r) => r.startsWith('warning')))
+  assert.ok(!rules(loop(all(tests('t'), judge(['good'], ['files'], ['a'])), [agent('a')], ['t/**'])).some((r) => r.startsWith('warning')))
 })
 
 test('all() checks the cheapest authority first and stops at the first failure', async () => {
   let judged = false
   const v = await evaluate(all(judge(['good'], ['files'], ['a']), tests('pnpm test')), {
     iteration: 1, outputs: { a: { diff: 'x' } },
-    effects: effects({ command: async () => ({ code: 1, output: '' }), judge: async () => { judged = true; return { score: 1, reason: '' } } }),
+    effects: effects({ command: async () => ({ code: 1, output: '' }), judge: async () => { judged = true; return { score: 1, reason: '', citations: [cite] } } }),
   })
   assert.equal(v.pass, false)
   assert.equal(judged, false, 'a failing test should not cost a judge call')
@@ -74,8 +77,10 @@ function world(script: { tests?: number[]; judge?: number[]; items?: number } = 
   const exec: Executor = {
     ...effects({
       command: async () => ({ code: testCodes.shift() ?? 0, output: '' }),
-      judge: async () => ({ score: scores.shift() ?? 1, reason: 'scripted' }),
+      judge: async () => ({ score: scores.shift() ?? 1, reason: 'scripted', citations: [cite] }),
     }),
+    pin: async () => ({}),
+    escalate: async () => undefined,
     step: async (s, ctx) => {
       seenInputs.push({ id: s.id, feedback: (ctx.outputs['fix'] as Record<string, unknown> | undefined)?.feedback })
       if (s.id === 'sensor') return { output: { count: left } }
@@ -158,7 +163,7 @@ test('the migration example runs end to end with a scripted world', async () => 
   const events: RunEvent[] = []
   let left = 2
   const exec: Executor = {
-    ...effects(),
+    ...effects(), pin: async () => ({}), escalate: async () => undefined,
     step: async (s) => {
       if (s.id === 'sensor') return { output: { count: left, violations: [] } }
       if (s.id === 'controller') return { output: { item: 'users.getProfile' } }
@@ -188,9 +193,9 @@ test('blocks phase 1 cannot run are rejected with their phase', () => {
   const issues = validate(r).filter((i) => i.rule === 'not-yet')
   const phase = (at: string) => issues.filter((i) => i.at === at).map((i) => i.message.match(/arrives in phase (\d)/)?.[1])
   for (const id of ['br', 'mp', 'cl', 'pa']) assert.deepEqual(phase(id), ['6'], id)
-  for (const id of ['ga', 'lo']) assert.deepEqual(phase(id), ['2'], id)
   assert.deepEqual(phase('a2'), ['4'])
-  assert.deepEqual(phase('r').sort(), ['2', '4'])
+  assert.deepEqual(phase('r'), ['4'], 'a routine escalation to a person is allowed since phase 2')
+  assert.deepEqual([...issues.filter((i) => i.at === 'ga' || i.at === 'lo')], [], 'gate escalation and pin are allowed since phase 2')
   assert.ok(issues.every((i) => i.level === 'error'))
 })
 
@@ -203,7 +208,7 @@ test('ids must be safe folder names', () => {
 test('a loop usd limit counts only spend since the loop started', async () => {
   const ran: string[] = []
   const exec: Executor = {
-    ...effects({ command: async () => ({ code: 1, output: '' }) }),
+    ...effects({ command: async () => ({ code: 1, output: '' }) }), ...idle,
     step: async (s) => { ran.push(s.id); return { output: {}, usd: s.id === 'big' ? 5 : 0.6 } },
   }
   const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [
@@ -218,7 +223,7 @@ test('a loop usd limit counts only spend since the loop started', async () => {
 test('an attempt the executor reports is logged between running and claimed', async () => {
   const events: RunEvent[] = []
   const attempt = { n: 1, session: 's-1', usd: 0.2, dir: 'build/1', ended: '2026-12-06T00:00:00Z', status: 'done' as const }
-  const exec: Executor = { ...effects(), step: async () => ({ output: {}, usd: 0.2, attempt }) }
+  const exec: Executor = { ...effects(), ...idle, step: async () => ({ output: {}, usd: 0.2, attempt }) }
   await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, exec, (e) => events.push(e))
   const forBuild = events.flatMap((e) => (e.type === 'step' && e.id === 'build' ? [e.state] : e.type === 'attempt' && e.step === 'build' ? ['attempt'] : []))
   assert.deepEqual(forBuild, ['running', 'attempt', 'claimed'])
@@ -228,7 +233,7 @@ test('an attempt the executor reports is logged between running and claimed', as
 test('judge spend and failed-attempt spend count toward a loop usd limit', async () => {
   let builds = 0
   const exec: Executor = {
-    ...effects({ command: async () => ({ code: 1, output: '' }), judge: async () => ({ score: 0, reason: 'no', usd: 0.6 }) }),
+    ...effects({ command: async () => ({ code: 1, output: '' }), judge: async () => ({ score: 0, reason: 'no', usd: 0.6, citations: [cite] }) }), ...idle,
     step: async () => { builds++; return { output: {}, usd: 0 } },
   }
   const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [
@@ -239,7 +244,7 @@ test('judge spend and failed-attempt spend count toward a loop usd limit', async
   assert.equal(builds, 2, 'two judge calls of $0.6 reach the $1 limit')
   assert.equal(res.usd, 1.2)
 
-  const failing: Executor = { ...effects(), step: async () => { throw Object.assign(new Error('hit its turn budget'), { usd: 0.7 }) } }
+  const failing: Executor = { ...effects(), ...idle, step: async () => { throw Object.assign(new Error('hit its turn budget'), { usd: 0.7 }) } }
   const lost = await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, failing)
   assert.equal(lost.state, 'failed')
   assert.equal(lost.usd, 0.7, 'a failed attempt still spent money')
@@ -252,11 +257,240 @@ test('the run log ends with an explicit end event, whatever the outcome', async 
   ]
   for (const [r, state] of states) {
     const events: RunEvent[] = []
-    await run(r, { ...effects({ command: async () => ({ code: 1, output: '' }) }), step: async () => ({ output: {} }) }, (e) => events.push(e))
+    await run(r, { ...effects({ command: async () => ({ code: 1, output: '' }) }), ...idle, step: async () => ({ output: {} }) }, (e) => events.push(e))
     assert.deepEqual(events.at(-1), { type: 'end', state })
     assert.equal(events.filter((e) => e.type === 'end').length, 1)
   }
   const events: RunEvent[] = []
-  await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, { ...effects(), step: async () => { throw new Error('x') } }, (e) => events.push(e))
+  await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, { ...effects(), ...idle, step: async () => { throw new Error('x') } }, (e) => events.push(e))
   assert.deepEqual(events.at(-1), { type: 'end', state: 'failed' })
+})
+
+// ── phase 2: pin, escalation and judge policy ─────────────────────
+const person: Answer['by'] = '@archie'
+const go = (note?: string): Answer => ({ decision: 'continue', note, by: person })
+const halt = (note?: string): Answer => ({ decision: 'stop', note, by: person })
+
+/** pins and answers are scripted one per call; the last pin repeats once they run out. */
+function guarded(o: { pins?: Record<string, string>[]; answers?: (Answer | undefined)[]; tests?: number[]; step?: Executor['step']; judge?: Effects['judge'] } = {}) {
+  const pins = [...(o.pins ?? [{}])]
+  const answers = [...(o.answers ?? [])]
+  const codes = [...(o.tests ?? [])]
+  const events: RunEvent[] = []
+  const asked: Parameters<Executor['escalate']>[0][] = []
+  const ran: string[] = []
+  const exec: Executor = {
+    ...effects({ command: async () => ({ code: codes.shift() ?? 0, output: '' }), ...(o.judge ? { judge: o.judge } : {}) }),
+    step: async (s, ctx) => { ran.push(s.id); return o.step ? o.step(s, ctx) : { output: {} } },
+    pin: async () => (pins.length > 1 ? pins.shift()! : pins[0]),
+    escalate: async (e) => { asked.push(e); return answers.shift() },
+  }
+  return { exec, events, asked, ran, emit: (e: RunEvent) => events.push(e) }
+}
+const fixLoop = (extra: Partial<Routine> = {}, until = tests('t'), onLimit?: 'fail'): Routine => ({
+  name: 'x', trigger: { kind: 'manual' }, ...extra,
+  blocks: [{ kind: 'loop', id: 'fix', body: [agent('build')], until, limits: { iterations: 3 }, pin: ['t/**'], onLimit }],
+})
+const A = { 't/a.test.ts': 'h1' }
+const types = (events: RunEvent[]) => events.map((e) => e.type)
+
+test('a pinned change fails the exit, is logged and escalates', async () => {
+  const w = guarded({ pins: [A, { 't/a.test.ts': 'h2' }], answers: [undefined] })
+  const res = await run(fixLoop(), w.exec, w.emit)
+  const changed = w.events.find((e) => e.type === 'pin-changed')
+  assert.deepEqual(changed, { type: 'pin-changed', loop: 'fix', changed: ['t/a.test.ts'] })
+  assert.deepEqual(w.asked, [{ at: 'fix', reason: 'pinned files changed: t/a.test.ts', to: { person: 'owner' } }])
+  const verdicts = w.events.flatMap((e) => (e.type === 'verdict' ? [e.verdict] : []))
+  assert.deepEqual(verdicts.map((v) => [v.pass, v.authority, v.detail]), [[false, 'deterministic', 'pinned files changed: t/a.test.ts']])
+  assert.ok(!w.events.some((e) => e.type === 'exit' && e.state === 'done'), 'the until never reports done')
+  assert.ok(!w.events.some((e) => e.type === 'step' && e.state === 'verified'), 'claimed work is not verified')
+  assert.equal(res.state, 'paused')
+})
+
+test('a pinned change escalates to the routine target when it has one', async () => {
+  const w = guarded({ pins: [A, {}], answers: [halt('no')] })
+  await run(fixLoop({ escalation: { to: { person: '@boss' } } }), w.exec, w.emit)
+  assert.deepEqual(w.asked[0].to, { person: '@boss' })
+})
+
+test('the pinned event lists what is pinned and what matched nothing', async () => {
+  const w = guarded({ pins: [{ 'nope/**': 'absent', 't/a.test.ts': 'h1' }] })
+  await run(fixLoop(), w.exec, w.emit)
+  assert.deepEqual(w.events.find((e) => e.type === 'pinned'), { type: 'pinned', loop: 'fix', files: ['t/a.test.ts'], missing: ['nope/**'] })
+})
+
+test('a pin that matches nothing is flagged at loop start', async () => {
+  const w = guarded({ pins: [{ 'nope/**': 'absent' }] })
+  await run(fixLoop(), w.exec, w.emit)
+  const pinned = w.events.find((e) => e.type === 'pinned')
+  assert.ok(pinned && pinned.type === 'pinned')
+  assert.deepEqual(pinned.missing, ['nope/**'])
+  assert.equal(types(w.events)[0], 'pinned', 'flagged before the first iteration')
+})
+
+test('a new file under a pinned glob counts as a change', async () => {
+  const w = guarded({ pins: [A, { ...A, 't/b.test.ts': 'h9' }], answers: [undefined] })
+  await run(fixLoop(), w.exec, w.emit)
+  assert.deepEqual(w.events.find((e) => e.type === 'pin-changed'), { type: 'pin-changed', loop: 'fix', changed: ['t/b.test.ts'] })
+})
+
+test('a removed pinned file counts as a change', async () => {
+  const w = guarded({ pins: [A, {}], answers: [undefined] })
+  await run(fixLoop(), w.exec, w.emit)
+  assert.deepEqual(w.events.find((e) => e.type === 'pin-changed'), { type: 'pin-changed', loop: 'fix', changed: ['t/a.test.ts'] })
+})
+
+test('continuing after a pin change accepts it and keeps iterating', async () => {
+  // Round 1: until holds but the pin moved; the person accepts. Round 2: until holds, and the pin equals the accepted one.
+  const w = guarded({ pins: [A, { 't/a.test.ts': 'h2' }, { 't/a.test.ts': 'h2' }], answers: [go()] })
+  const res = await run(fixLoop(), w.exec, w.emit)
+  assert.equal(res.state, 'done')
+  assert.equal(w.events.filter((e) => e.type === 'iteration').length, 2)
+  assert.equal(w.events.filter((e) => e.type === 'pin-changed').length, 1, 'the 3rd pin() is compared with the 2nd, not the 1st')
+  assert.equal(w.asked.length, 1)
+})
+
+test('a pin change at a limit exit escalates before the limit is reported', async () => {
+  const w = guarded({ pins: [A, { 't/a.test.ts': 'h2' }], tests: [1, 1, 1], answers: [undefined] })
+  const res = await run(fixLoop(), w.exec, w.emit)
+  assert.equal(res.state, 'paused')
+  assert.ok(!w.events.some((e) => e.type === 'exit' && e.state === 'limit'))
+  const ok = guarded({ pins: [A, { 't/a.test.ts': 'h2' }], tests: [1, 1, 1], answers: [go()] })
+  assert.equal((await run(fixLoop(), ok.exec, ok.emit)).state, 'limit', 'accepting the change leaves the limit flagged as before')
+})
+
+test('an unchanged pin leaves a run as it was', async () => {
+  const w = guarded({ pins: [A], tests: [1, 0] })
+  const res = await run(fixLoop(), w.exec, w.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(w.asked, [])
+  assert.ok(!w.events.some((e) => e.type === 'pin-changed' || e.type === 'escalation'))
+})
+
+test('an unanswered escalation pauses by default', async () => {
+  const w = guarded({ pins: [A, {}], answers: [undefined] })
+  const res = await run(fixLoop(), w.exec, w.emit)
+  assert.equal(res.state, 'paused')
+  const exit = w.events.filter((e) => e.type === 'exit').at(-1)
+  assert.ok(exit && exit.type === 'exit' && exit.state === 'paused' && /escalation unanswered/.test(exit.reason))
+  assert.deepEqual(w.events.at(-1), { type: 'end', state: 'paused' })
+  assert.deepEqual(w.events.find((e) => e.type === 'answer'), { type: 'answer', at: 'fix', answer: null })
+})
+
+test('fallback stop ends the run failed with the reason', async () => {
+  const w = guarded({ pins: [A, {}], answers: [undefined] })
+  const res = await run(fixLoop({ escalation: { to: { person: '@me' }, fallback: 'stop' } }), w.exec, w.emit)
+  assert.equal(res.state, 'failed')
+  const exit = w.events.filter((e) => e.type === 'exit').at(-1)
+  assert.ok(exit && exit.type === 'exit' && exit.state === 'failed' && /escalation unanswered: pinned files changed/.test(exit.reason))
+})
+
+test('an answer of stop always ends the run failed, with the note', async () => {
+  const w = guarded({ pins: [A, {}], answers: [halt('tampered')] })
+  const res = await run(fixLoop({ escalation: { to: { person: '@me' }, fallback: 'pause' } }), w.exec, w.emit)
+  assert.equal(res.state, 'failed')
+  const exit = w.events.filter((e) => e.type === 'exit').at(-1)
+  assert.ok(exit && exit.type === 'exit' && /tampered/.test(exit.reason))
+  assert.deepEqual(w.events.find((e) => e.type === 'answer'), { type: 'answer', at: 'fix', answer: halt('tampered') })
+})
+
+test('an agent escalation records the answer and goes on', async () => {
+  const w = guarded({
+    answers: [go('use sqlite')],
+    step: async (s) => (s.id === 'ask' ? { output: { ignored: 1 }, escalate: { reason: 'which db?' } } : { output: {} }),
+  })
+  const r: Routine = { name: 'x', trigger: { kind: 'manual' }, escalation: { to: { person: '@me' } }, blocks: [agent('ask'), agent('next')] }
+  const res = await run(r, w.exec, w.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(res.outputs.ask, { answer: 'use sqlite', answeredBy: person })
+  assert.deepEqual(w.ran, ['ask', 'next'], 'no extra attempt: the step runs once')
+  assert.deepEqual(w.asked, [{ at: 'ask', reason: 'which db?', to: { person: '@me' } }])
+})
+
+test('an agent escalation names its own target, and with none anywhere the fallback applies', async () => {
+  const w = guarded({ answers: [go()], step: async () => ({ escalate: { reason: 'r', to: { person: '@dba' } } }) })
+  await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('ask')] }, w.exec, w.emit)
+  assert.deepEqual(w.asked[0].to, { person: '@dba' })
+
+  const none = guarded({ step: async () => ({ escalate: { reason: 'r' } }) })
+  const res = await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('ask')] }, none.exec, none.emit)
+  assert.equal(res.state, 'paused')
+  assert.deepEqual(none.asked, [], 'no target, so no one is asked')
+})
+
+test('a gate escalation that continues passes with human authority', async () => {
+  const w = guarded({ tests: [1], answers: [go('fine by me')] })
+  const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [
+    agent('build'),
+    { kind: 'gate', id: 'ci', pass: tests('ci'), onFail: { to: { person: '@me' } } },
+    agent('after'),
+  ] }
+  const res = await run(r, w.exec, w.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(w.ran, ['build', 'after'])
+  const last = w.events.flatMap((e) => (e.type === 'verdict' && e.at === 'ci' ? [e.verdict] : [])).at(-1)
+  assert.ok(last && last.pass && last.authority === 'human')
+  assert.ok(w.events.some((e) => e.type === 'step' && e.id === 'build' && e.state === 'verified'), 'a human pass verifies claimed work')
+})
+
+test('a gate escalation that is stopped or unanswered ends the run', async () => {
+  const r = (onFail: Routine['escalation'] & object): Routine => ({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build'), { kind: 'gate', id: 'ci', pass: tests('ci'), onFail }] })
+  const stopped = guarded({ tests: [1], answers: [halt()] })
+  assert.equal((await run(r({ to: { person: '@me' } }), stopped.exec, stopped.emit)).state, 'failed')
+  const silent = guarded({ tests: [1], answers: [undefined] })
+  assert.equal((await run(r({ to: { person: '@me' } }), silent.exec, silent.emit)).state, 'paused')
+  const gateStop = guarded({ tests: [1], answers: [undefined] })
+  assert.equal((await run(r({ to: { person: '@me' }, fallback: 'stop' }), gateStop.exec, gateStop.emit)).state, 'failed', "the gate's own fallback applies")
+})
+
+test('a judge with no citation fails whatever its score', async () => {
+  const v = await evaluate(judge(['good'], ['files'], ['a']), {
+    iteration: 1, outputs: { a: { diff: 'x' } },
+    effects: effects({ judge: async () => ({ score: 1, reason: 'trust me', citations: [] }) }),
+  })
+  assert.equal(v.pass, false)
+  assert.match(v.detail, /no citation/)
+  assert.equal(v.authority, 'llm')
+})
+
+test('a judge verdict carries what it inspected and its citations', async () => {
+  const v = await evaluate(judge(['good'], ['files', 'transcript'], ['a']), { iteration: 1, outputs: { a: { diff: 'x' } }, effects: effects() })
+  assert.equal(v.pass, true)
+  assert.deepEqual(v.inspects, ['files', 'transcript'])
+  assert.deepEqual(v.citations, [cite])
+})
+
+test('the judge effect receives its whole condition, so it knows what it may inspect', async () => {
+  let got: unknown
+  const c = judge(['good'], ['transcript'], ['a'], 0.5)
+  await evaluate(c, { iteration: 1, outputs: { a: { diff: 'x' } }, effects: effects({ judge: async (cond, seen) => { got = [cond, seen]; return { score: 1, reason: '', citations: [cite] } } }) })
+  assert.deepEqual(got, [c, { a: { diff: 'x' } }])
+})
+
+test('escalation and pin are allowed; step and routine targets are not yet', () => {
+  const base = (over: Partial<Routine>, blocks: Routine['blocks']): Routine => ({ name: 'r', trigger: { kind: 'manual' }, ...over, blocks })
+  const loop = (id: string, extra: object = {}) => ({ kind: 'loop', id, body: [agent(`${id}-a`)], until: tests('t'), limits: { iterations: 2 }, pin: ['t/**'], ...extra }) as unknown as Routine['blocks'][number]
+  const notYet = (r: Routine) => rules(r).filter((x) => x.startsWith('error:not-yet'))
+
+  assert.deepEqual(notYet(base({ escalation: { to: { person: '@me' } } }, [loop('l'), { kind: 'gate', id: 'g', pass: tests('t'), onFail: { to: { person: '@me' } } }])), [])
+  const step = notYet(base({ escalation: { to: { step: 'helper' } } }, []))
+  assert.deepEqual(step, ['error:not-yet:r'])
+  const phase = (r: Routine) => validate(r).find((i) => i.rule === 'not-yet')?.message.match(/phase (\d)/)?.[1]
+  assert.equal(phase(base({ escalation: { to: { step: 'helper' } } }, [])), '4')
+  assert.equal(phase(base({}, [{ kind: 'gate', id: 'g', pass: tests('t'), onFail: { to: { routine: 'other.ts' } } }])), '6')
+  assert.deepEqual(notYet(base({}, [{ kind: 'gate', id: 'g', pass: tests('t'), onFail: { to: { routine: 'other.ts' } } }])), ['error:not-yet:g'])
+  assert.deepEqual(notYet(base({}, [{ kind: 'gate', id: 'g', pass: judge(['c'], ['files', 'app']), onFail: 'stop' }])), ['error:not-yet:g'])
+  assert.deepEqual(notYet(base({}, [loop('l', { until: judge(['c'], ['app']) })])), ['error:not-yet:l'])
+  assert.deepEqual(notYet(base({}, [loop('l', { until: all(tests('t'), judge(['c'], ['files'])) })])), [], 'files and transcript are fine')
+})
+
+test('a tests exit with nothing pinned warns', () => {
+  const loop = (until: ReturnType<typeof iterations>, extra: object = {}, body: Routine['blocks'] = [agent('a')]): Routine =>
+    ({ name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', body, until, limits: { iterations: 3 }, ...extra } as Routine['blocks'][number]] })
+  assert.ok(rules(loop(tests('t'))).includes('warning:pin-tests:l'))
+  assert.ok(rules(loop(all(tests('t'), judge(['c'], ['files'])))).includes('warning:pin-tests:l'))
+  assert.ok(rules(loop(check('a.n', '==', 1), {}, [agent('a'), { kind: 'gate', id: 'g', pass: tests('t') }])).includes('warning:pin-tests:l'), 'a gate in the body counts')
+  assert.ok(!rules(loop(tests('t'), { pin: ['t/**'] })).includes('warning:pin-tests:l'))
+  assert.ok(!rules(loop(iterations(3))).includes('warning:pin-tests:l'), 'nothing reads files Graph Wizard cannot see')
+  assert.match(validate(loop(tests('t'))).find((i) => i.rule === 'pin-tests')?.message ?? '', /list them in `pin`/)
 })
