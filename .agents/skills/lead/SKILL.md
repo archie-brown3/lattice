@@ -48,6 +48,9 @@ design document is not a request to build.
   defined in a written plan runs on Sonnet (`--model sonnet`), however tricky its logic: the
   plan has already done the hard thinking. Use Opus only for work without a plan to follow:
   writing plans and specs, design, research, and diagnosing what a plan didn't foresee.
+- **Antigravity agents share the work** (Archie, 2026-12-06): Claude needn't do all of it.
+  Start one with `--kind agy -- --dangerously-skip-permissions` (Gemini 4 Carbon by default).
+  It doesn't load Claude skills, so its brief names the files and rules itself.
 - **Every brief contains:**
   - the spec or ADR path, and the `CONTEXT.md` terms to use
   - the paths it may write, and the paths that other agents own
