@@ -120,3 +120,70 @@ test('a human step asks through stdin', () => {
   assert.match(r.stderr, /ship it\?/)
   assert.equal(JSON.parse(r.stdout).state, 'done')
 })
+
+// ── Phase 2 Task F + agy harness + JSON routine loading ───────────
+
+test('an unanswered escalation ends the run paused with exit 4', () => {
+  const t = repo()
+  const esc = JSON.stringify({ status: 'escalate', summary: 'need answer', escalate: { reason: 'which db?' } })
+  const r = t.gwRun(['run', fixture('guardrails-escalate'), '--json', ...withFake], { env: { FAKE_RESULT: esc } })
+  assert.equal(r.code, 4, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.state, 'paused')
+  assert.deepEqual(out.paused, { at: 'work', reason: 'which db?' })
+  const log = readLog(out.dir).map((l) => l.event)
+  assert.deepEqual(log.at(-1), { type: 'end', state: 'paused' })
+})
+
+test('answering y with a note continues and logs the answer', () => {
+  const t = repo()
+  const esc = JSON.stringify({ status: 'escalate', summary: 'need answer', escalate: { reason: 'which db?' } })
+  const r = t.gwRun(['run', fixture('guardrails-escalate'), '--json', ...withFake], { input: 'y use sqlite\n', env: { FAKE_RESULT: esc } })
+  assert.equal(r.code, 0, r.stderr)
+  const log = readLog(t.runDir(r.stdout)).map((l) => l.event)
+  const ans = log.find((e) => e.type === 'answer')
+  assert.ok(ans && ans.type === 'answer')
+  assert.deepEqual(ans.answer, { decision: 'continue', note: 'use sqlite', by: 'owner' })
+})
+
+test('a pinned change with answer n stops the run', () => {
+  const t = repo()
+  mkdirSync(path.join(t.dir, 'pinned'), { recursive: true })
+  const pinnedFile = path.join(t.dir, 'pinned/check.txt')
+  writeFileSync(pinnedFile, 'original\n')
+  const r = t.gwRun(['run', fixture('guardrails-pin'), '--json', ...withFake], { input: 'n\n', env: { FAKE_TOUCH: pinnedFile } })
+  assert.equal(r.code, 1, r.stderr)
+  const log = readLog(t.runDir(r.stdout)).map((l) => l.event)
+  assert.ok(log.some((e) => e.type === 'pin-changed'))
+  assert.deepEqual(log.at(-1), { type: 'end', state: 'failed' })
+})
+
+test('gw validate reports a missing role skill', () => {
+  const t = repo()
+  writeFileSync(path.join(t.dir, '.gw/roles/broken.md'), '---\nskills: [nope]\n---\nRules.\n')
+  const file = path.join(t.dir, 'broken.json')
+  writeFileSync(file, JSON.stringify({
+    name: 'broken', trigger: { kind: 'manual' },
+    blocks: [{ kind: 'step', id: 's', run: { kind: 'agent', role: 'broken', budget: { usd: 0.1 } } }],
+  }))
+  const r = t.gwRun(['validate', file, '--json'])
+  assert.equal(r.code, 1)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.ok, false)
+  assert.ok(out.issues.some((i: { rule: string }) => i.rule === 'role-missing'))
+})
+
+test('gw run supports plain JSON routines and --harness agy', () => {
+  const t = repo()
+  const fakeAgyAgent = here('./fixtures/fake-agy-agent.mjs')
+  const file = path.join(t.dir, 'plain.json')
+  writeFileSync(file, JSON.stringify({
+    name: 'plain', trigger: { kind: 'manual' },
+    blocks: [{ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'example', prompt: 'hi', budget: { usd: 0.1 } } }],
+  }))
+  const r = t.gwRun(['run', file, '--json', '--harness', 'agy', '--agy-bin', fakeAgyAgent])
+  assert.equal(r.code, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.state, 'done')
+  assert.equal(out.harness, 'agy')
+})

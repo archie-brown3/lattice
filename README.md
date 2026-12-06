@@ -14,12 +14,12 @@ Early prototype, December 2026. Nothing here is stable.
 
 | Part | State |
 | --- | --- |
-| Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate and parallel. A validator, conditions, a cost ceiling and a software factory template. |
-| Run shell (`src/node`) | Built and tested against a fake `claude`. One Node process per run: a run folder and run log, a headless Claude Code host, and the executor that gives each step an attempt folder and a validated result. |
-| CLI (`gw`) | `gw validate` and `gw run`. The routine-editing commands (`new`, `add`, `wrap`, `set`) come later. |
-| Canvas (`src/App.tsx`, `src/nodes.tsx`) | Working. Animates a scripted demo, or watches a real run at `?run=<id>`. It only reads the run's files. |
-| Routine files | TypeScript files with a default `Routine` export (no YAML). Examples are in `src/core/examples.ts` and `.gw/routines/`. |
-| Real agents | Wired up and tested with a fake. The one paid run that proves it against Claude Code (`.gw/routines/smoke.ts`) has not been done yet. |
+| Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate and parallel, with pinning, escalation (pause default) and citation-checked judge verdicts. |
+| Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code (`--safe-mode`) and `agy` CLI hosts, and the guardrailed executor. |
+| CLI (`gw`) | `gw validate` (including role/skill/hook checks) and `gw run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine-editing commands (`new`, `show`, `add`, `wrap`, `set`, `rm`) come next alongside the App Shell. |
+| Canvas (`src/App.tsx`, `src/nodes.tsx`) | Working. Animates a scripted demo, or watches a real run at `?run=<id>`, including pinned counts, pin-changed flags, escalations, judge citations and paused state. |
+| Routine files | Plain JSON (`.gw/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
+| Real agents | Phase 1 accepted on real Haiku runs; Phase 2 guardrails wired and tested on fakes (Claude Haiku safe-mode probe ready at `src/node/probes/safe-mode.ts`; `agy` CLI host verified against live `agy`). |
 
 ### The model
 
@@ -50,6 +50,13 @@ The runner enforces the loop's contract:
 - **Claimed versus verified.** An agent's work stays claimed until a test, a check or a person verifies it.
 - **Cost ceiling.** Before a run starts, `gw run` adds up every cap (each step's budget times the iterations that can reach it) and asks first if it is above $5 or unbounded.
 
+### Guardrails
+
+- **Pinning.** Loops fingerprint the run's snapshot (`routine.json` and snapshotted `roles/`) plus every glob listed in `pin` at loop start and before every exit. If anything changes (including a new file matching a glob), the exit fails, the change is flagged and the loop escalates.
+- **Escalation.** Any agent step or gate can escalate to a person, with a fallback (`pause` by default, exit code `4`). Unattended runs with closed stdin pause cleanly instead of hanging.
+- **Judges.** A judge declares what it `inspects` (`files`, `transcript`, or both), runs read-only without skipping permissions, and must return at least one verified quote (`Citation`) inside its allowed scope before a verdict counts.
+- **Isolation (`isolated` vs `inherit`).** By default, `isolated` snapshots each role's skills and hooks into `<run>/roles/` once at run start, runs Claude Code with `--safe-mode` (loading only the role's plugin and hooks, plus the repo's own `CLAUDE.md`/`AGENTS.md` as context), and records anything unexpected in the manifest. `inherit` opts back into user settings.
+
 The software factory template (`softwareFactory` in `src/core/factory.ts`) follows the pipeline described by Dex Horthy and Zach Lloyd: intake, plan, build until checks pass, human review, ship, learn. The validator turns its seven principles into warnings.
 
 ## Run it
@@ -65,13 +72,13 @@ npm run build
 A routine is a TypeScript file whose default export is a `Routine`. See `.gw/routines/smoke.ts`. An agent step names a role, a markdown file in `.gw/roles/`.
 
 ```bash
-npm run gw -- validate <routine.ts> [--json]
-npm run gw -- run <routine.ts> [--yes] [--json] [--claude-bin <path>]
+npm run gw -- validate <routine.json|routine.ts> [--json]
+npm run gw -- run <routine.json|routine.ts> [--yes] [--json] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]
 ```
 
-- `validate` prints the validator's issues and exits 1 on any error. `--json` prints them as one object, for agents.
-- `run` validates, shows the cost ceiling, runs the routine in the current directory's repo, and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--yes` skips the cost confirmation (approvals and human steps still ask). `--claude-bin` swaps in another binary, such as a test fake. `--json` prints the run id, folder, state and ceiling.
-- Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 1 failed or refused.
+- `validate` prints the validator's issues (including missing roles, skills, or hooks) and exits 1 on any error. `--json` prints them as one object, for agents.
+- `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness agy` switches to the headless `agy` CLI adapter; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
+- Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 4 paused (unanswered escalation), 1 failed or refused.
 - A real run starts headless Claude Code sessions and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
 
 A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log is its checkpoint and the canvas's only source:
@@ -121,7 +128,6 @@ Published prototypes (private claude.ai artifacts):
 
 ## Next
 
-- The paid acceptance run of `.gw/routines/smoke.ts` against real Claude Code, then guardrails (phase 2).
-- Routine-editing commands on the CLI (`new`, `add`, `wrap`, `set`), sharing one design with canvas editing.
-- Real executors for Codex, and the remaining blocks (`branch`, `map`, `call`).
-- Folding loop frames on the canvas, and settings edits that write back to the routine.
+- CLI editing commands (`gw new`, `show`, `add`, `wrap`, `set`, `rm` on plain JSON) + App Shell MVP (multi-project sidebar, Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar).
+- Remaining blocks (`branch`, `map`, `call`, and joins beyond `all`) landing directly into the app and CLI.
+- Direct visual editing on top of the shared `edit` engine, followed later by memory, orchestration, self-improvement proposals, and a persistent cloud/VPS daemon.
