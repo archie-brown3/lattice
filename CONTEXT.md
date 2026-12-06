@@ -140,6 +140,22 @@ _Avoid_: alert, interrupt
 A decision a run is waiting on from a person: an approval, or an escalation's answer. It waits in the run's folder until it is answered, or until the run is stopped or paused.
 _Avoid_: prompt (reserve for what an agent is told), notification
 
+**Join**:
+The rule that settles a parallel or a map once its candidates finish: all, any, first, or best by a condition.
+_Avoid_: merge, reduce
+
+**Candidate**:
+One branch of a parallel or one item of a map, as its join sees it. Its result is the output of its last step.
+_Avoid_: worker (reserve for orchestrated steps), fork
+
+**Scope**:
+What one stretch of a run can read and what can stop it. Each map item gets its own, so concurrent items never overwrite each other.
+_Avoid_: context (reserve for an agent's sources)
+
+**Cancelled**:
+A candidate stopped because a `first` join already had its winner. It is not a failure.
+_Avoid_: aborted, killed
+
 **Proposal**:
 A suggested change to a routine's building blocks or content (blocks, limits, conditions, instructions, rubrics, templates, a step's skills and hooks), carrying its evidence. It waits in a queue until approved by someone outside the routine it changes, and takes effect from the next run; a run in progress keeps the version it started with.
 _Avoid_: patch, suggestion, self-edit

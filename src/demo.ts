@@ -62,6 +62,7 @@ export function reduce(s: Live, a: Action): Live {
       const prev = s.escalations[a.at] ?? { reason: '' }
       return { ...s, escalations: { ...s.escalations, [a.at]: { ...prev, answer: a.answer } } }
     }
+    case 'route': case 'item': case 'join': case 'call': return s // Task D replaces this
     case 'end': return { ...s, finished: a.state }
     case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
   }

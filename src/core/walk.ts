@@ -4,6 +4,8 @@ import type { Block, Loop, Routine, Step } from './model.ts'
 export function children(b: Block): Block[] {
   if (b.kind === 'loop') return b.body
   if (b.kind === 'parallel') return b.branches.flat()
+  if (b.kind === 'branch') return [...Object.values(b.cases).flat(), ...(b.else ?? [])]
+  if (b.kind === 'map') return b.body
   return []
 }
 

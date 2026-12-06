@@ -55,7 +55,7 @@ async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
     case 'check': {
       const v = resolve(c.ref, ctx.outputs)
       if (v === undefined) return { pass: false, authority: 'deterministic', detail: `${c.ref} has no value yet` }
-      return { pass: compare(v, c.op, c.value), authority: 'deterministic', detail: `${c.ref} is ${JSON.stringify(v)}, needs ${c.op} ${JSON.stringify(c.value)}` }
+      return { pass: compare(v, c.op, c.value), authority: 'deterministic', ...(typeof v === 'number' ? { score: v } : {}), detail: `${c.ref} is ${JSON.stringify(v)}, needs ${c.op} ${JSON.stringify(c.value)}` }
     }
     case 'judge': {
       const seen = Object.fromEntries((c.sees ?? []).map((r) => [r, resolve(r, ctx.outputs)]))
@@ -65,7 +65,7 @@ async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
       }
       const { score, reason, citations } = await ctx.effects.judge(c, seen)
       const t = c.threshold ?? 0.8
-      const seenBy = { inspects: c.inspects, citations }
+      const seenBy = { inspects: c.inspects, citations, score }
       // A verdict nobody can check is not a verdict, whatever the score.
       if (!citations.length) return { pass: false, authority: 'llm', detail: `no citation: judge scored ${score.toFixed(2)} but cited nothing (${reason})`, ...seenBy }
       return { pass: score >= t, authority: 'llm', detail: `judge scored ${score.toFixed(2)} (needs ${t}): ${reason}`, ...seenBy }

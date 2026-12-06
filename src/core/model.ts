@@ -4,6 +4,8 @@
 
 export type Routine = {
   name: string
+  /** Names a called routine expects in a call's `with`. */
+  inputs?: string[]
   trigger: Trigger
   /** The global layer: added to every agent step after its role. */
   global?: { instructions?: string; context?: Context }
@@ -135,7 +137,7 @@ export type Evidence = 'transcript' | 'files' | 'app'
 export type Op = '==' | '!=' | '<' | '<=' | '>' | '>='
 export type Authority = 'deterministic' | 'llm' | 'human' | 'count'
 /** A judge's verdict also says what it was allowed to inspect and what it cited. */
-export type Verdict = { label?: string; pass: boolean; authority: Authority; detail: string; inspects?: Evidence[]; citations?: Citation[]; children?: Verdict[] }
+export type Verdict = { label?: string; pass: boolean; authority: Authority; detail: string; inspects?: Evidence[]; citations?: Citation[]; /** What a `best` join ranks passing candidates by: a judge's score, or a check's numeric value. */ score?: number; children?: Verdict[] }
 /** A quote a judge gives for its verdict. The runner checks the quote is there before the verdict counts. */
 export type Citation = { source: 'file' | 'transcript'; path: string; line?: number; quote: string }
 /** What a person (or later an agent) answered to an escalation. */
@@ -160,4 +162,4 @@ export type Result = {
 // ── roles (a markdown file with frontmatter, parsed to this) ──────
 export type Role = { name: string; rules: string; skills?: string[]; hooks?: string[] }
 
-export type RunState = 'idle' | 'running' | 'waiting' | 'claimed' | 'verified' | 'done' | 'limit' | 'failed' | 'paused'
+export type RunState = 'idle' | 'running' | 'waiting' | 'claimed' | 'verified' | 'done' | 'limit' | 'failed' | 'paused' | 'cancelled'

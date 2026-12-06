@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Answer, Citation, Routine, Step } from './model.ts'
+import type { Answer, Citation, Parallel, Routine, Step } from './model.ts'
 import { all, approval, check, evaluate, iterations, judge, tests, type Effects } from './conditions.ts'
 import { validate } from './validate.ts'
 import { run, type Executor, type RunEvent } from './run.ts'
@@ -497,4 +497,206 @@ test('a tests exit with nothing pinned warns', () => {
   assert.ok(!rules(loop(tests('t'), { pin: ['t/**'] })).includes('warning:pin-tests:l'))
   assert.ok(!rules(loop(iterations(3))).includes('warning:pin-tests:l'), 'nothing reads files Graph Wizard cannot see')
   assert.match(validate(loop(tests('t'))).find((i) => i.rule === 'pin-tests')?.message ?? '', /list them in `pin`/)
+})
+
+// ── phase 6 Task A: branch, map, call and the joins ──────────────────────────────
+type StepFn = (s: Step, ctx: Parameters<Executor['step']>[1]) => ReturnType<Executor['step']>
+const routine = (blocks: Routine['blocks'], extra: Partial<Routine> = {}): Routine => ({ name: 'x', trigger: { kind: 'manual' }, blocks, ...extra })
+const cmd = (id: string): Step => ({ kind: 'step', id, run: { kind: 'command', command: 'true' } })
+const reader = (id: string, extra: Partial<Step> = {}): Step => ({ kind: 'step', id, run: { kind: 'agent', role: 'r', readonly: true }, ...extra })
+function sandbox(step: StepFn, over: Partial<Executor> = {}) {
+  const events: RunEvent[] = []
+  const exec: Executor = { ...effects(), ...idle, step, ...over }
+  return { exec, events, emit: (e: RunEvent) => events.push(e), of: <T extends RunEvent['type']>(t: T) => events.filter((e): e is Extract<RunEvent, { type: T }> => e.type === t) }
+}
+
+test('a branch on a value runs the matching case and logs the route', async () => {
+  const ran: string[] = []
+  const sb = sandbox(async (s) => { ran.push(s.id); return { output: s.id === 'triage' ? { kind: 'fix' } : {} } })
+  const r = routine([reader('triage'), { kind: 'branch', id: 'b', on: 'triage.kind', cases: { fix: [cmd('fixit')], feature: [cmd('build')] } }])
+  const res = await run(r, sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(ran, ['triage', 'fixit'])
+  assert.deepEqual(sb.of('route'), [{ type: 'route', at: 'b', case: 'fix', value: 'fix' }])
+})
+
+test('a value with no case and no else fails the run naming the value', async () => {
+  const sb = sandbox(async (s) => ({ output: s.id === 'triage' ? { kind: 'Fix' } : {} }))
+  const r = routine([reader('triage'), { kind: 'branch', id: 'b', on: 'triage.kind', cases: { fix: [cmd('fixit')] } }])
+  const res = await run(r, sb.exec, sb.emit)
+  assert.equal(res.state, 'failed')
+  assert.match(sb.of('exit').find((e) => e.at === 'b')?.reason ?? '', /no case for "Fix" at triage\.kind/)
+  assert.equal(sb.of('route')[0].case, null)
+})
+
+test('a value no case lists falls to else', async () => {
+  const ran: string[] = []
+  const sb = sandbox(async (s) => { ran.push(s.id); return { output: { kind: 'other' } } })
+  const r = routine([reader('triage'), { kind: 'branch', id: 'b', on: 'triage.kind', cases: { fix: [cmd('fixit')] }, else: [cmd('other')] }])
+  assert.equal((await run(r, sb.exec, sb.emit)).state, 'done')
+  assert.deepEqual(ran, ['triage', 'other'])
+  assert.equal(sb.of('route')[0].case, 'else')
+})
+
+test('a branch on a condition takes pass or fail, and a missing case is skipped', async () => {
+  const ran: string[] = []
+  const sb = sandbox(async (s) => { ran.push(s.id); return { output: { n: 1 } } })
+  const r = routine([reader('a'), { kind: 'branch', id: 'b', on: check('a.n', '==', 2), cases: { pass: [cmd('yes')] } }])
+  const res = await run(r, sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(ran, ['a'])
+  assert.equal(sb.of('route')[0].case, null)
+  const r2 = routine([reader('a'), { kind: 'branch', id: 'b', on: check('a.n', '==', 1), cases: { pass: [cmd('yes')], fail: [cmd('no')] } }])
+  const ran2: string[] = []
+  const sb2 = sandbox(async (s) => { ran2.push(s.id); return { output: { n: 1 } } })
+  await run(r2, sb2.exec, sb2.emit)
+  assert.deepEqual(ran2, ['a', 'yes'])
+  assert.equal(sb2.of('route')[0].case, 'pass')
+})
+
+const fan = (over: Partial<Extract<Routine['blocks'][number], { kind: 'map' }>> = {}, body = [reader('w', { in: ['topic'] })]): Routine => routine([
+  reader('plan'),
+  { kind: 'map', id: 'fan', over: 'plan.topics', as: 'topic', max: 3, concurrency: 3, body, ...over },
+])
+const planThen = (topics: unknown, work: StepFn = async (_s, ctx) => ({ output: { t: ctx.outputs.topic } })): StepFn =>
+  async (s, ctx) => (s.id === 'plan' ? { output: { topics } } : work(s, ctx))
+
+test('a map binds each item and keeps item outputs apart', async () => {
+  const sb = sandbox(planThen(['a', 'b', 'c']))
+  const res = await run(fan(), sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual((res.outputs.fan as { results: unknown }).results, [{ t: 'a' }, { t: 'b' }, { t: 'c' }])
+  assert.equal((res.outputs.fan as { ok: number }).ok, 3)
+  assert.deepEqual(sb.of('item').map((e) => e.index), [0, 1, 2])
+  assert.deepEqual(sb.of('item')[0], { type: 'item', map: 'fan', index: 0, of: 3 })
+})
+
+test('a map over a value that is not a list fails before any item runs', async () => {
+  const called: string[] = []
+  const sb = sandbox(planThen('x', async (s) => { called.push(s.id); return {} }))
+  const res = await run(fan(), sb.exec, sb.emit)
+  assert.equal(res.state, 'failed')
+  assert.deepEqual(called, [])
+  assert.match(sb.of('exit').find((e) => e.at === 'fan')?.reason ?? '', /plan\.topics is not a list \(got string\)/)
+})
+
+test('a list over max is flagged as limit and runs nothing', async () => {
+  const called: string[] = []
+  const sb = sandbox(planThen(['a', 'b', 'c', 'd'], async (s) => { called.push(s.id); return {} }))
+  const res = await run(fan(), sb.exec, sb.emit)
+  assert.equal(res.state, 'limit')
+  assert.deepEqual(called, [])
+  assert.match(sb.of('exit').find((e) => e.at === 'fan')?.reason ?? '', /4 items, over its max of 3/)
+})
+
+test('map concurrency caps the items running at once', async () => {
+  let live = 0
+  let peak = 0
+  const sb = sandbox(planThen([1, 2, 3, 4, 5], async () => {
+    peak = Math.max(peak, ++live)
+    await new Promise((r) => setTimeout(r, 10))
+    live--
+    return { output: {} }
+  }))
+  const res = await run(fan({ max: 5, concurrency: 2 }), sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.equal(peak, 2)
+})
+
+test('item keys reach the executor and the step events', async () => {
+  const keys: (string | undefined)[] = []
+  const sb = sandbox(planThen(['a', 'b'], async (_s, ctx) => { keys.push(ctx.key); return { output: {} } }))
+  await run(fan({ max: 2 }), sb.exec, sb.emit)
+  assert.deepEqual(keys.sort(), ['fan[0]/', 'fan[1]/'])
+  assert.ok(sb.of('step').some((e) => e.id === 'w' && e.item === 'fan[1]/' && e.state === 'done'))
+  assert.ok(sb.of('step').filter((e) => e.id === 'plan').every((e) => e.item === undefined))
+})
+
+const par = (join: Parallel['join'], ...branches: Step[][]): Routine => routine([{ kind: 'parallel', id: 'p', branches, join }])
+
+test('any succeeds when one candidate does', async () => {
+  const sb = sandbox(async (s) => { if (s.id === 'bad') throw new Error('boom'); return { output: { v: s.id } } })
+  const res = await run(par('any', [reader('bad')], [reader('good')]), sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(sb.of('join')[0], { type: 'join', at: 'p', join: 'any', ok: 1, of: 2 })
+})
+
+test('all still fails when one candidate does', async () => {
+  const sb = sandbox(async (s) => { if (s.id === 'bad') throw new Error('boom'); return { output: {} } })
+  assert.equal((await run(par(undefined, [reader('bad')], [reader('good')]), sb.exec, sb.emit)).state, 'failed')
+})
+
+test('first cancels the other candidates and logs them cancelled', async () => {
+  const sb = sandbox(async (s, ctx) => {
+    if (s.id === 'a') { await new Promise<void>((r) => ctx.signal?.addEventListener('abort', () => r())); return { output: { late: true } } }
+    return { output: { v: 'b' } }
+  })
+  const res = await run(par('first', [reader('a')], [reader('b')]), sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.ok(sb.of('step').some((e) => e.id === 'a' && e.state === 'cancelled'))
+  const j = res.outputs.p as { winner: number; result: unknown }
+  assert.equal(j.winner, 1)
+  assert.deepEqual(j.result, { v: 'b' })
+})
+
+const best = (c = check('candidate.n', '>=', 1)): Routine =>
+  routine([{ kind: 'map', id: 'fan', over: 'items', as: 'x', max: 5, concurrency: 5, join: { best: c }, body: [reader('w')] }])
+const bestStep: StepFn = async (_s, ctx) => ({ output: { n: ctx.outputs.x } })
+
+test('best picks the highest scoring passing candidate, ties to the earliest', async () => {
+  const sb = sandbox(bestStep)
+  const res = await run(best(), sb.exec, sb.emit, { inputs: { items: [2, 5, 5] } })
+  assert.equal(res.state, 'done')
+  const j = res.outputs.fan as { winner: number; result: unknown; ok: number }
+  assert.equal(j.winner, 1)
+  assert.deepEqual(j.result, { n: 5 })
+  assert.equal(j.ok, 3)
+})
+
+test('best with no passing candidate fails the join', async () => {
+  const sb = sandbox(bestStep)
+  const res = await run(best(check('candidate.n', '>', 10)), sb.exec, sb.emit, { inputs: { items: [2, 5] } })
+  assert.equal(res.state, 'failed')
+  assert.match(sb.of('exit').find((e) => e.at === 'fan')?.reason ?? '', /no candidate passed candidate\.n > 10/)
+})
+
+test('a paused candidate pauses the join whatever the rule', async () => {
+  const sb = sandbox(async (s) => (s.id === 'ask' ? { escalate: { reason: 'need a person' } } : { output: {} }))
+  const r = { ...par('any', [reader('ask')], [reader('fine')]), escalation: { to: { person: 'me' } } } as Routine
+  const res = await run(r, sb.exec, sb.emit)
+  assert.equal(res.state, 'paused')
+})
+
+test('a call passes its inputs and exposes the child outputs', async () => {
+  let got: Record<string, unknown> | undefined
+  const sb = sandbox(planThen('x'), {
+    call: async (_c, ctx) => { got = ctx.inputs; ctx.started('child-1'); return { run: 'child-1', state: 'done', outputs: { s: { line: 'hi' } }, usd: 0.25 } },
+  })
+  const r = routine([reader('plan'), { kind: 'call', id: 'c', routine: '.gw/routines/child.ts', with: { topic: 'plan.topics' } }])
+  const res = await run(r, sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(got, { topic: 'x' })
+  assert.deepEqual(res.outputs.c, { s: { line: 'hi' } })
+  assert.deepEqual(sb.of('call')[0], { type: 'call', at: 'c', run: 'child-1' })
+  assert.equal(res.usd, 0.25)
+})
+
+test('a call whose child hits its limit flags the parent limit', async () => {
+  const sb = sandbox(async () => ({}), { call: async () => ({ run: 'c1', state: 'limit', outputs: {}, usd: 1 }) })
+  const res = await run(routine([{ kind: 'call', id: 'c', routine: 'x.ts' }]), sb.exec, sb.emit)
+  assert.equal(res.state, 'limit')
+})
+
+test('a call with no call effect fails with a named reason', async () => {
+  const sb = sandbox(async () => ({}))
+  const res = await run(routine([{ kind: 'call', id: 'c', routine: 'x.ts' }]), sb.exec, sb.emit)
+  assert.equal(res.state, 'failed')
+  assert.match(sb.of('exit')[0].reason, /this executor cannot run a call/)
+})
+
+test('run starts from its inputs', async () => {
+  let seen: unknown
+  const sb = sandbox(async (_s, ctx) => { seen = ctx.outputs.topic; return { output: {} } })
+  await run(routine([reader('a', { in: ['topic'] })]), sb.exec, sb.emit, { inputs: { topic: 'x' } })
+  assert.equal(seen, 'x')
 })
