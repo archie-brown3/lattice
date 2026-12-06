@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo the Lead dispatches each task to an agent in Herdr. Agents never commit: the Lead reviews each task and commits it.
 
-**Status: Draft, pending Archie's approval.** It builds alongside phase 7 (CLI editing), as item 2 of CLAUDE.md's build order. Tasks D to F use phase 7's commands (see **Depends on**).
+**Status: Approved by Archie 2026-12-06, except decision 5's mechanism (stepping into a live run), which waits on his pick; see Decisions.** It builds alongside phase 7 (CLI editing), as item 2 of CLAUDE.md's build order. Tasks D to F use phase 7's commands (see **Depends on**).
 
 **Goal:** one local app where a person can:
 - pick a **project** (any folder, git optional);
@@ -311,7 +311,7 @@ Anything else under `/api` is 404. Outside `/api`, the handler calls `next()`.
 
 **Files:**
 - Create: `src/shell/Shell.tsx`, `src/shell/Sidebar.tsx`, `src/shell/Toolbar.tsx`, `src/shell/client.ts`, `src/shell/shell.css`, `src/shell/client.test.ts`.
-- Modify: `src/App.tsx`, `src/main.tsx` (import `shell.css`), and `vite.config.ts` (pass `launcher` from `launch.ts` to `createApi`).
+- Modify: `src/App.tsx`, `src/main.tsx` (import `shell.css`), `vite.config.ts` (pass `launcher` from `launch.ts` to `createApi`), `src/index.css` (graphite tokens and the system font stack, decisions 1 and 2), and `index.html` (remove the Google Fonts `<link>`).
 - **Compatibility edits:** in `App.tsx`, `?run=<id>` and `?demo` keep the legacy views. Everything else opens the shell. The bare root used to play the demo, so the README line for it changes in Task F.
 
 **Interfaces:**
@@ -333,10 +333,10 @@ Anything else under `/api` is 404. Outside `/api`, the handler calls `next()`.
   export function useRoute(): [Route, (next: Partial<Route>) => void]
   ```
 
-**Layout and behaviour** (Craft Read: *product app shell for engineers and non-technical teams, product language, the canvas's existing warm-dark tokens with its one orange accent, variance 3; signature bet: the canvas's square state dot is the one status mark everywhere, in the sidebar, the toolbar and the inspector*):
+**Layout and behaviour** (Craft Read: *product app shell for engineers and non-technical teams, product language, graphite-dark tokens shared with the canvas, with its one orange accent, variance 3; signature bet: the canvas's square state dot is the one status mark everywhere, in the sidebar, the toolbar and the inspector*):
 - **Frame.** CSS grid: `248px 1fr`, full height. The sidebar uses the `--s1` tint and a hairline right border, and never collapses or moves in the MVP. The toolbar is the existing `.bar`, 52 px high.
 - **Sidebar**, top to bottom:
-  - **Projects:** a list. Each row shows its name, plus a muted "missing" for a missing project with "Remove" on hover and focus. "Add a folder…" opens an inline path field (open question 3).
+  - **Projects:** a list. Each row shows its name, plus a muted "missing" for a missing project with "Remove" on hover and focus. "Add a folder…" opens an inline path field with the hint "Paste a folder's path (⌥⌘C in Finder copies it)" (decision 3).
   - **Routines**, for the selected project: name, plus `json` or `ts` in mono at 11 px, plus an error count when there is one.
   - **Runs**, newest first, up to 20: dot, routine, relative start time and `$` cost in mono, plus "Needs you" in the accent when it has questions. "Show all" expands the list.
 
@@ -434,21 +434,18 @@ Use a temp `GW_CONFIG_DIR`, with `npm run dev` running. Watch in headless Chrome
 7. **Server restart.** Start `guardrails-escalate.ts`, stop `npm run dev` while the question waits, restart it, and answer.
    - [ ] The run continues.
 
-## Open questions (Archie's decisions, each with a recommendation)
+## Decisions (Archie, 2026-12-06)
 
-1. **Theme.** The canvas already uses warm dark surfaces with one orange accent. Your pins lean towards a light grey Swiss layout with one cobalt accent, and your Obsidian setup is graphite dark.
-   - (a) Keep the canvas's warm dark tokens for the whole shell.
-   - (b) A new light theme that follows the system, with cobalt.
-   - (c) Graphite dark.
-
-   **Recommendation: (a) for the MVP:** zero restyling of a canvas that works, and one accent. A light or system theme is its own small task later.
-2. **Fonts.** The app loads Geist from Google Fonts, which a local app shouldn't need online. **Recommendation:** switch to the system font stack (`-apple-system, system-ui`, which is SF Pro on macOS; `ui-monospace`, which is SF Mono). It gives the native macOS feel, works offline, and adds no dependency. It's one token change in Task E (`--sans`, `--mono`) and a removed `<link>`.
-3. **Adding a folder.** A browser can't open a native folder picker that returns a path. **Recommendation:** an inline path field with the hint "Drag a folder from Finder into this field"; Finder drops the path as text. A native picker needs an app wrapper (Tauri or Electron), which is out of scope.
-4. **How questions reach a run.** Through files (`questions.jsonl` and `answers.jsonl`, polled) or through the spawned process's stdin. **Recommendation: files.** An answer survives a server restart, an unattended run can be answered later, and a future daemon reads the same files. It is the same shape as phase 4's planned `inbox.jsonl`, so phase 4 can fold into it.
-5. **What "Escalate" means as a control.** The plan reads it as answering escalations (Continue, Stop, Pause). The other reading is a person pausing a live run to step in. **Recommendation:** answering only. Stepping in is v3's "stepping in" (`claude --resume`), which the Inspector's copy button already covers.
-6. **The prompt bar's model and cap.** **Recommendation:** Sonnet, 40 turns, $0.50 a prompt, shown under the bar. Haiku builds simple routines (phase 7's acceptance probe), but it misreads larger briefs.
-7. **Which harness Start uses.** **Recommendation:** a select beside Start, defaulting to Claude, until routines carry a harness field (CLAUDE.md: no `harness` field yet).
-8. **The bare URL.** It plays the demo today. **Recommendation:** the shell takes the bare URL, the demo moves to `?demo`, and `?run=` keeps working. The published Loop graph artifact is a built copy, so it isn't affected.
+1. **Theme: graphite dark, for the whole shell and the canvas.** Changed from the draft's warm dark. Task E swaps the neutrals in `src/index.css` for cool greys (default, review: `--s0 #1b1c1e`, `--s1 #222326`, `--s2 #2a2b2e`, `--s3 #333438`, `--line #333438`, `--line-2 #404145`, `--t1 #e6e7e9`, `--t2 #a4a6ab`, `--t3 #82858b`), keeping the one orange accent and the two status hues. Task E screenshots the legacy `?demo` canvas to confirm it still reads.
+2. **Fonts: the system stack** (`-apple-system, system-ui` and `ui-monospace`: SF Pro and SF Mono). The Google Fonts `<link>` goes.
+3. **Adding a folder: an inline path field.** The draft's hint ("drag a folder from Finder into this field") is dropped: browsers don't expose a dropped folder's path. The hint reads "Paste a folder's path (⌥⌘C in Finder copies it)". Task E checks a real paste.
+4. **Questions reach a run through files:** `questions.jsonl` and `answers.jsonl`, polled.
+5. **"Escalate" covers answering escalations and stepping into a live run.** Changed from the draft. Answering is as specified in Task F. Stepping in needs a mechanism Archie hasn't picked yet; a Task G gets written once he picks:
+   - (a) **Stop and take over:** one **Step in** button that stops the run and copies `claude --resume <session>` for its current attempt. No new mechanism, but the run ends and cannot be handed back (resuming a run is phase 3, deferred).
+   - (b) **Pause at the next attempt, then hand back** (recommended): **Step in** appends a request to the run's inbox. Before its next attempt the runner raises a question ("Stepped in at <step>"), and `gw run` stays alive waiting, as for an approval. The person resumes the session in a terminal (the copied command), works, then presses **Continue**, and the next attempt resumes that session with the person's turns in it, or **Stop**. It reuses decision 4's files. It costs one new check between attempts in `src/core/run.ts`, one log event, and a `stepIn` launcher method: about a task's worth (Task G, after F). The current attempt finishes first, so the UI says "Stepping in after this attempt".
+6. **Prompt bar: Sonnet, 40 turns, $0.50 a prompt,** shown under the bar.
+7. **Harness: a select beside Start, defaulting to Claude,** until routines carry a harness field.
+8. **The bare URL opens the shell.** The demo moves to `?demo`, and `?run=` keeps working.
 
 **Cut by ponytail:**
 - a router library, state library or component library;
@@ -460,4 +457,4 @@ Use a temp `GW_CONFIG_DIR`, with `npm run dev` running. Watch in headless Chrome
 - run analytics beyond cost per run (Pillar 1 lists them; later);
 - notifications;
 - a collapsible sidebar;
-- light mode (open question 1).
+- light mode (decision 1 chose graphite dark).
