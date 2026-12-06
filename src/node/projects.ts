@@ -3,7 +3,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ceiling } from '../core/ceiling.ts'
 import type { Routine } from '../core/model.ts'
 import type { RunEvent } from '../core/run.ts'
@@ -78,6 +78,16 @@ export function addProject(folder: string, dir = configDir()): ProjectSummary {
   const entry = { id, path: full, name }
   writeRegistry(dir, [...projects, entry])
   return summary(entry)
+}
+
+const STARTER = fileURLToPath(new URL('../../examples/starter', import.meta.url))
+
+/** Copies the starter example into the config folder (once; a copy that exists is never overwritten) and registers it.
+ *  A copy, so running its routines never touches this repo. */
+export function addExample(dir = configDir()): ProjectSummary {
+  const dest = path.join(dir, 'example')
+  if (!existsSync(dest)) cpSync(STARTER, dest, { recursive: true, filter: (src) => !src.includes(`${path.sep}.gw${path.sep}runs`) })
+  return addProject(dest, dir)
 }
 
 /** Unregisters only; nothing on disk is deleted. */

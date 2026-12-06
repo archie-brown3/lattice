@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import type { ApiError, Launcher, Reply } from '../api-types.ts'
 import {
-  addProject, attempt, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe,
+  addExample, addProject, attempt, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe,
 } from './projects.ts'
 
 class HttpError extends Error {
@@ -72,6 +72,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string } = {}): 
       if (typeof p !== 'string' || !p) throw bad('path is required')
       try { return addProject(p, configDir) } catch (e) { throw bad((e as Error).message) }
     }],
+    ['POST', ['projects', 'example'], () => addExample(configDir)],
     ['DELETE', ['projects', ':p'], ({ params }) => { removeProject(params.p!, configDir); return {} }],
     ['GET', ['projects', ':p', 'routines'], ({ project }) => listRoutines(project())],
     ['GET', ['projects', ':p', 'routines', ':file'], ({ project, params }) => {

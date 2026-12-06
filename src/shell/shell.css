@@ -141,3 +141,5 @@ select.btn { padding-right: 8px; }
   .inspector { animation: none; }
   .insp-level > summary, .insp-level > summary::before, .attempt, .prompt-row input { transition: none; }
 }
+
+.note-action { margin-top: 14px; }

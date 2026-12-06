@@ -84,7 +84,8 @@ export default function Shell() {
 
   const stage = (() => {
     if (!list) return <Note bar>{projects.error ?? 'Loading…'}</Note>
-    if (list.length === 0) return <Note bar>Add a folder to start. Any folder works; git is optional.</Note>
+    if (list.length === 0) return <Note bar>Add a folder to start. Any folder works; git is optional.<br />
+      <button type="button" className="btn note-action" onClick={async () => { const p = await api.addExample(); projects.reload(); go({ project: p.id, routine: undefined, run: undefined, node: undefined, view: 'design' }) }}>Add the example project</button></Note>
     if (!picked) return <Note bar>That project is not in the list.</Note>
     if (picked.missing) return <Note bar mono>{picked.path} is missing. Remove it from the list, or put the folder back.</Note>
     if (route.view === 'runs') {

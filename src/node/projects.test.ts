@@ -7,7 +7,7 @@ import type { Routine } from '../core/model.ts'
 import type { RunEvent } from '../core/run.ts'
 import { createRun } from './run-folder.ts'
 import {
-  addProject, attempt, configDir, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject,
+  addExample, addProject, attempt, configDir, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject,
 } from './projects.ts'
 
 const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `gw-projects-${what}-`))
@@ -259,4 +259,19 @@ test('a registry without a projects array reads as empty, while invalid JSON thr
   fs.writeFileSync(path.join(cfg, 'projects.json'), '{not json')
   assert.throws(() => listProjects(cfg), /JSON/)
   assert.throws(() => addProject(dir, cfg), /JSON/)
+})
+
+test('the example project copies the starter into the config folder once, and registers it', () => {
+  const cfg = tmp('cfg')
+  const p = addExample(cfg)
+  assert.equal(p.path, path.join(cfg, 'example'))
+  assert.equal(p.name, 'example')
+  assert.ok(fs.existsSync(path.join(p.path, '.gw', 'routines', 'fix-the-tests.json')))
+  assert.ok(fs.existsSync(path.join(p.path, 'src', 'slugify.js')))
+  assert.ok(!fs.existsSync(path.join(p.path, '.gw', 'runs', 'x')))
+  fs.writeFileSync(path.join(p.path, 'mine.txt'), 'kept')
+  const again = addExample(cfg)
+  assert.equal(again.id, p.id)
+  assert.equal(fs.readFileSync(path.join(p.path, 'mine.txt'), 'utf8'), 'kept', 'a second add never overwrites the copy')
+  assert.equal(listProjects(cfg).length, 1)
 })

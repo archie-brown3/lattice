@@ -70,6 +70,13 @@ test('projects can be added, listed and removed', async () => {
   assert.ok(fs.existsSync(dir), 'removing unregisters only')
 })
 
+test('the example project is one call away', async () => {
+  const r = await call('POST', '/api/projects/example')
+  assert.equal(r.status, 200)
+  assert.equal(r.json().name, 'example')
+  assert.ok(fs.existsSync(path.join(r.json().path, '.gw', 'routines')))
+})
+
 test('routes for a missing project return 404 with the path', async () => {
   const { dir, id } = project('gone')
   fs.rmSync(dir, { recursive: true })
