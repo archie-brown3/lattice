@@ -1,6 +1,7 @@
 import type { Block, Condition, Escalation, Loop, Routine } from './model.ts'
 import { leaves, refsOf } from './conditions.ts'
 import { walk } from './walk.ts'
+import { shapeIssues } from './shape.ts'
 
 export type Issue = { level: 'error' | 'warning'; at: string; rule: string; message: string }
 
@@ -10,7 +11,10 @@ export type Issue = { level: 'error' | 'warning'; at: string; rule: string; mess
  * principles speaking, and can be accepted.
  */
 export function validate(r: Routine): Issue[] {
-  const issues: Issue[] = []
+  // Data from outside the type system is checked first: a shape error stops here, so the rules below never see a malformed block.
+  const shape = shapeIssues(r)
+  if (shape.some((i) => i.level === 'error')) return shape
+  const issues: Issue[] = [...shape]
   const err = (at: string, rule: string, message: string) => issues.push({ level: 'error', at, rule, message })
   const warn = (at: string, rule: string, message: string) => issues.push({ level: 'warning', at, rule, message })
 
