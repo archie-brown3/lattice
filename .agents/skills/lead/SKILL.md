@@ -58,6 +58,9 @@ design document is not a request to build.
       `superpowers:verification-before-completion`
     - parallel slices: add `superpowers:using-git-worktrees`
     - canvas UI: add `ui-craft`, and verify with a headless screenshot
+  - for any screenshot, headless Chrome only, which opens no window (the cua-driver "isolated"
+    browser showed on Archie's screen on 2026-12-06):
+    `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1440,900 --virtual-time-budget=8000 --user-data-dir=<tmp> --screenshot=<out.png> <url>`
     - reviewers: `superpowers:requesting-code-review`, `ponytail-review`
     - new terms: `domain-modeling`
 - **Write scopes never overlap.** Everyone works in the main checkout. Use a worktree
