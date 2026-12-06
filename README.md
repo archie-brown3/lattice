@@ -6,7 +6,21 @@ Graph Wizard (working name) is an open-source framework for building agent loops
 - modular parts whose settings you edit in place;
 - a CLI so agents can create and edit routines themselves.
 
-This repository is the first prototype: the core routine model and a live canvas that runs on it.
+This repository is the first prototype: the core routine model, a runner that drives real Claude Code sessions, a CLI, and an app to design, run and watch routines.
+
+## Start here
+
+```bash
+npm install
+npm run dev            # open http://localhost:5173
+```
+
+1. Click **Add the example project**. It copies `examples/starter` into your gw config folder, so runs never touch this repo.
+2. Open **fix-the-tests** and press **Start run**. A Haiku agent fixes `src/slugify.js` until `node --test` passes (the tests are pinned, so it can't edit the bar), then the run asks you to approve. About a cent.
+3. Click a block to open the Node Inspector: what it is, its settings, and each attempt's cost, manifest and `claude --resume` command.
+4. Build your own: describe a routine in the prompt bar at the bottom ("a loop that…"), or use the CLI (`npm run gw -- new|add|set|show`, see "Editing a routine"). Then add your own folder in the sidebar: any folder works, git optional.
+
+Real runs spend money: every routine shows its cost ceiling, and each step has its own budget.
 
 ## Current state
 
@@ -14,12 +28,12 @@ Early prototype, December 2026. Nothing here is stable.
 
 | Part | State |
 | --- | --- |
-| Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate and parallel, with pinning, escalation (pause default) and citation-checked judge verdicts. |
-| Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code (`--safe-mode`) and `agy` CLI hosts, and the guardrailed executor. |
+| Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate, parallel, branch, map and call, with the joins all, any, first and best by, pinning, escalation (pause default) and citation-checked judge verdicts. |
+| Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code and `agy` CLI hosts, the guardrailed executor, the project registry and the local HTTP API (`api.ts`). |
 | CLI (`gw`) | `gw validate` (including role/skill/hook checks) and `gw run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine editing on plain JSON: `new`, `show`, `add`, `wrap`, `set`, `rm` (see "Editing a routine"). `gw run --inbox` and `gw ui` serve the app. |
-| Canvas (`src/App.tsx`, `src/nodes.tsx`) | Working. Animates a scripted demo, or watches a real run at `?run=<id>`, including pinned counts, pin-changed flags, escalations, judge citations and paused state. |
+| App (`src/shell`, `src/canvas.tsx`) | Working. Projects, routines and runs; Design and Runs views; start, stop, approve and answer escalations; the Node Inspector; a prompt bar that edits routines through `gw`. The canvas draws every block live. |
 | Routine files | Plain JSON (`.gw/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
-| Real agents | Phase 1 accepted on real Haiku runs; Phase 2 guardrails wired and tested on fakes (Claude Haiku safe-mode probe ready at `src/node/probes/safe-mode.ts`; `agy` CLI host verified against live `agy`). |
+| Real agents | Proven on Haiku: loops that stop at their limit, pinned files that pause a run, escalations answered in the app, judges that must cite, and an agent building a routine through `gw` alone. |
 
 ### The model
 
@@ -28,8 +42,10 @@ A routine is a structured program, not a free-form graph. Seven block types nest
 - `step` runs an agent, a command or a person. Runnable.
 - `loop` repeats a body until a condition holds, within hard limits. Runnable.
 - `gate` checks a condition mid-flow; failing sends the work round again or stops the run. Runnable.
-- `parallel` fans out, and joins when all branches finish. Runnable.
-- `branch`, `map` and `call` are typed but rejected by `gw validate` with the phase they arrive in.
+- `parallel` fans out and joins its branches: `all`, `any`, `first` (the rest are cancelled) or `best` by a condition.
+- `branch` routes on a verdict or a value.
+- `map` runs its body once per item of a list, with a hard max and a concurrency, and joins like a parallel.
+- `call` runs another routine as a child run.
 
 A loop's `until` is a condition object it is judged against, never the agent's own say-so:
 
@@ -55,7 +71,7 @@ The runner enforces the loop's contract:
 - **Pinning.** Loops fingerprint the run's snapshot (`routine.json` and snapshotted `roles/`) plus every glob listed in `pin` at loop start and before every exit. If anything changes (including a new file matching a glob), the exit fails, the change is flagged and the loop escalates.
 - **Escalation.** Any agent step or gate can escalate to a person, with a fallback (`pause` by default, exit code `4`). Unattended runs with closed stdin pause cleanly instead of hanging.
 - **Judges.** A judge declares what it `inspects` (`files`, `transcript`, or both), runs read-only without skipping permissions, and must return at least one verified quote (`Citation`) inside its allowed scope before a verdict counts.
-- **Isolation (`isolated` vs `inherit`).** By default, `isolated` snapshots each role's skills and hooks into `<run>/roles/` once at run start, runs Claude Code with `--safe-mode` (loading only the role's plugin and hooks, plus the repo's own `CLAUDE.md`/`AGENTS.md` as context), and records anything unexpected in the manifest. `inherit` opts back into user settings.
+- **Settings (`isolated` vs `inherit`).** Sessions run with your Claude Code setup (plugins, hooks, MCP) plus the role's skills and hooks, snapshotted into `<run>/roles/` at run start. `isolated` (the default) keeps your personal `~/.claude/CLAUDE.md` out; `inherit` lets it in. Judges are the exception: they run with `--safe-mode` on Haiku by default, seeing only what they inspect. Stricter isolation is on the backlog.
 
 The software factory template (`softwareFactory` in `src/core/factory.ts`) follows the pipeline described by Dex Horthy and Zach Lloyd: intake, plan, build until checks pass, human review, ship, learn. The validator turns its seven principles into warnings.
 
@@ -131,12 +147,15 @@ A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log
 
 ```
 src/core/      pure: model, conditions, validator, runner, cost ceiling, factory template, examples, tests
-src/node/      the I/O shell: gw CLI, executor, Claude Code host, run folder (fake claude in fixtures/)
+src/node/      the I/O shell: gw CLI, executor, Claude Code and agy hosts, run folder, projects, HTTP API, launcher
+src/shell/     the app: sidebar, Design and Runs views, Node Inspector, questions, prompt bar
+src/canvas.tsx the canvas the app and the legacy routes share
 src/graph.ts   routine tree → canvas nodes and edges (edges are derived, never stored)
 src/layout.ts  ELK layout; each loop is laid out on its own and grows with its contents
 src/demo.ts    scripted world that drives the real runner for the canvas
 src/live.ts    the run log → canvas actions, for ?run=<id>
-src/nodes.tsx  step, loop and exit nodes
+src/nodes.tsx  step, loop, exit and join nodes
+examples/      the starter project the app offers on first run
 .gw/roles/     roles: markdown instructions an agent step takes on
 .gw/routines/  routine files
 ```
@@ -160,6 +179,5 @@ Published prototypes (private claude.ai artifacts):
 
 ## Next
 
-- App Shell MVP (multi-project sidebar, Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar).
-- Remaining blocks (`branch`, `map`, `call`, and joins beyond `all`) landing directly into the app and CLI.
-- Direct visual editing on top of the shared `edit` engine, followed later by memory, orchestration, self-improvement proposals, and a persistent cloud/VPS daemon.
+- Visual editing on the canvas, on top of the shared `edit` engine (a proposal is in `docs/plans/`).
+- Later: memory and `--resume` (phase 3), orchestration (phase 4), self-improvement proposals (phase 5), stricter isolation, and a persistent daemon for cloud or VPS runs behind the same HTTP API.
