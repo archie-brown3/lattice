@@ -80,10 +80,12 @@ function add(r: Routine, block: Block, at: Place): void {
       }
       if (n === host.branches.length) host.branches.push([b])
       else host.branches[n].push(b)
-    } else if (host.kind === 'loop' || host.kind === 'map') host.body.push(b)
+    } else if (at.branch !== undefined) throw new Error(`"${host.id}" is a ${host.kind}; --branch is only for a parallel`)
+    else if (host.kind === 'loop' || host.kind === 'map') host.body.push(b)
     else throw new Error(`"${host.id}" is a ${host.kind}; only loop, map and parallel hold blocks`)
     return
   }
+  if (at.branch !== undefined) throw new Error('--branch requires --in <id>; --branch is only for a parallel')
   const sibling = at.after ?? at.before
   if (sibling === undefined) r.blocks.push(b)
   else {
@@ -123,22 +125,29 @@ function set(r: Routine, target: string, path: string, value: unknown): void {
   const found = target === ROUTINE ? undefined : locate(r, target)
   let cur: Record<string, unknown> | unknown[] = found ? found.list[found.index] : r
   const next = (o: Record<string, unknown> | unknown[], key: string): unknown => {
-    if (Array.isArray(o) && !/^\d+$/.test(key)) throw new Error(`"${key}" in "${path}" is not an index of a list; use a number`)
+    if (Array.isArray(o)) {
+      if (!/^\d+$/.test(key)) throw new Error(`"${key}" in "${path}" is not an index of a list; use a number`)
+      if (value !== undefined && Number(key) > o.length) {
+        throw new Error(`"${key}" in "${path}" is past the end of the list (length ${o.length})`)
+      }
+    }
     return Object.hasOwn(o, key) ? (o as Record<string, unknown>)[key] : undefined
   }
   for (const key of keys.slice(0, -1)) {
     let child = next(cur, key)
     if (child === undefined) {
       if (value === undefined) return // nothing to delete
-      child = (cur as Record<string, unknown>)[key] = {}
+      child = Array.isArray(cur) ? (cur[Number(key)] = {}) : (cur[key] = {})
     }
     if (typeof child !== 'object' || child === null) throw new Error(`"${key}" in "${path}" is not an object`)
     cur = child as Record<string, unknown> | unknown[]
   }
   const last = keys[keys.length - 1]
-  next(cur, last) // refuses a non-index key on a list
-  if (value !== undefined) (cur as Record<string, unknown>)[last] = structuredClone(value)
-  else if (Array.isArray(cur)) cur.splice(Number(last), 1)
+  next(cur, last) // refuses a non-index or out-of-bounds key on a list
+  if (value !== undefined) {
+    if (Array.isArray(cur)) cur[Number(last)] = structuredClone(value)
+    else cur[last] = structuredClone(value)
+  } else if (Array.isArray(cur)) cur.splice(Number(last), 1)
   else delete cur[last]
 }
 

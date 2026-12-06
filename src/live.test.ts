@@ -81,3 +81,28 @@ test('follow polls the given base', async () => {
 test('legacyBase is the run folder served by the dev server', () => {
   assert.equal(legacyBase('a b'), '/.gw/runs/a%20b/')
 })
+
+test('follow handles a 200k-line log without overflowing the call stack', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const count = 200_000
+  const chunk = Array.from({ length: count }, (_, seq) =>
+    `{"seq":${seq},"at":"${at}","event":{"type":"step","id":"s","state":"running"}}`,
+  ).join('\n')
+  const nextLine = `\n{"seq":${count},"at":"${at}","event":{"type":"end","state":"done"}}`
+  let polls = 0
+  let seen = 0
+  const real = globalThis.fetch
+  globalThis.fetch = (async () => {
+    const n = ++polls
+    return { text: async () => (n === 1 ? chunk : chunk + nextLine) } as Response
+  }) as typeof fetch
+  try {
+    const stop = follow('/api/projects/p/runs/r/', () => { seen++ })
+    await new Promise((r) => setImmediate(r))
+    t.mock.timers.tick(500)
+    await new Promise((r) => setImmediate(r))
+    stop()
+  } finally { globalThis.fetch = real }
+  assert.equal(polls, 2)
+  assert.equal(seen, count + 1)
+})

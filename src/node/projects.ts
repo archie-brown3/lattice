@@ -35,7 +35,8 @@ function readRegistry(dir: string): Entry[] {
   const file = path.join(dir, 'projects.json')
   if (!existsSync(file)) return []
   // A corrupt registry throws rather than reading as empty: the next write would erase every registered project.
-  return (JSON.parse(readFileSync(file, 'utf8')) as { projects: Entry[] }).projects
+  const parsed = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Entry[] } | null
+  return Array.isArray(parsed?.projects) ? parsed.projects : []
 }
 
 function writeRegistry(dir: string, projects: Entry[]) {
@@ -97,7 +98,13 @@ function issuesOf(project: string, r: Routine): Issue[] {
 }
 
 function parseJson(file: string): { routine?: Routine; loadError?: string } {
-  try { return { routine: JSON.parse(readFileSync(file, 'utf8')) as Routine } } catch (e) { return { loadError: (e as Error).message } }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { loadError: 'not a routine: expected a JSON object' }
+    }
+    return { routine: parsed as Routine }
+  } catch (e) { return { loadError: (e as Error).message } }
 }
 
 async function loadTs(file: string): Promise<{ routine?: Routine; loadError?: string }> {
@@ -132,6 +139,7 @@ export function listRoutines(project: string): RoutineSummary[] {
 
 export async function readRoutine(project: string, file: string): Promise<RoutineDetail> {
   const full = path.join(routinesDir(project), safe(file))
+  if (!file.endsWith('.json') && !file.endsWith('.ts')) throw new Error(`"${file}" is not a routine file`)
   const editable = file.endsWith('.json')
   const loaded = editable ? parseJson(full) : await loadTs(full)
   const issues = loaded.routine ? issuesOf(project, loaded.routine) : []
@@ -165,7 +173,10 @@ export function questions(project: string, run: string): QuestionItem[] {
 
 function alive(dir: string): boolean {
   try {
-    process.kill(Number(readFileSync(path.join(dir, 'pid'), 'utf8').trim()), 0)
+    const text = readFileSync(path.join(dir, 'pid'), 'utf8').trim()
+    const pid = Number(text)
+    if (!Number.isInteger(pid) || pid <= 0) return false
+    process.kill(pid, 0)
     return true
   } catch (e) {
     // EPERM means the process exists but is not ours to signal; a missing pid file or a dead pid means it is gone.

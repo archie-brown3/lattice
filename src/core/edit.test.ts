@@ -184,3 +184,32 @@ test('tryEdit lists only the errors the edit introduced', () => {
   assert.deepEqual(tryEdit(r, { op: 'rm', id: 'a' }).introduced, [], 'removing the broken block introduces nothing')
   refuses(() => tryEdit(r, { op: 'rm', id: 'nope' }), /no block "nope"/)
 })
+
+test('add refuses --branch when the target block is not a parallel', () => {
+  const r = routine(
+    step('s'),
+    loop('L', [step('b')]),
+    { kind: 'map', id: 'M', over: 's.items', as: 'it', max: 2, body: [step('m1')] },
+  )
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'L', branch: 0 } }), /"L" is a loop; --branch is only for a parallel/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'M', branch: 0 } }), /"M" is a map; --branch is only for a parallel/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 's', branch: 0 } }), /"s" is a step; --branch is only for a parallel/)
+})
+
+test('set appends at array length and refuses indices past the end of a list', () => {
+  const r = routine(loop('L', [step('b', { in: ['x', 'y'] })]))
+  const appended = apply(r, { op: 'set', target: 'b', path: 'in.2', value: 'z' })
+  assert.deepEqual(((appended.blocks[0] as { body: Step[] }).body[0]).in, ['x', 'y', 'z'])
+  refuses(
+    () => apply(r, { op: 'set', target: 'b', path: 'in.3', value: 'z' }),
+    /"3" in "in\.3" is past the end of the list \(length 2\)/,
+  )
+  const compound: Routine = routine({
+    kind: 'loop', id: 'C', body: [step('b')], limits: { iterations: 2 },
+    until: { kind: 'all', of: [{ kind: 'tests', command: 'npm test' }] },
+  })
+  refuses(
+    () => apply(compound, { op: 'set', target: 'C', path: 'until.of.2.command', value: 'true' }),
+    /"2" in "until\.of\.2\.command" is past the end of the list \(length 1\)/,
+  )
+})

@@ -202,3 +202,54 @@ test('attempt reads manifest and result when present', () => {
   assert.equal(bare.result, undefined)
   assert.throws(() => attempt(dir, r.id, '..', 1), /not a safe/)
 })
+
+test('a json routine that is not a plain object lists and reads as a load error', async () => {
+  const dir = folder('p')
+  for (const [name, raw] of [['null.json', 'null'], ['arr.json', '[]'], ['num.json', '3']] as const) {
+    write(dir, `routines/${name}`, raw)
+  }
+  const list = listRoutines(dir)
+  assert.equal(list.length, 3)
+  for (const r of list) {
+    assert.equal(r.loadError, 'not a routine: expected a JSON object')
+    assert.equal(r.errors, 1)
+  }
+  for (const name of ['null.json', 'arr.json', 'num.json']) {
+    const detail = await readRoutine(dir, name)
+    assert.equal(detail.routine, undefined)
+    assert.equal(detail.loadError, 'not a routine: expected a JSON object')
+    assert.equal(detail.errors, 1)
+  }
+})
+
+test('an empty, torn, zero or negative pid file reads as stopped', () => {
+  const dir = folder('p')
+  const ids = ['', '   \n', '0', '-1', String(-process.pid), '12x', '12.5'].map((raw) => {
+    const r = runIn(dir, [{ type: 'step', id: 'work', state: 'running' }])
+    fs.writeFileSync(path.join(r.dir, 'pid'), raw)
+    return r.id
+  })
+  const byId = Object.fromEntries(listRuns(dir).map((r) => [r.id, r.status]))
+  for (const id of ids) assert.equal(byId[id], 'stopped')
+})
+
+test('readRoutine refuses files that are not .json or .ts without importing them', async () => {
+  const dir = folder('p')
+  const marker = path.join(dir, 'imported')
+  write(dir, 'routines/notes.txt', 'hello')
+  write(dir, 'routines/side.mjs', `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, '1'); export default {}\n`)
+  await assert.rejects(readRoutine(dir, 'notes.txt'), /is not a routine file/)
+  await assert.rejects(readRoutine(dir, 'side.mjs'), /is not a routine file/)
+  assert.equal(fs.existsSync(marker), false)
+})
+
+test('a registry without a projects array reads as empty, while invalid JSON throws', () => {
+  const cfg = tmp('cfg')
+  fs.writeFileSync(path.join(cfg, 'projects.json'), '{}')
+  assert.deepEqual(listProjects(cfg), [])
+  const dir = folder('notes')
+  assert.equal(addProject(dir, cfg).id, 'notes')
+  fs.writeFileSync(path.join(cfg, 'projects.json'), '{not json')
+  assert.throws(() => listProjects(cfg), /JSON/)
+  assert.throws(() => addProject(dir, cfg), /JSON/)
+})

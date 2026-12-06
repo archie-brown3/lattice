@@ -46,7 +46,7 @@ export function follow(base: string, onAction: (a: Action) => void): () => void 
       const lines = parseLog(await res.text())
       if (stopped) return
       for (const a of toActions(lines, after)) onAction(a)
-      after = Math.max(after, ...lines.map((l) => l.seq))
+      for (const l of lines) if (l.seq > after) after = l.seq
     } catch { /* the runner has not written yet; try again */ }
   }
   void poll()
