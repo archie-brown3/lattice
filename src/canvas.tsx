@@ -1,23 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlow, Background, BackgroundVariant, useNodesState, useReactFlow, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
-import { ExitNode, LoopNode, StepNode, type ExitData, type ExitRow, type LoopData, type StepData } from './nodes'
-import { exitId, toGraph } from './graph.ts'
+import { ExitNode, JoinNode, LoopNode, StepNode, type ExitData, type ExitRow, type JoinData, type LoopData, type StepData } from './nodes'
+import { callHref, exitId, joinId, toGraph } from './graph.ts'
 import { edgeAxis, layout } from './layout.ts'
 import type { Live } from './demo.ts'
 import { describe, leaves, refsOf } from './core/conditions.ts'
 import { find } from './core/walk.ts'
-import type { Block, Routine, RunState } from './core/model.ts'
+import type { Block, Join, Routine, RunState } from './core/model.ts'
 
 const none: Record<string, boolean> = {}
-const nodeTypes = { step: StepNode, loop: LoopNode, exit: ExitNode }
+const nodeTypes = { step: StepNode, loop: LoopNode, exit: ExitNode, join: JoinNode }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+
+const joinLabel = (j?: Join) => (typeof j === 'object' ? `best by ${describe(j.best)}` : j ?? 'all')
 
 function describeBlock(b: Block): { kind: string; meta: string; params: [string, string][] } {
   if (b.kind === 'gate') {
     const onFail = b.onFail === 'stop' ? 'stop the run' : typeof b.onFail === 'object' ? `escalate to ${'person' in b.onFail.to ? b.onFail.to.person : 'step' in b.onFail.to ? b.onFail.to.step : b.onFail.to.routine}` : 'go round again'
     return { kind: 'Gate', meta: describe(b.pass), params: [['Passes when', describe(b.pass)], ['On fail', onFail]] }
   }
+  if (b.kind === 'branch') {
+    const on = typeof b.on === 'string' ? b.on : describe(b.on)
+    return { kind: 'Branch', meta: `on ${on}`, params: [['On', on], ['Cases', [...Object.keys(b.cases), ...(b.else ? ['else'] : [])].join(', ')]] }
+  }
+  if (b.kind === 'parallel') return { kind: 'Parallel', meta: `${b.branches.length} branches`, params: [['Branches', String(b.branches.length)], ['Join', joinLabel(b.join)]] }
+  if (b.kind === 'call') return { kind: 'Call', meta: b.routine, params: [['Routine', b.routine], ['With', Object.entries(b.with ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')]] }
   if (b.kind !== 'step') return { kind: b.kind, meta: '', params: [] }
   const r = b.run
   if (r.kind === 'agent') return {
@@ -52,7 +60,7 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
     setSizes((s) => (s[id]?.width === width && s[id]?.height === height ? s : { ...s, [id]: { width, height } })), [])
 
   const data = useMemo(() => {
-    const d: Record<string, StepData | ExitData | LoopData> = {}
+    const d: Record<string, StepData | ExitData | LoopData | JoinData> = {}
     const toggle = (id: string, now: boolean) => () => setOpened({ at: live.started, map: { ...open, [id]: !now } })
     for (const n of graph.nodes) {
       if (n.kind === 'trigger') {
@@ -71,15 +79,28 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         const info = describeBlock(b)
         const agent = b.kind === 'step' && b.run.kind === 'agent'
         const expanded = open[b.id] ?? ((agent && state === 'running') || state === 'waiting')
+        const route = live.routes[b.id]
+        const took = b.kind !== 'branch' || route === undefined ? undefined : route === null ? `no case for ${live.routeValues[b.id] ?? 'nothing'}` : `took ${route}`
+        const child = live.calls[b.id]
         d[b.id] = {
           id: b.id, title: b.title ?? b.id, ...info, state, expanded,
-          result: state === 'running' ? undefined : [attempt && `#${attempt.n} · $${attempt.usd.toFixed(2)}`, summary(live.outputs[b.id])].filter(Boolean).join(' · ') || undefined,
+          result: state === 'running' ? undefined : [attempt && `#${attempt.n} · $${attempt.usd.toFixed(2)}`, summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
+          link: child ? { href: callHref(location.search, child), text: `run ${child}` } : undefined,
           highlighted: !!lit?.includes(b.id), toggle: toggle(b.id, expanded), onSize,
           approve: demo.waitingOn === b.id ? demo.approve : undefined,
           escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
           stats: agent ? [['spent', `$${live.usd.toFixed(2)}`], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
         } satisfies StepData
+      } else if (n.kind === 'join' && n.block && (n.block.kind === 'parallel' || n.block.kind === 'map')) {
+        const b = n.block
+        const j = live.joins[b.id]
+        const parent = live.states[b.id]
+        d[joinId(b.id)] = {
+          id: joinId(b.id), title: `Join: ${joinLabel(b.join)}`, onSize,
+          state: parent === 'failed' || parent === 'limit' ? 'failed' : j ? 'done' : parent === 'running' ? 'running' : 'idle',
+          detail: j ? [`${j.ok} of ${j.of} ok`, ...(j.winner !== undefined ? [`winner #${j.winner + 1}`] : [])] : [],
+        } satisfies JoinData
       } else if (n.kind === 'exit' && n.loop) {
         const l = n.loop
         const v = live.verdicts[l.id]
@@ -115,20 +136,31 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         outcome: live.exits[l.id]?.state,
       } satisfies LoopData
     }
+    for (const m of graph.maps) {
+      const it = live.items[m.id]
+      d[m.id] = {
+        icon: 'map', title: m.title ?? m.id,
+        round: it ? `item ${it.index + 1} of ${it.of}` : `up to ${m.max} items`,
+        meters: [], outcome: live.exits[m.id]?.state,
+      } satisfies LoopData
+    }
     return d
   }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed])
 
+  const frames = graph.order.flatMap((id) => graph.loops.find((l) => l.id === id) ?? graph.maps.find((m) => m.id === id) ?? [])
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([
-    ...graph.loops.map((l) => ({ id: l.id, type: 'loop', parentId: graph.parentOf[l.id], position: { x: 0, y: 0 }, data: {}, style: { width: 320, height: 200 }, selectable: false })),
-    ...graph.nodes.map((n) => ({ id: n.id, type: n.kind === 'exit' ? 'exit' : 'step', parentId: n.parent, position: { x: 0, y: 0 }, data: {} })),
+    ...frames.map((l) => ({ id: l.id, type: 'loop', parentId: graph.parentOf[l.id], position: { x: 0, y: 0 }, data: {}, style: { width: 320, height: 200 }, selectable: false })),
+    ...graph.nodes.map((n) => ({ id: n.id, type: n.kind === 'exit' || n.kind === 'join' ? n.kind : 'step', parentId: n.parent, position: { x: 0, y: 0 }, data: {} })),
   ] as Node[])
   const flowNodes = useMemo(() => nodes.map((n) => ({ ...n, data: data[n.id], ...(n.id === selected ? { domAttributes: { 'data-selected': '' } as Node['domAttributes'] } : {}) })), [nodes, data, selected])
 
   const edges: Edge[] = useMemo(() => graph.edges.map(({ source, target, label }) => {
+    // Edges that merge turn late, just above their target, so a long one never runs behind a card on the way.
+    const merges = graph.edges.filter((e) => e.target === target).length > 1
     const t = live.states[target]
     const flowing = t === 'running' || t === 'waiting'
     const down = edgeAxis(graph, source, target) === 'DOWN'
-    return { id: `${source}-${target}`, source, target, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', label, type: 'smoothstep', animated: flowing, className: flowing ? 'live' : undefined, pathOptions: { borderRadius: 10 } }
+    return { id: `${source}-${target}`, source, target, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', label, type: 'smoothstep', animated: flowing, className: flowing ? 'live' : undefined, pathOptions: { borderRadius: 10, stepPosition: merges ? 0.85 : 0.5 } }
   }), [graph, live.states])
 
   const sizeable = graph.nodes.map((n) => n.id)

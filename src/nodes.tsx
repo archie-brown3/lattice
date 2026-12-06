@@ -11,6 +11,7 @@ export type StepData = Sized & {
   meta: string
   state: RunState
   result?: string
+  link?: { href: string; text: string }
   params: [string, string][]
   expanded: boolean
   highlighted: boolean
@@ -35,7 +36,10 @@ export type ExitData = Sized & {
   hover: (refs: string[] | null) => void
 }
 
+export type JoinData = Sized & { id: string; title: string; state: RunState; detail: string[] }
+
 export type LoopData = {
+  icon?: 'map'
   title: string
   round: string
   meters: { label: string; value: string; fill: number }[]
@@ -106,6 +110,7 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
       </div>
       {!compact && <div className="step-meta">{data.kind} · {data.meta}</div>}
       {!compact && data.result && <div className="step-result"><code>{data.result}</code></div>}
+      {!compact && data.link && <div className="step-result"><a className="step-link nodrag" href={data.link.href}>{data.link.text}</a></div>}
       {!compact && data.escalation && (
         <div className="escalation" data-answered={data.escalation.answer !== undefined || undefined}>
           <span>Escalated: {data.escalation.reason}</span>
@@ -187,6 +192,26 @@ export function ExitNode({ data }: NodeProps<Node<ExitData>>) {
   )
 }
 
+/** Where a parallel's branches or a map's items meet: the rule that settles them, and what it settled. */
+export function JoinNode({ data }: NodeProps<Node<JoinData>>) {
+  const ref = useReportSize(data.id, data.onSize)
+  const compact = useZoomedOut()
+  return (
+    <div ref={ref} className="join" data-state={data.state}>
+      <Handle id="l" type="target" position={Position.Left} />
+      <Handle id="t" type="target" position={Position.Top} />
+      <div className="join-head">
+        <span className="dot" aria-hidden="true" />
+        <span className="join-title">{data.title}</span>
+        {data.state === 'failed' && <span className="step-state">Failed</span>}
+      </div>
+      {!compact && data.detail.length > 0 && <div className="join-detail">{data.detail.map((d) => <span key={d}>{d}</span>)}</div>}
+      <Handle id="r" type="source" position={Position.Right} />
+      <Handle id="b" type="source" position={Position.Bottom} />
+    </div>
+  )
+}
+
 export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
   const compact = useZoomedOut()
   const pinChanged = (data.pinned?.changed.length ?? 0) > 0
@@ -199,7 +224,9 @@ export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
       <header className="loop-head">
         <div className="loop-title">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="M11 5.5A4.5 4.5 0 1 0 11.5 9" /><path d="M11.5 2.5v3h-3" />
+            {data.icon === 'map'
+              ? <><path d="M2 3h10M2 7h10M2 11h10" /><path d="M5 1.5v3M9 5.5v3M4 9.5v3" /></>
+              : <><path d="M11 5.5A4.5 4.5 0 1 0 11.5 9" /><path d="M11.5 2.5v3h-3" /></>}
           </svg>
           <span>{data.title}</span>
           <span className="loop-label">{data.round}</span>

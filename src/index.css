@@ -25,7 +25,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .settled .react-flow__node { transition: transform 320ms var(--ease), opacity 240ms ease-out; }
 /* React Flow inlines pointer-events: none on nodes that are neither draggable nor selectable;
    steps and loop headers hold buttons and fields, so they opt back in. */
-.react-flow__node-step, .react-flow__node-exit, .loop-head { pointer-events: all !important; }
+.react-flow__node-step, .react-flow__node-exit, .react-flow__node-join, .loop-head { pointer-events: all !important; }
 /* The node an outside panel (the inspector) is showing. */
 .react-flow__node[data-selected] > * { outline: 1px solid var(--accent); outline-offset: 0; }
 .react-flow__handle { opacity: 0; pointer-events: none; }
@@ -59,8 +59,8 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .step { width: 248px; background: var(--s1); border: 1px solid var(--line-2); border-radius: var(--r-node); padding-bottom: 12px;
   transition: border-color 200ms ease-out, background-color 200ms ease-out; }
 .step[data-open] { width: 420px; }
-.step[data-state='idle'] { background: var(--s0); border-color: var(--line); }
-.step[data-state='idle'] .step-title { color: var(--t2); }
+.step[data-state='idle'], .step[data-state='cancelled'] { background: var(--s0); border-color: var(--line); }
+.step[data-state='idle'] .step-title, .step[data-state='cancelled'] .step-title { color: var(--t2); }
 .step[data-state='running'], .step[data-state='claimed'] { border-color: var(--accent); }
 .step[data-state='waiting'], .step[data-state='paused'] { border-color: var(--wait); }
 .step { cursor: pointer; }
@@ -129,6 +129,19 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .pixels { display: flex; gap: 2px; }
 .pixels span { flex: 1; height: 5px; border-radius: 1px; background: var(--s3); min-width: 3px; }
 .pixels [data-on] { background: var(--t2); }
+
+/* Joins: where a parallel's branches or a map's items meet */
+.join { width: 200px; background: var(--s0); border: 1px solid var(--line-2); border-radius: var(--r-node); padding: 8px 12px 8px 14px; display: flex; flex-direction: column; gap: 4px; }
+.join[data-state='idle'] { border-color: var(--line); }
+.join[data-state='idle'] .join-title { color: var(--t2); }
+.join[data-state='running'] { border-color: var(--accent); }
+.join[data-state='failed'] { border-color: var(--bad); }
+.join-head { display: flex; align-items: center; gap: 8px; }
+.join-title { flex: 1; min-width: 0; font-size: 12px; font-weight: 500; color: var(--t1); }
+.join-detail { display: flex; flex-wrap: wrap; gap: 2px 12px; padding-left: 16px; font: 11.5px var(--mono); color: var(--t2); font-variant-numeric: tabular-nums; }
+.step-link { font: 11.5px var(--mono); color: var(--accent); text-decoration: none; }
+.step-link:hover { text-decoration: underline; }
+.step-link:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
 
 /* Loop frames */
 .loop { width: 100%; height: 100%; border-radius: var(--r-loop); border: 1px solid var(--line-2); background: rgb(34 35 38 / 0.6); }

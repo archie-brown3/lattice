@@ -18,6 +18,14 @@ export type Live = {
   attempts: Record<string, Attempt>
   pins: Record<string, { files: number; missing: string[]; changed: string[] }>
   escalations: Record<string, { reason: string; answer?: Answer | null }>
+  /** The case each branch took, or null when none matched; `routeValues` is what it looked for. */
+  routes: Record<string, string | null>
+  routeValues: Record<string, string>
+  /** The latest item each map started. */
+  items: Record<string, { index: number; of: number }>
+  joins: Record<string, { join: string; ok: number; of: number; winner?: number }>
+  /** The child run each call block started. */
+  calls: Record<string, string>
   usd: number
   started: number
   finished?: string
@@ -25,7 +33,7 @@ export type Live = {
 
 export const fresh = (): Live => ({
   states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {},
-  pins: {}, escalations: {}, usd: 0, started: Date.now(),
+  pins: {}, escalations: {}, routes: {}, routeValues: {}, items: {}, joins: {}, calls: {}, usd: 0, started: Date.now(),
 })
 
 export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'reset' }
@@ -62,7 +70,14 @@ export function reduce(s: Live, a: Action): Live {
       const prev = s.escalations[a.at] ?? { reason: '' }
       return { ...s, escalations: { ...s.escalations, [a.at]: { ...prev, answer: a.answer } } }
     }
-    case 'route': case 'item': case 'join': case 'call': return s // Task D replaces this
+    // Inside a map body these are the last item's, whichever wrote last.
+    case 'route': {
+      const { [a.at]: _v, ...values } = s.routeValues
+      return { ...s, routes: { ...s.routes, [a.at]: a.case }, routeValues: a.value === undefined ? values : { ...values, [a.at]: a.value } }
+    }
+    case 'item': return { ...s, items: { ...s.items, [a.map]: { index: a.index, of: a.of } } }
+    case 'join': return { ...s, joins: { ...s.joins, [a.at]: { join: a.join, ok: a.ok, of: a.of, ...(a.winner !== undefined ? { winner: a.winner } : {}) } } }
+    case 'call': return { ...s, calls: { ...s.calls, [a.at]: a.run } }
     case 'end': return { ...s, finished: a.state }
     case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
   }

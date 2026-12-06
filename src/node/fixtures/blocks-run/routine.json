@@ -1,0 +1,347 @@
+{
+  "name": "blocks-demo",
+  "trigger": {
+    "kind": "manual"
+  },
+  "blocks": [
+    {
+      "kind": "step",
+      "id": "plan",
+      "title": "Plan the work",
+      "run": {
+        "kind": "agent",
+        "role": "planner",
+        "prompt": "Plan",
+        "budget": {
+          "usd": 0.5
+        }
+      },
+      "out": [
+        "kind",
+        "tasks",
+        "version"
+      ]
+    },
+    {
+      "kind": "branch",
+      "id": "triage",
+      "title": "Triage",
+      "on": "plan.kind",
+      "cases": {
+        "fix": [
+          {
+            "kind": "step",
+            "id": "fix",
+            "title": "Patch the bug",
+            "run": {
+              "kind": "agent",
+              "role": "builder",
+              "prompt": "Patch the bug",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          }
+        ],
+        "feature": [
+          {
+            "kind": "step",
+            "id": "build",
+            "title": "Build the feature",
+            "run": {
+              "kind": "agent",
+              "role": "builder",
+              "prompt": "Build the feature",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          },
+          {
+            "kind": "step",
+            "id": "smoke",
+            "title": "Smoke test",
+            "run": {
+              "kind": "command",
+              "command": "npm test"
+            },
+            "out": [
+              "ok"
+            ]
+          }
+        ]
+      },
+      "else": [
+        {
+          "kind": "step",
+          "id": "ask",
+          "title": "Ask the owner",
+          "run": {
+            "kind": "person",
+            "who": "owner",
+            "ask": "What is this?"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "parallel",
+      "id": "lint",
+      "title": "Lint everything",
+      "join": "all",
+      "branches": [
+        [
+          {
+            "kind": "step",
+            "id": "lint-ts",
+            "title": "Lint TypeScript",
+            "run": {
+              "kind": "command",
+              "command": "oxlint"
+            },
+            "out": [
+              "ok"
+            ]
+          }
+        ],
+        [
+          {
+            "kind": "step",
+            "id": "lint-css",
+            "title": "Lint CSS",
+            "run": {
+              "kind": "command",
+              "command": "stylelint ."
+            },
+            "out": [
+              "ok"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "kind": "parallel",
+      "id": "sources",
+      "title": "Search for prior art",
+      "join": "any",
+      "branches": [
+        [
+          {
+            "kind": "step",
+            "id": "docs",
+            "title": "Search the docs",
+            "run": {
+              "kind": "command",
+              "command": "rg docs"
+            },
+            "out": [
+              "ok"
+            ]
+          }
+        ],
+        [
+          {
+            "kind": "step",
+            "id": "web",
+            "title": "Search the web",
+            "run": {
+              "kind": "command",
+              "command": "search"
+            },
+            "out": [
+              "ok"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "kind": "parallel",
+      "id": "race",
+      "title": "Race three approaches",
+      "join": "first",
+      "branches": [
+        [
+          {
+            "kind": "step",
+            "id": "fast",
+            "title": "Quick fix",
+            "run": {
+              "kind": "agent",
+              "role": "builder",
+              "prompt": "Quick fix",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          }
+        ],
+        [
+          {
+            "kind": "step",
+            "id": "slow",
+            "title": "Careful fix",
+            "run": {
+              "kind": "agent",
+              "role": "builder",
+              "prompt": "Careful fix",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          }
+        ],
+        [
+          {
+            "kind": "step",
+            "id": "slower",
+            "title": "Rewrite",
+            "run": {
+              "kind": "agent",
+              "role": "builder",
+              "prompt": "Rewrite",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "kind": "parallel",
+      "id": "designs",
+      "title": "Draft three designs",
+      "join": {
+        "best": {
+          "kind": "check",
+          "ref": "candidate.score",
+          "op": ">=",
+          "value": 0.7,
+          "label": "highest score"
+        }
+      },
+      "branches": [
+        [
+          {
+            "kind": "step",
+            "id": "d1",
+            "title": "Design A",
+            "run": {
+              "kind": "agent",
+              "role": "designer",
+              "prompt": "Design A",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          }
+        ],
+        [
+          {
+            "kind": "step",
+            "id": "d2",
+            "title": "Design B",
+            "run": {
+              "kind": "agent",
+              "role": "designer",
+              "prompt": "Design B",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          }
+        ],
+        [
+          {
+            "kind": "step",
+            "id": "d3",
+            "title": "Design C",
+            "run": {
+              "kind": "agent",
+              "role": "designer",
+              "prompt": "Design C",
+              "budget": {
+                "usd": 0.5
+              }
+            },
+            "out": [
+              "result"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "kind": "map",
+      "id": "tasks",
+      "title": "Each task",
+      "over": "plan.tasks",
+      "as": "task",
+      "max": 6,
+      "concurrency": 2,
+      "join": "all",
+      "body": [
+        {
+          "kind": "step",
+          "id": "implement",
+          "title": "Implement it",
+          "run": {
+            "kind": "agent",
+            "role": "builder",
+            "prompt": "Implement it",
+            "budget": {
+              "usd": 0.5
+            }
+          },
+          "out": [
+            "result"
+          ]
+        },
+        {
+          "kind": "step",
+          "id": "verify",
+          "title": "Verify it",
+          "run": {
+            "kind": "command",
+            "command": "npm test"
+          },
+          "out": [
+            "ok"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "call",
+      "id": "release",
+      "title": "Release",
+      "routine": ".gw/routines/release.ts",
+      "with": {
+        "version": "plan.version"
+      }
+    }
+  ]
+}

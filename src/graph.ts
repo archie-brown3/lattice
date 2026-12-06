@@ -1,49 +1,99 @@
-import type { Block, Loop, Routine } from './core/model.ts'
+import type { Block, Loop, MapBlock, Routine } from './core/model.ts'
 
 // Turns a routine (a tree of blocks) into what the canvas draws. Order inside a
 // block is the edge, so edges are derived, never stored. Each loop gets an exit
-// node as its last child: the conditions it is judged against.
+// node as its last child: the conditions it is judged against. A parallel and a
+// map end in a join node, the rule that settles their candidates. A branch fans
+// out into its cases and they merge again: it has no frame.
 
-export type GraphNode = { id: string; parent?: string; kind: 'trigger' | 'block' | 'exit'; block?: Block; loop?: Loop }
+export type GraphNode = { id: string; parent?: string; kind: 'trigger' | 'block' | 'exit' | 'join'; block?: Block; loop?: Loop }
 export type GraphEdge = { source: string; target: string; label?: string }
-export type Graph = { loops: Loop[]; nodes: GraphNode[]; edges: GraphEdge[]; order: string[]; parentOf: Record<string, string | undefined> }
+export type Graph = { loops: Loop[]; maps: MapBlock[]; nodes: GraphNode[]; edges: GraphEdge[]; order: string[]; parentOf: Record<string, string | undefined> }
 
 export const exitId = (loopId: string) => `${loopId}:exit`
+export const joinId = (id: string) => `${id}:join`
+
+/** Where a call node's child run opens: inside the project when the page is in one, else by run id. */
+export function callHref(search: string, run: string): string {
+  const project = new URLSearchParams(search).get('project')
+  return project ? `?project=${encodeURIComponent(project)}&view=runs&run=${encodeURIComponent(run)}` : `?run=${encodeURIComponent(run)}`
+}
 
 export function toGraph(r: Routine): Graph {
   const loops: Loop[] = []
+  const maps: MapBlock[] = []
   const nodes: GraphNode[] = [{ id: 'trigger', kind: 'trigger' }]
   const edges: GraphEdge[] = []
   const order: string[] = ['trigger']
   const parentOf: Record<string, string | undefined> = {}
 
+  const edge = (source: string, target: string, label?: string) => {
+    if (!edges.some((e) => e.source === source && e.target === target)) edges.push({ source, target, label })
+  }
   // The label on an edge is what the target reads from the source, if anything.
   const label = (source: string, target?: Block) => {
-    const ref = target?.kind === 'step' ? target.in?.find((r) => r.split('.')[0] === source) : undefined
+    const id = source.replace(/:join$/, '')
+    const ref = target?.kind === 'step' ? target.in?.find((r) => r.split('.')[0] === id) : undefined
     return ref?.split('.').slice(1).join('.') || undefined
   }
+  const node = (id: string, n: Omit<GraphNode, 'id'>) => { order.push(id); nodes.push({ id, ...n }) }
 
-  const seq = (blocks: Block[], parent: string | undefined, entry?: string) => {
+  /** Lays the blocks out after the `entry` ids and returns the ids the next block follows. `first` labels the edges into the first block. */
+  const seq = (blocks: Block[], parent: string | undefined, entry: string[] = [], first?: string): string[] => {
     let prev = entry
-    for (const b of blocks) {
-      order.push(b.id)
+    blocks.forEach((b, i) => {
       parentOf[b.id] = parent
-      if (b.kind === 'loop') {
+      for (const p of prev) edge(p, b.id, i === 0 && first ? first : label(p, b))
+      prev = block(b, parent)
+    })
+    return prev
+  }
+
+  /** Draws one block and returns its tails. */
+  const block = (b: Block, parent: string | undefined): string[] => {
+    switch (b.kind) {
+      case 'loop': {
         loops.push(b)
-        seq(b.body, b.id)
+        order.push(b.id)
+        const tails = seq(b.body, b.id)
         const exit = exitId(b.id)
-        order.push(exit)
         parentOf[exit] = b.id
-        nodes.push({ id: exit, parent: b.id, kind: 'exit', loop: b })
-        const last = b.body.at(-1)
-        if (last) edges.push({ source: last.id, target: exit })
-      } else {
-        nodes.push({ id: b.id, parent, kind: 'block', block: b })
+        node(exit, { parent: b.id, kind: 'exit', loop: b })
+        for (const t of tails) edge(t, exit)
+        return [b.id]
       }
-      if (prev) edges.push({ source: prev, target: b.id, label: label(prev, b) })
-      prev = b.id
+      case 'map': {
+        maps.push(b)
+        order.push(b.id)
+        const tails = seq(b.body, b.id)
+        parentOf[joinId(b.id)] = b.id
+        node(joinId(b.id), { parent: b.id, kind: 'join', block: b })
+        for (const t of tails) edge(t, joinId(b.id))
+        return [b.id]
+      }
+      case 'parallel': {
+        node(b.id, { parent, kind: 'block', block: b })
+        parentOf[joinId(b.id)] = parent
+        node(joinId(b.id), { parent, kind: 'join', block: b })
+        for (const br of b.branches) for (const t of seq(br, parent, [b.id])) edge(t, joinId(b.id))
+        if (b.branches.some((br) => br.length === 0)) edge(b.id, joinId(b.id))
+        return [joinId(b.id)]
+      }
+      case 'branch': {
+        node(b.id, { parent, kind: 'block', block: b })
+        const tails = new Set<string>()
+        const cases = Object.entries(b.cases)
+        for (const [key, blocks] of b.else ? [...cases, ['else', b.else] as const] : cases) for (const t of seq(blocks, parent, [b.id], key)) tails.add(t)
+        // Nothing to do on a path (an empty case, no else, or a condition without its pass or fail case): the branch itself carries on.
+        const skips = b.else ? false : typeof b.on === 'string' || !(Object.hasOwn(b.cases, 'pass') && Object.hasOwn(b.cases, 'fail'))
+        if (skips) tails.add(b.id)
+        return [...tails]
+      }
+      default:
+        node(b.id, { parent, kind: 'block', block: b })
+        return [b.id]
     }
   }
-  seq(r.blocks, undefined, 'trigger')
-  return { loops, nodes, edges, order, parentOf }
+  seq(r.blocks, undefined, ['trigger'])
+  return { loops, maps, nodes, edges, order, parentOf }
 }
