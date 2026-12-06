@@ -8,20 +8,22 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { leaves, resolve } from '../core/conditions.ts'
 import type { AgentRun, Answer, Citation, Condition, Escalation, Loop, Result, Routine, Source, Step } from '../core/model.ts'
-import type { Attempt, Executor } from '../core/run.ts'
+import { run, type Attempt, type Executor } from '../core/run.ts'
 import { walk } from '../core/walk.ts'
 import type { Host, SessionOutcome, SessionSpec } from './host-claude.ts'
 import { snapshotRoles, type RoleKit } from './role-kit.ts'
-import type { RunFolder } from './run-folder.ts'
+import { createRun, type RunFolder } from './run-folder.ts'
 
 export type ExecutorDeps = {
   repo: string; run: RunFolder; routine: Routine
   host: Host // the real host (claude or agy), or a fake in tests
   ask: (question: string) => Promise<boolean>
-  answer?: (q: { at: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
+  answer?: (q: { at: string; key?: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
   home?: string
   harness?: 'claude' | 'agy'
   judgeUsd: number
+  calls?: Record<string, Routine> // every routine reachable by call, keyed by path.normalize(call.routine); Task F loads it
+  kits?: Record<string, RoleKit> // given: reuse these role kits instead of snapshotting (child runs)
 }
 
 export const DEFAULT_CONTEXT_TOKENS = 20_000 // default, review
@@ -67,6 +69,8 @@ export function referencedRoles(r: Routine): string[] {
     if (block.kind === 'step' && block.run.kind === 'agent') roles.add(block.run.role)
     if (block.kind === 'loop') fromCond(block.until)
     if (block.kind === 'gate') fromCond(block.pass)
+    if (block.kind === 'branch' && typeof block.on !== 'string') fromCond(block.on)
+    if ((block.kind === 'parallel' || block.kind === 'map') && typeof block.join === 'object') fromCond(block.join.best)
   }
   return [...roles]
 }
@@ -110,15 +114,17 @@ export function createExecutor(d: ExecutorDeps): Executor {
   const answer = d.answer ?? (async () => undefined)
   const harness = d.harness ?? 'claude'
   // Snapshot every referenced role (with its skills and hooks) once at run start.
-  const kits = snapshotRoles({ repo: d.repo, home, runDir: d.run.dir, roles: referencedRoles(d.routine) })
+  const callees = d.calls ?? {}
+  const kits = d.kits ?? snapshotRoles({ repo: d.repo, home, runDir: d.run.dir, roles: [d.routine, ...Object.values(callees)].flatMap(referencedRoles) })
+  if (Object.keys(callees).length > 0) writeFileSync(path.join(d.run.dir, 'calls.json'), JSON.stringify(callees, null, 2))
 
   const attempts = new Map<string, number>() // per step, across the whole run
-  const sessions = new Map<string, string>() // a step's latest session id
+  const sessions = new Map<string, string>() // a step's latest session id, per map item (`${key}${step}`)
   let judges = 0
 
-  const command = (cmd: string) => new Promise<{ code: number; output: string }>((done) => {
+  const command = (cmd: string, signal?: AbortSignal) => new Promise<{ code: number; output: string }>((done) => {
     // `2>&1` makes the shell interleave stdout and stderr in the order they were written.
-    exec(`(${cmd}) 2>&1`, { cwd: d.repo, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+    exec(`(${cmd}) 2>&1`, { cwd: d.repo, maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
       const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0
       done({ code, output: stdout })
     })
@@ -128,6 +134,8 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const hashes: Record<string, string> = {}
     const routineFile = path.join(d.run.dir, 'routine.json')
     if (existsSync(routineFile)) hashes['routine.json'] = sha256(routineFile)
+    const callsFile = path.join(d.run.dir, 'calls.json')
+    if (existsSync(callsFile)) hashes['calls.json'] = sha256(callsFile)
     walkFiles(path.join(d.run.dir, 'roles'), 'roles', hashes)
     for (const pattern of l.pin ?? []) {
       const matches = globSync(pattern, { cwd: d.repo }).sort()
@@ -162,19 +170,20 @@ export function createExecutor(d: ExecutorDeps): Executor {
     if (!kit) throw fail(`role "${a.role}" was not snapshotted`)
 
     const settings = a.settings ?? 'isolated'
-    const { text, sources, cut } = await assemble(kit, a, s, ctx.outputs, dir, settings)
+    const { text, sources, cut } = await assemble(kit, a, s, ctx.outputs, dir, settings, ctx.signal)
     const instructionsFile = path.join(dir, 'instructions.md')
     writeFileSync(instructionsFile, text)
 
-    const prior = a.session === 'resume' ? sessions.get(s.id) : undefined // a falsy id means no earlier session: start fresh
+    const sessionKey = `${ctx.key ?? ''}${s.id}`
+    const prior = a.session === 'resume' ? sessions.get(sessionKey) : undefined // a falsy id means no earlier session: start fresh
     const spec: SessionSpec = {
       cwd: d.repo, prompt: promptFor(a, s, ctx.outputs), instructionsFile, settings,
       pluginDir: settings === 'isolated' ? kit.pluginDir : undefined,
       hooks: settings === 'isolated' && Object.keys(kit.hooksJson).length > 0 ? kit.hooksJson : undefined,
-      model: a.model, effort: a.effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'),
+      model: a.model, effort: a.effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'), signal: ctx.signal,
     }
     const out = prior ? await d.host.resume(prior, spec) : await d.host.start(spec)
-    if (out.session) sessions.set(s.id, out.session)
+    if (out.session) sessions.set(sessionKey, out.session)
     spent = out.usd
 
     const unexpected: string[] = []
@@ -185,7 +194,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     }
 
     const baseManifest = {
-      step: s.id, attempt: n, session: out.session, resumed: Boolean(prior), settings, harness,
+      step: s.id, item: ctx.key || undefined, attempt: n, session: out.session, resumed: Boolean(prior), settings, harness,
       role: kit.name, pluginDir: spec.pluginDir, skills: kit.skills, hooks: kit.hooks,
       hookEvents: out.hooks ?? [], unexpected,
       instructionsFile: rel('instructions.md'), sources, cut,
@@ -209,13 +218,13 @@ export function createExecutor(d: ExecutorDeps): Executor {
     return { output: result.outputs ?? {}, usd: out.usd, attempt }
   }
 
-  async function assemble(kit: RoleKit, a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs'], dir: string, settings: 'isolated' | 'inherit') {
+  async function assemble(kit: RoleKit, a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs'], dir: string, settings: 'isolated' | 'inherit', signal?: AbortSignal) {
     const parts: { name: string; text: string }[] = [{ name: `role ${kit.name}`, text: kit.rules }]
     if (d.routine.global?.instructions) parts.push({ name: 'global instructions', text: d.routine.global.instructions })
     // Injects the repo's CLAUDE.md/AGENTS.md under isolated. ponytail: Claude Code now loads them natively too (no safe mode),
     // so claude sessions see them twice; drop this once the agy host is checked for native AGENTS.md loading.
     const gathered = [...(settings === 'isolated' ? repoDocs(d.repo) : []), ...(d.routine.global?.context?.sources ?? []), ...(a.context?.sources ?? [])]
-    for (const src of gathered) parts.push({ name: describeSource(src), text: await read(src, outputs) })
+    for (const src of gathered) parts.push({ name: describeSource(src), text: await read(src, outputs, signal) })
 
     const cap = (a.context?.maxTokens ?? d.routine.global?.context?.maxTokens ?? DEFAULT_CONTEXT_TOKENS) * CHARS_PER_TOKEN
     let room = cap
@@ -234,13 +243,13 @@ export function createExecutor(d: ExecutorDeps): Executor {
     return { text: body + contract, sources: gathered.map(describeSource), cut }
   }
 
-  async function read(src: Source, outputs: Parameters<Executor['step']>[1]['outputs']): Promise<string> {
+  async function read(src: Source, outputs: Parameters<Executor['step']>[1]['outputs'], signal?: AbortSignal): Promise<string> {
     if (src.kind === 'file') return existsSync(path.resolve(d.repo, src.path)) ? readFileSync(path.resolve(d.repo, src.path), 'utf8') : `(missing file ${src.path})`
     if (src.kind === 'output') return JSON.stringify(resolve(src.ref, outputs) ?? null, null, 2)
-    return (await command(src.command)).output
+    return (await command(src.command, signal)).output
   }
 
-  async function judge(cond: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>) {
+  async function judge(cond: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>, signal?: AbortSignal) {
     const n = ++judges
     const dir = path.join(d.run.dir, 'judges', String(n))
     mkdirSync(dir, { recursive: true })
@@ -276,7 +285,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       hooks: cond.role && kits[cond.role] && Object.keys(kits[cond.role].hooksJson).length > 0 ? kits[cond.role].hooksJson : undefined,
       addDirs, readonly: { deny },
       budget: { usd: d.judgeUsd }, jsonSchema: JUDGE_SCHEMA, tools: JUDGE_TOOLS,
-      transcript: path.join(dir, 'transcript.jsonl'),
+      transcript: path.join(dir, 'transcript.jsonl'), signal,
     })
 
     const raw = verdictOf(out)
@@ -296,10 +305,19 @@ export function createExecutor(d: ExecutorDeps): Executor {
     pin,
     escalate: async (e) => ('person' in e.to ? answer(e) : undefined),
     approve: (who) => d.ask(`${who}, do you approve?`),
+    async call(c, ctx) {
+      const callee = callees[path.normalize(c.routine)]
+      if (!callee) throw new Error(`call ${c.id}: routine ${c.routine} was not loaded`)
+      const child = createRun(path.dirname(d.run.dir), callee)
+      writeFileSync(path.join(child.dir, 'parent.json'), JSON.stringify({ run: d.run.id, at: c.id }))
+      ctx.started(child.id)
+      const res = await run(callee, createExecutor({ ...d, run: child, routine: callee, kits }), child.append, { inputs: ctx.inputs, signal: ctx.signal })
+      return { run: child.id, state: res.state, outputs: res.outputs, usd: res.usd }
+    },
     async step(s, ctx) {
       switch (s.run.kind) {
         case 'agent': return agent(s, s.run, ctx)
-        case 'command': return { output: await command(s.run.command) }
+        case 'command': return { output: await command(s.run.command, ctx.signal) }
         case 'human': return { output: { approved: await d.ask(`${s.run.who}: ${s.run.ask}`) } }
       }
     },

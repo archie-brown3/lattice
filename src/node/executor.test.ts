@@ -8,7 +8,8 @@ import { run, type RunEvent } from '../core/run.ts'
 import { evaluate, iterations, judge } from '../core/conditions.ts'
 import { createRun } from './run-folder.ts'
 import type { SessionOutcome, SessionSpec } from './host-claude.ts'
-import { createExecutor, DEFAULT_CONTEXT_TOKENS } from './executor.ts'
+import { createExecutor, DEFAULT_CONTEXT_TOKENS, referencedRoles } from './executor.ts'
+import type { Call as CallBlock } from '../core/model.ts'
 
 type Call = { kind: 'start' | 'resume'; id?: string; spec: SessionSpec }
 /** What the scripted host does for one session: the result.json to write (raw text or an object) and the outcome. */
@@ -24,6 +25,7 @@ function setup(opts: {
   judgeUsd?: number
   answer?: (q: { at: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
   beforeCreate?: (repo: string) => void
+  calls?: Record<string, Routine>
 } = {}) {
   const repo = mkdtempSync(path.join(tmpdir(), 'gw-exec-'))
   const home = mkdtempSync(path.join(tmpdir(), 'gw-home-'))
@@ -63,7 +65,7 @@ function setup(opts: {
     }
   }
   const host = { start: (spec: SessionSpec) => play('start', spec), resume: (id: string, spec: SessionSpec) => play('resume', spec, id) }
-  const exec = createExecutor({ repo, home, run: folder, routine, host, ask: async () => true, answer: opts.answer ?? (async () => undefined), judgeUsd: opts.judgeUsd ?? 0.2 })
+  const exec = createExecutor({ repo, home, run: folder, routine, host, ask: async () => true, answer: opts.answer ?? (async () => undefined), judgeUsd: opts.judgeUsd ?? 0.2, calls: opts.calls })
   const events: RunEvent[] = []
   const go = () => run(routine, exec, (e) => { events.push(e); folder.append(e) })
   const read = (...p: string[]) => readFileSync(path.join(folder.dir, ...p), 'utf8')
@@ -429,4 +431,110 @@ test('a citation whose quote is not in the file is rejected', async () => {
   assert.deepEqual(r.citations, [])
   const m = JSON.parse(t.read('judges', '1', 'manifest.json'))
   assert.equal(m.rejected.length, 1)
+})
+
+// ── Phase 6 Task E: items, cancellation and child runs ────────────
+
+test('concurrent items of one step get their own result path and session', async () => {
+  const t = setup({ agent: { session: 'resume' } })
+  const ctx = (key: string) => ({ iteration: 0, outputs: {}, key })
+  await Promise.all([t.exec.step(t.work, ctx('m[0]/')), t.exec.step(t.work, ctx('m[1]/'))])
+  assert.notEqual(t.read('work', '1', 'instructions.md'), t.read('work', '2', 'instructions.md'))
+  assert.ok(t.read('work', '1', 'instructions.md').includes(path.join('work', '1', 'result.json')))
+  assert.ok(t.read('work', '2', 'instructions.md').includes(path.join('work', '2', 'result.json')))
+  assert.equal(JSON.parse(t.read('work', '1', 'manifest.json')).item, 'm[0]/')
+  await t.exec.step(t.work, ctx('m[0]/'))
+  await t.exec.step(t.work, ctx('m[1]/'))
+  assert.deepEqual(t.calls.slice(2).map((c) => [c.kind, c.id]), [['resume', 'S1'], ['resume', 'S2']])
+})
+
+test('a cancelled session throws cancelled, keeps its spend and was given the signal', async () => {
+  const t = setup({ script: () => ({ outcome: { ended: 'cancelled', error: 'cancelled', usd: 0.3 } }) })
+  const signal = new AbortController().signal
+  await assert.rejects(t.exec.step(t.work, { iteration: 0, outputs: {}, signal }), (e: Error & { usd?: number }) => {
+    assert.match(e.message, /step work attempt 1: cancelled/)
+    assert.equal(e.usd, 0.3)
+    return true
+  })
+  assert.equal(t.calls[0].spec.signal, signal)
+})
+
+test('an aborted command step stops its process', async () => {
+  const t = setup()
+  const ctrl = new AbortController()
+  setTimeout(() => ctrl.abort(), 100)
+  const began = Date.now()
+  const step: Step = { kind: 'step', id: 'slow', run: { kind: 'command', command: 'sleep 5' } }
+  await t.exec.step(step, { iteration: 0, outputs: {}, signal: ctrl.signal })
+  assert.ok(Date.now() - began < 2000, `took ${Date.now() - began} ms`)
+})
+
+const callee = (): Routine => ({
+  name: 'child', trigger: { kind: 'manual' }, inputs: ['topic'],
+  blocks: [{ kind: 'step', id: 'work', in: ['topic'], out: ['line'], run: { kind: 'agent', role: 'work', prompt: 'write a line' } }],
+})
+const CALLEE = '.gw/routines/child.json'
+const callBlock: CallBlock = { kind: 'call', id: 'c', routine: CALLEE, with: { topic: 'pick.topic' } }
+
+test('a call runs the callee as a child run linked to its parent', async () => {
+  const t = setup({ calls: { [CALLEE]: callee() }, script: () => ({ result: ok({ line: 'hi' }) }) })
+  let started = ''
+  const res = await t.exec.call!(callBlock, { inputs: { topic: 'x' }, started: (id) => { started = id } })
+  assert.equal(res.state, 'done')
+  assert.deepEqual(res.outputs.work, { line: 'hi' })
+  assert.equal(res.run, started)
+  assert.notEqual(res.run, t.folder.id)
+  const dir = path.join(path.dirname(t.folder.dir), res.run)
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'routine.json'), 'utf8')), callee())
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'parent.json'), 'utf8')), { run: t.folder.id, at: 'c' })
+  const log = readFileSync(path.join(dir, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).event)
+  assert.equal(log.at(-1).type, 'end')
+  assert.match(t.calls[0].spec.prompt, /"topic": "x"/)
+})
+
+test('a child run reuses the parent role kits', async () => {
+  const t = setup({ calls: { [CALLEE]: callee() }, script: () => ({ result: ok({ line: 'hi' }) }) })
+  writeFileSync(path.join(t.repo, '.gw/roles/work.md'), 'MUTATED-MID-RUN\n')
+  const res = await t.exec.call!(callBlock, { inputs: { topic: 'x' }, started: () => {} })
+  const text = readFileSync(path.join(path.dirname(t.folder.dir), res.run, 'work', '1', 'instructions.md'), 'utf8')
+  assert.ok(text.includes('ROLE-RULES'))
+  assert.ok(!text.includes('MUTATED-MID-RUN'))
+})
+
+test('calls are snapshotted and pinned, and callee roles are snapshotted too', async () => {
+  const other = callee()
+  ;(other.blocks[0] as Step).run = { kind: 'agent', role: 'helper' }
+  const t = setup({
+    calls: { [CALLEE]: other },
+    beforeCreate: (repo) => writeFileSync(path.join(repo, '.gw/roles/helper.md'), '---\nname: helper\n---\nHELP\n'),
+  })
+  assert.deepEqual(JSON.parse(t.read('calls.json')), { [CALLEE]: other })
+  assert.ok(existsSync(path.join(t.folder.dir, 'roles', 'helper')))
+  const keys = await t.exec.pin({ kind: 'loop', id: 'l', body: [], until: iterations(1), limits: { iterations: 1 } })
+  assert.ok('calls.json' in keys)
+})
+
+test('a call to a routine that was not loaded fails with a named reason', async () => {
+  const t = setup()
+  await assert.rejects(t.exec.call!(callBlock, { inputs: {}, started: () => {} }), /call c: routine \.gw\/routines\/child\.json was not loaded/)
+})
+
+test('referencedRoles reads judge roles on branch.on and best joins', () => {
+  const judgeOf = (role: string): Condition => ({ kind: 'judge', role, criteria: ['c'], inspects: ['files'] })
+  const r: Routine = {
+    name: 'r', trigger: { kind: 'manual' },
+    blocks: [
+      { kind: 'branch', id: 'b', on: judgeOf('j1'), cases: {} },
+      { kind: 'parallel', id: 'p', branches: [], join: { best: judgeOf('j2') } },
+      { kind: 'map', id: 'm', over: 'x', as: 'i', max: 1, body: [], join: { best: judgeOf('j3') } },
+    ],
+  }
+  assert.deepEqual(referencedRoles(r).sort(), ['j1', 'j2', 'j3'])
+})
+
+test('an escalation question carries the map item that asked', async () => {
+  const asked: unknown[] = []
+  const t = setup({ answer: async (q) => { asked.push(q); return undefined } })
+  await t.exec.escalate({ at: 'g', key: 'm[1]/', reason: 'why', to: { person: 'sam' } })
+  assert.equal((asked[0] as { key?: string }).key, 'm[1]/')
 })
