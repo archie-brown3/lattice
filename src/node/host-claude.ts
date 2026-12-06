@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { finished } from 'node:stream/promises'
 import { createInterface } from 'node:readline'
+import { homedir } from 'node:os'
+import path from 'node:path'
 import type { AgentRun, Budget } from '../core/model.ts'
 
 export type SessionSpec = {
@@ -52,12 +54,14 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   } else {
     args.push('--dangerously-skip-permissions')
   }
-  // isolated: the user's full Claude Code setup (CLAUDE.md, plugins, hooks, MCP) plus the role's skills via --plugin-dir.
-  // ponytail: no isolation for v1 (Archie, 2026-12-06); safe mode and per-part switches are on the guardrails backlog.
+  // isolated: the user's plugins, hooks and MCP plus the role's skills via --plugin-dir, but not the personal
+  // ~/.claude/CLAUDE.md, whose rules are written for interactive sessions. inherit: the user's setup as is.
+  // ponytail: one exclusion for v1 (Archie, 2026-12-06); per-part switches are on the guardrails backlog.
   if (spec.settings === 'isolated' && spec.pluginDir) args.push('--plugin-dir', spec.pluginDir)
   const settingsObj: Record<string, unknown> = {}
   if (spec.hooks && Object.keys(spec.hooks).length > 0) settingsObj.hooks = spec.hooks
   if (spec.readonly?.deny.length) settingsObj.permissions = { deny: spec.readonly.deny }
+  if (spec.settings === 'isolated') settingsObj.claudeMdExcludes = [path.join(homedir(), '.claude', 'CLAUDE.md')]
   if (Object.keys(settingsObj).length > 0) args.push('--settings', JSON.stringify(settingsObj))
   for (const dir of spec.addDirs ?? []) args.push('--add-dir', dir)
   const b = spec.budget ?? {}

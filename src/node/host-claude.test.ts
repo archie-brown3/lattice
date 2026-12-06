@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { start, resume, type SessionSpec } from './host-claude.ts'
 
 const fake = new URL('./fixtures/fake-claude.mjs', import.meta.url).pathname
+const keepOut = { claudeMdExcludes: [join(homedir(), '.claude', 'CLAUDE.md')] }
 
 function setup(scenario: string, over: Partial<SessionSpec> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'gw-host-'))
@@ -61,7 +62,7 @@ test('start passes the full flag set', async () => {
   assert.deepEqual(a, {
     '-p': 'do the work', '--output-format': 'stream-json', '--verbose': true, '--include-hook-events': true,
     '--append-system-prompt-file': spec.instructionsFile, '--dangerously-skip-permissions': true,
-    '--plugin-dir': '/tmp/plug',
+    '--plugin-dir': '/tmp/plug', '--settings': JSON.stringify(keepOut),
     '--session-id': a['--session-id'],
     '--model': 'haiku', '--effort': 'low', '--max-turns': '3', '--max-budget-usd': '0.1',
     '--json-schema': JSON.stringify(schema), '--tools': 'Read,Grep',
@@ -94,6 +95,7 @@ test('inherit passes none of the isolation flags', async () => {
   const a = inh.argv()
   assert.ok(!a.includes('--safe-mode'))
   assert.ok(!a.includes('--plugin-dir'))
+  assert.ok(!a.includes('--settings')) // the personal CLAUDE.md loads
 })
 
 test('hooks and deny rules share one settings JSON', async () => {
@@ -102,7 +104,7 @@ test('hooks and deny rules share one settings JSON', async () => {
   await start(spec)
   const raw = pairs(argv())['--settings']
   assert.equal(typeof raw, 'string')
-  assert.deepEqual(JSON.parse(raw as string), { hooks, permissions: { deny: ['Read(./x/**)'] } })
+  assert.deepEqual(JSON.parse(raw as string), { hooks, permissions: { deny: ['Read(./x/**)'] }, ...keepOut })
 })
 
 test('hook events are always requested and reported', async () => {

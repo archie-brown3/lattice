@@ -44,7 +44,7 @@ export type AgentRun = {
   /** Next attempt: fresh with a handoff (default) or resume the session. */
   session?: 'fresh' | 'resume'
   budget?: Budget
-  /** 'isolated' (default) adds the role's skills and hooks to the user's full Claude Code setup; 'inherit' adds nothing. Real isolation is on the guardrails backlog. */
+  /** 'isolated' (default): the user's plugins, hooks and MCP plus the role's skills and hooks, without the personal ~/.claude/CLAUDE.md. 'inherit': the user's setup as is. Real isolation is on the guardrails backlog. */
   settings?: 'isolated' | 'inherit'
   /** Read-only agents report; their work is never "claimed". */
   readonly?: boolean
