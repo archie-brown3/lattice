@@ -26,6 +26,8 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 /* React Flow inlines pointer-events: none on nodes that are neither draggable nor selectable;
    steps and loop headers hold buttons and fields, so they opt back in. */
 .react-flow__node-step, .react-flow__node-exit, .loop-head { pointer-events: all !important; }
+/* The node an outside panel (the inspector) is showing. */
+.react-flow__node[data-selected] > * { outline: 1px solid var(--accent); outline-offset: 0; }
 .react-flow__handle { opacity: 0; pointer-events: none; }
 .loading .react-flow__node, .loading .react-flow__edge { opacity: 0; transition: none; }
 

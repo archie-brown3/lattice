@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fresh, reduce } from './demo.ts'
-import { parseLog, toActions, type LogLine } from './live.ts'
+import { follow, legacyBase, parseLog, toActions, type LogLine } from './live.ts'
 
 const at = '2026-12-06T10:00:00.000Z'
 const attempt = { n: 2, session: 's1', usd: 0.42, dir: 'work/2', ended: at }
@@ -64,4 +64,20 @@ test('a paused exit leaves the loop paused, not failed, and end finishes the run
   assert.equal(live.states.fix, 'paused')
   assert.equal(live.exits.fix.state, 'paused')
   assert.equal(live.finished, 'paused')
+})
+
+test('follow polls the given base', async () => {
+  const urls: string[] = []
+  const real = globalThis.fetch
+  globalThis.fetch = (async (u: string) => { urls.push(String(u)); return new Response('') }) as typeof fetch
+  try {
+    const stop = follow('/api/projects/p/runs/r/', () => {})
+    await new Promise((r) => setTimeout(r, 20))
+    stop()
+  } finally { globalThis.fetch = real }
+  assert.equal(urls[0], '/api/projects/p/runs/r/log.jsonl')
+})
+
+test('legacyBase is the run folder served by the dev server', () => {
+  assert.equal(legacyBase('a b'), '/.gw/runs/a%20b/')
 })
