@@ -52,6 +52,14 @@ design document is not a request to build.
   - acceptance checks
   - "stop and report if the spec is ambiguous or contradicts the code"
   - "no paid or live LLM calls without the Lead's go-ahead"
+  - the skills to load first, by name, and a request to report which ones it loaded. Defaults:
+    - plans: `superpowers:writing-plans`, `ponytail`, `brain`, `codebase-design`
+    - core and `src/node` code: `mattpocock-skills:tdd`, `codebase-design`,
+      `superpowers:verification-before-completion`
+    - parallel slices: add `superpowers:using-git-worktrees`
+    - canvas UI: add `ui-craft`, and verify with a headless screenshot
+    - reviewers: `superpowers:requesting-code-review`, `ponytail-review`
+    - new terms: `domain-modeling`
 - **Write scopes never overlap.** Everyone works in the main checkout. Use a worktree
   (`git worktree add -b <name> ~/dev/worktrees/graph-wizard-prototype/<name> main`) only when two
   agents must touch the same files.
