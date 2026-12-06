@@ -114,10 +114,10 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .feedback { margin: 0; font-size: 12px; color: var(--accent); }
 .outcome { margin: 0; font-size: 12px; color: var(--t2); }
 .loop[data-outcome='done'] { border-color: rgb(166 221 91 / 0.35); }
-.loop[data-outcome='limit'], .loop[data-outcome='failed'], .loop[data-flagged] { border-color: #ff6b6b; }
 .loop[data-outcome='paused'] { border-color: var(--wait); }
-.pin-alert { padding-left: 22px; font: 11.5px var(--mono); color: #ff6b6b; }
-.pin-missing { padding-left: 22px; font: 11.5px var(--mono); color: var(--accent); }
+.loop[data-outcome='limit'], .loop[data-outcome='failed'], .loop[data-flagged] { border-color: #ff6b6b; }
+.pin-alert { font: 11.5px var(--mono); color: #ff6b6b; }
+.pin-missing { font: 11.5px var(--mono); color: var(--accent); }
 
 /* Busy bar: pixels light up in a wave while a step runs */
 .pixels.busy span { animation: pulse 1.4s ease-in-out infinite; background: var(--s3); }

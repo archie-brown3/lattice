@@ -205,13 +205,7 @@ export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
           <span className="loop-label">{data.round}</span>
           {data.pinned && <span className="loop-label">{data.pinned.files} pinned</span>}
         </div>
-        {!compact && pinChanged && (
-          <div className="pin-alert">Pinned changed: {data.pinned!.changed.join(', ')}</div>
-        )}
-        {!compact && (data.pinned?.missing.length ?? 0) > 0 && (
-          <div className="pin-missing">Unmatched pin: {data.pinned!.missing.join(', ')}</div>
-        )}
-        {!compact && data.meters.length > 0 && (
+        {!compact && (data.meters.length > 0 || pinChanged || (data.pinned?.missing.length ?? 0) > 0) && (
           <div className="loop-sub">
             {data.meters.map((m) => (
               <span className="meter" key={m.label}>
@@ -219,6 +213,8 @@ export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
                 <PixelBar fill={m.fill} />
               </span>
             ))}
+            {pinChanged && <span className="pin-alert">Pinned changed: {data.pinned!.changed.join(', ')}</span>}
+            {(data.pinned?.missing.length ?? 0) > 0 && <span className="pin-missing">Unmatched pin: {data.pinned!.missing.join(', ')}</span>}
           </div>
         )}
       </header>
