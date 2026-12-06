@@ -19,6 +19,7 @@ export type SessionSpec = {
   addDirs?: string[] // --add-dir
   readonly?: { deny: string[] } // judges: no --dangerously-skip-permissions; deny rules in --settings
   transcript: string; bin?: string // bin defaults to 'claude'
+  signal?: AbortSignal // abort kills the process and the session ends 'cancelled'
 }
 export type Loaded = {
   model: string; tools: string[]; mcp_servers: { name: string; status: string }[]
@@ -28,7 +29,7 @@ export type HookEvent = { name: string; event: string; outcome: string }
 export type SessionOutcome = {
   /** The id the inner harness reported; '' when it died before saying one. */
   session: string
-  ended: 'success' | 'max_turns' | 'max_budget' | 'timeout' | 'error'
+  ended: 'success' | 'max_turns' | 'max_budget' | 'timeout' | 'cancelled' | 'error'
   usd: number; turns: number; loaded?: Loaded; hooks?: HookEvent[]; structured?: unknown; error?: string
 }
 export type Host = { start: (spec: SessionSpec) => Promise<SessionOutcome>; resume: (id: string, spec: SessionSpec) => Promise<SessionOutcome> }
@@ -73,10 +74,12 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   if (spec.jsonSchema) args.push('--json-schema', JSON.stringify(spec.jsonSchema))
   if (spec.tools) args.push('--tools', spec.tools.join(','))
 
+  if (spec.signal?.aborted) return Promise.resolve({ session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
   return new Promise((done) => {
     const out: SessionOutcome = { session: '', ended: 'error', usd: 0, turns: 0, hooks: [] }
     let seenResult = false
     let timedOut = false
+    let cancelled = false
     let failed: string | undefined // a failure on our side: spawn or transcript
     let stderr = ''
 
@@ -110,12 +113,17 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     const timer = spec.budget?.minutes === undefined ? undefined
       : setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, spec.budget.minutes * 60_000)
 
+    const onAbort = () => { cancelled = true; child.kill('SIGTERM') }
+    spec.signal?.addEventListener('abort', onAbort, { once: true })
+
     // A spawn failure (ENOENT: claude is not installed) arrives here, never as a throw.
-    child.on('error', (e) => { clearTimeout(timer); done({ ...out, ended: 'error', error: e.message }) })
+    child.on('error', (e) => { clearTimeout(timer); spec.signal?.removeEventListener('abort', onAbort); done({ ...out, ended: 'error', error: e.message }) })
     child.on('close', async (code) => {
       clearTimeout(timer)
+      spec.signal?.removeEventListener('abort', onAbort)
       await finished(transcript).catch(() => {})
       if (failed) done({ ...out, ended: 'error', error: failed })
+      else if (cancelled) done({ ...out, ended: 'cancelled', error: 'cancelled' })
       else if (timedOut) done({ ...out, ended: 'timeout', error: `hit its ${spec.budget?.minutes} minute budget` })
       else if (!seenResult) done({ ...out, error: stderr.trim() || `claude exited with code ${code} and no result` })
       else done(out)

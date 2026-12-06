@@ -35,10 +35,12 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   if (spec.effort) args.push('--effort', spec.effort)
   if (spec.jsonSchema) args.push('--json-schema', JSON.stringify(spec.jsonSchema))
 
+  if (spec.signal?.aborted) return Promise.resolve({ session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
   return new Promise((done) => {
     const out: SessionOutcome = { session: '', ended: 'error', usd: 0, turns: 0, hooks: [] }
     let seenResult = false
     let timedOut = false
+    let cancelled = false
     let failed: string | undefined
     let stderr = ''
 
@@ -76,11 +78,16 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     const timer = spec.budget?.minutes === undefined ? undefined
       : setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, spec.budget.minutes * 60_000)
 
-    child.on('error', (e) => { clearTimeout(timer); done({ ...out, ended: 'error', error: e.message }) })
+    const onAbort = () => { cancelled = true; child.kill('SIGTERM') }
+    spec.signal?.addEventListener('abort', onAbort, { once: true })
+
+    child.on('error', (e) => { clearTimeout(timer); spec.signal?.removeEventListener('abort', onAbort); done({ ...out, ended: 'error', error: e.message }) })
     child.on('close', async (code) => {
       clearTimeout(timer)
+      spec.signal?.removeEventListener('abort', onAbort)
       await finished(transcript).catch(() => {})
       if (failed) done({ ...out, ended: 'error', error: failed })
+      else if (cancelled) done({ ...out, ended: 'cancelled', error: 'cancelled' })
       else if (timedOut) done({ ...out, ended: 'timeout', error: `hit its ${spec.budget?.minutes} minute budget` })
       else if (!seenResult) done({ ...out, error: stderr.trim() || `agy exited with code ${code} and no result` })
       else done(out)

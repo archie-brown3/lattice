@@ -85,3 +85,20 @@ test('agy error, crash, missing binary and timeout return error/timeout outcomes
   const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
+
+test('an abort kills the session and it ends cancelled', async () => {
+  const { spec } = setup('sleep')
+  const ac = new AbortController()
+  setTimeout(() => ac.abort(), 100)
+  const t0 = Date.now()
+  const out = await start({ ...spec, signal: ac.signal })
+  assert.equal(out.ended, 'cancelled')
+  assert.equal(out.error, 'cancelled')
+  assert.ok(Date.now() - t0 < 2000)
+})
+
+test('an aborted signal never spawns', async () => {
+  const { spec } = setup('success', { bin: '/nonexistent-bin' })
+  const out = await start({ ...spec, signal: AbortSignal.abort() })
+  assert.deepEqual(out, { session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
+})
