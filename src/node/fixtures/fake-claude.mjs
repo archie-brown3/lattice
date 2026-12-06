@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+// A stand-in for `claude -p --output-format stream-json`. Writes its argv to $FAKE_ARGV,
+// and its pid to $FAKE_PID when set, then plays $FAKE_SCENARIO: success, max_turns, max_budget, sleep, crash or not_logged_in.
+import { writeFileSync } from 'node:fs'
+
+const argv = process.argv.slice(2)
+if (process.env.FAKE_ARGV) writeFileSync(process.env.FAKE_ARGV, JSON.stringify(argv))
+if (process.env.FAKE_PID) writeFileSync(process.env.FAKE_PID, String(process.pid))
+
+const flag = (name) => {
+  const i = argv.indexOf(name)
+  return i === -1 ? undefined : argv[i + 1]
+}
+const session = flag('--session-id') ?? flag('--resume') ?? '00000000-0000-4000-8000-000000000000'
+const line = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+const result = (subtype, extra = {}) =>
+  line({ type: 'result', subtype, is_error: subtype !== 'success', session_id: session,
+         total_cost_usd: 0.0123, num_turns: 2, ...extra })
+
+const scenario = process.env.FAKE_SCENARIO ?? 'success'
+if (scenario === 'crash') {
+  process.stderr.write('fake-claude: boom\n')
+  process.exit(1)
+}
+
+line({ type: 'system', subtype: 'init', session_id: session, cwd: process.cwd(),
+       model: 'claude-fake-1', tools: ['Read', 'Write', 'Bash'],
+       mcp_servers: [{ name: 'fake', status: 'connected' }], skills: ['tdd'],
+       plugins: [{ name: 'fake-plugin', path: '/fake' }],
+       claude_code_version: '2.1.337', permissionMode: 'bypassPermissions' })
+line({ type: 'assistant', session_id: session,
+       message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'working' }] } })
+
+if (scenario === 'success') {
+  result('success', flag('--json-schema') ? { structured_output: { score: 0.9, reason: 'ok' } } : { result: 'done' })
+} else if (scenario === 'max_turns') {
+  result('error_max_turns')
+} else if (scenario === 'max_budget') {
+  result('error_max_budget_usd')
+} else if (scenario === 'not_logged_in') {
+  // What Claude Code prints when it has no login: a success subtype flagged as an error.
+  line({ type: 'result', subtype: 'success', is_error: true, session_id: session,
+         total_cost_usd: 0, num_turns: 1, result: 'Not logged in · Please run /login' })
+} else if (scenario === 'sleep') {
+  setTimeout(() => result('success'), 60_000)
+}
