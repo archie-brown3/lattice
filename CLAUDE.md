@@ -1,6 +1,6 @@
 # Graph Wizard
 
-An outer harness: routines of agent sessions built from seven blocks, run headless through Claude Code, watched on a canvas.
+An outer harness: routines of agent sessions built from seven blocks, run headless through inner harnesses (Claude Code, `agy` CLI), and managed and watched in a progressive-disclosure workspace app (simple enough for non-technical teams on the surface, full engineering controls on drill-in and CLI).
 
 ## Where the truth lives
 
@@ -20,10 +20,18 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 ## Repo shape
 
 - `src/core/`: pure. Model, validator, conditions, walk, runner. Everything outside the process reaches it through the `Executor` type in `run.ts`, the one seam; tests drive it with a fake.
-- `src/node/`: the I/O shell (CLI `gw`, executor, Claude Code host, run folder). Phase 1 creates it.
-- `src/*.tsx`, `src/graph.ts`, `src/layout.ts`: the canvas. It only reads a run's files.
-- `.gw/runs/<id>/` in a target repo is the run's database; `log.jsonl` has one writer, the runner.
+- `src/node/`: the I/O shell (CLI `gw`, executor, headless hosts `host-claude.ts` and `host-agy.ts`, role snapshot, run folder).
+- `src/*.tsx`, `src/graph.ts`, `src/layout.ts`: the app/canvas UI. Talks only to run files / the thin local HTTP JSON contract (no direct disk coupling, so a future cloud/VPS daemon can implement the same API).
+- `<project>/.gw/` (any folder, git optional) holds `routines/` (`.json` for CLI/UI-editable routines, `.ts` also runnable), `roles/` and `runs/<id>/`; `log.jsonl` has one writer, the runner. `~/.config/gw/projects.json` indexes registered projects.
 - `.agents/skills/lead/`: the Lead role for multi-agent work in Herdr.
+
+## Current build order (agreed 2026-12-06)
+
+1. **Phase 2 (Guardrails) + lean `agy` CLI host** (`--harness claude|agy` runtime switch; no `harness` field in `model.ts` yet).
+2. **CLI editing (`gw new/show/add/wrap/set/rm` on plain JSON) + App Shell MVP** (Projects sidebar, Routines Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar backed by `gw`).
+3. **Phase 6 (Remaining blocks: `branch`, `map`, `call`, joins)** landing directly into the app and CLI.
+4. **In-app visual editing** on top of the shared pure `edit` engine.
+5. **Deferred:** Phase 3 (Memory / `--resume`), Phase 4 (Orchestration), Phase 5 (Self-improvement / proposals), and a persistent daemon for cloud/VPS execution (respected via the HTTP API boundary).
 
 ## Gotchas
 

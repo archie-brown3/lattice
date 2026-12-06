@@ -4,9 +4,17 @@ An outer harness: users compose loops of agent sessions from a small set of bloc
 
 ## Routines
 
+**Project**:
+Any local folder (git optional) registered with Graph Wizard, holding its own `.gw/` directory (`routines/`, `roles/`, `runs/`). Listed in `~/.config/gw/projects.json`; starter templates and shared roles copy in from `~/.config/gw/`.
+_Avoid_: repo (when a non-technical folder works too), workspace (reserve for Herdr)
+
 **Routine**:
-A loop design: a nested tree of blocks, stored as a file, that Graph Wizard runs.
+A loop design: a nested tree of blocks, stored as a file (`.json` for CLI- and UI-editable routines; `.ts` also runnable), that Graph Wizard runs.
 _Avoid_: workflow, pipeline, graph (for the stored design)
+
+**Edit**:
+One validated change to a routine file, made through the CLI, the in-app NL prompt bar or the canvas: add, wrap, set or remove. Refuses new validator errors unless forced, and applies from the next run.
+_Avoid_: patch, mutation, change (too general)
 
 **Block**:
 One unit of a routine: a step, loop, gate, branch, parallel, map or call. Order inside a block is the edge between its children.
