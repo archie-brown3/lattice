@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo the Lead dispatches each task to an agent in Herdr. Agents never commit: the Lead reviews each task and commits it.
 
-**Status: Approved (2026-12-06), scheduled after CLI editing + App Shell MVP.** All five open questions were answered by Archie on 2026-12-06. Before dispatch, the Lead reconciles **Depends on phase 2 and later** (D1 to D12) against `main`. Written 2026-12-06 against `e53db5d`.
+**Status: Approved (2026-12-06), scheduled after CLI editing + App Shell MVP.** All five open questions were answered by Archie on 2026-12-06. **Reconciled against `main` at `ba2653e`** (D1 to D14; see **Open questions for the Lead** before dispatching B, D and F). Written 2026-12-06 against `e53db5d`.
 
 **Goal:** run the three blocks and three joins that the validator now rejects as "arrives in phase 6", as minimum viable versions Archie can build on:
 - **`branch`** routes on a verdict or a value.
@@ -38,22 +38,24 @@ Also read:
 
 ## Depends on phase 2 and later
 
-Phase 6 is planned against `main` at `e53db5d` and against the **approved** phase 2 plan. Phases 3 and 4 are being planned by others. The Lead reconciles each row before dispatch.
+Reconciled against `main` at `ba2653e`, taking into account in-flight Phase 7 Tasks C–D (`tryEdit`, `edit-file.ts`, `projectOf`, `gw new/show/add/wrap/set/rm`) and App Shell Tasks B–C and E–F (`api.ts`, `--inbox`, `pid`, `SIGTERM`, `gw ui`, `launch.ts`, `src/shell/*`) that land before Phase 6 starts.
 
-| # | Interface phase 6 relies on | Source | Used by | What to reconcile |
+| # | Interface | Landed at `ba2653e` | Used by | Action |
 |---|---|---|---|---|
-| D1 | `Executor` in `run.ts` gains `pin(l)` and `escalate(e)`, and `step` may return `escalate` | Phase 2 Task A | A, E | Phase 6 adds the optional `call` and the `key` and `signal` step-context fields to that same type. It is additive |
-| D2 | `Effects.judge(c, seen) → { score, reason, citations }` (it receives the whole condition) | Phase 2 Task A | A | Task A reads `score` from it to fill `Verdict.score` |
-| D3 | `Verdict` gains `inspects?` and `citations?`. A judge with no citation fails | Phase 2 Task A | A | Phase 6 adds `score?` alongside. A `best` judge that cites nothing fails, so its candidate is never eligible |
-| D4 | The signals, exit states, `end` state and `RunResult.state` gain `'paused'` | Phase 2 Task A | A | Joins treat `'paused'` like `'waiting'`: it wins over the join rule (decision 7) |
-| D5 | Validator `not-yet` rejects `to: { routine }` "(phase 6)" | Phase 2 Task A | B | Phase 6 keeps rejecting it and rewords it to "arrives when a routine needs it" (open question 3) |
-| D6 | `createExecutor` snapshots roles once (`snapshotRoles`), `readRole` is gone, and `pin(l)` hashes `routine.json` and `roles/` | Phase 2 Tasks C, E | E | A child run's executor **reuses the parent's role kits** (`ExecutorDeps.kits?`) rather than snapshotting mid-run. `pin` also hashes `calls.json` |
-| D7 | `SessionSpec` gains `pluginDir`, `hooks`, `addDirs` and `readonly`. Isolation is `--safe-mode` | Phase 2 Task B | C | Phase 6 adds `signal` and `ended: 'cancelled'`. Neither touches the flags |
-| D8 | `gw.ts` gains `answer`, `EXIT.paused = 4`, and `role-missing` in `validate` | Phase 2 Task F | F | Phase 6 moves routine loading into `routines.ts` and adds callee loading. A child run's escalation uses the same `answer` |
-| D9 | `Live` and `reduce` in `src/demo.ts` gain pins, escalations and `paused` | Phase 2 Task D | A, D | Phase 6 adds routes, items, joins, calls and `cancelled` to the same reducer |
-| D10 | `run(…, prior?)` and `gw run --resume` replay the log | Phase 3 (being planned) | A | Phase 6 adds `run(r, exec, emit, opts?: { inputs?, signal? })`. **Recommend that phase 3 puts `prior` in the same `opts` object.** Replaying a run stopped mid-map needs the `item` keys this plan adds to `step` events, and handoffs must be keyed per item (`<key><step>`), like sessions in Task E |
-| D11 | Orchestrator workers are declared steps "(or a `map` body)" (ADR 0001) | Phase 4 (being planned) | B | If phase 4 lets `workers` name steps inside a map body, it must use the item key from Task E to address one item's session. Phase 6 adds no rule for it |
-| D12 | The canvas reads the run's files only, and runs live in this repo's `.gw/runs/` (phase 1, decision 8) | Phase 1 | D, E | Child runs are created in the same `.gw/runs/`, so `?run=<child>` works unchanged |
+| D1 | `Executor` in `src/core/run.ts`: `pin(l)`, `escalate(e)`, and `step` returning `{ output?, usd?, attempt?, escalate? }` | **Matches.** `EndState` is also exported as a named type | A, E | none; Task A adds optional `call` and `ctx.key?` / `ctx.signal?` additively |
+| D2 | `Effects.judge(c, seen) → { score, reason, citations, usd? }` in `src/core/conditions.ts` (receives the whole condition; `run.ts` counts `usd?`) | **Matches** | A | none; Task A reads `score` in `conditions.ts` to fill `Verdict.score` |
+| D3 | `Verdict` in `src/core/model.ts` has `inspects?` and `citations?`; a judge with no citation fails | **Matches** | A | none; Task A adds `score?: number` alongside (a `best` judge with no citation still fails and is ineligible) |
+| D4 | `Signal`, `EndState` (`exit.state`, `end.state`, `RunResult.state`) and `RunState` include `'paused'` | **Matches** | A | none; joins treat `'paused'` like `'waiting'` (decision 7), and `'cancelled'` joins `RunState` and internal `Signal` only |
+| D5 | `validate(r)` in `src/core/validate.ts`: `not-yet` rejects `to: { routine }` as phase 6; `noApp` rejects `inspects: ['app']`; `shapeIssues(r)` from `src/core/shape.ts` runs first | **Differs:** `validate` now runs `shapeIssues` first (`fe72c6f`), where `FIELDS.routine` lacks `'inputs'` and `shape.ts` does not check `r.inputs`, string `branch.on`, `map.over`/`as`, `join` (`{ best }`), or `call.with`; `noApp` only checks `loop.until` and `gate.pass`; `core.test.ts` (and `tryEdit` in `edit.test.ts` from Phase 7 Task C) assert `not-yet` / `phase 6` on `branch`, `map`, `call`, `join: 'any'` and `to: { routine }` | B | Task B also updates `shape.ts` + `shape.test.ts`, runs `noApp` on condition `branch.on` and `{ best }` joins, rewords `to: { routine }`, and updates the superseded `not-yet` assertions in `core.test.ts` and `edit.test.ts` |
+| D6 | `createExecutor(ExecutorDeps)` in `src/node/executor.ts`: `snapshotRoles` in `role-kit.ts`, `referencedRoles(r)`, `assemble(..., dir, ...)`, and `pin(l)` hashing `routine.json` and `roles/` | **Differs:** (1) `assemble` **already** takes `dir` and writes `path.join(dir, 'result.json')`, so only `sessions` is still keyed by `s.id` alone; (2) `ExecutorDeps` gained `harness?: 'claude' \| 'agy'` (preserved via `{ ...d }`); (3) `referencedRoles(r)` misses judge roles on `branch.on` and `{ best }` joins, and `createExecutor` only snapshots `d.routine`, not callees in `d.calls` | E | Task E keys `sessions` per item, threads `ctx.signal` to `assemble`/`read`/`command`, extends `referencedRoles` to `branch.on` and `{ best }`, snapshots roles across `[d.routine, ...Object.values(d.calls ?? {})]` when `d.kits` is omitted, and hashes `calls.json` in `pin` |
+| D7 | `SessionSpec`, `SessionOutcome` and `Host` in `src/node/host-claude.ts`, plus `src/node/host-agy.ts` | **Differs:** `--safe-mode` was dropped for v1 (`aa7c10e`, `59a15b3`), and `src/node/host-agy.ts` (`39d133c`) now implements the same `Host` contract (`fake-agy.mjs` already has a `sleep` scenario) | C | Task C adds `signal?: AbortSignal` and `ended: 'cancelled'` to **both** `host-claude.ts` and `host-agy.ts` (+ tests); neither touches isolation flags |
+| D8 | `src/node/gw.ts`: `load(file)`, `roleIssues(repo, r)`, `EXIT.paused = 4`, `terminal()`, `--harness claude\|agy`; plus in-flight Phase 7 Task D (`projectOf`, `new/show/add/wrap/set/rm`) and App Shell Task C (`--inbox`, `pid`, `SIGTERM`, `gw ui`) | **Differs:** `load(file)` now reads **both** `.json` (`JSON.parse`) and `.ts` (`import()`) per ADR 0002; Phase 7 Task D switches `repo` from `process.cwd()` to `projectOf(file)` and adds `show`/edit commands; App Shell Task C adds `--inbox`, `pid`, `SIGTERM` and `gw ui`; `roleIssues` only checks `routine`, not callees | F | Task F moves the `.json` + `.ts` `load` to `routines.ts` as `loadRoutine`, passes `projectOf(file)` to `loadCalls`, and checks `roleIssues` across callees as well as `routine` (see Open questions 2 and 4) |
+| D9 | `Live` and `reduce` in `src/demo.ts` (pins, escalations, `paused`, `end`) and `toActions` in `src/live.ts` | **Matches** (`live.ts` now takes `base: string` with `legacyBase(runId)`, leaving `toActions` and `reduce` unchanged) | A, D | none; Task A adds stub `reduce` cases and Task D replaces them |
+| D10 | `run(…, prior?)` and `gw run --resume` replay the log | **Deferred** (`CLAUDE.md` build order item 5; `run` in `src/core/run.ts` takes 3 arguments today) | A | Task A adds `opts?: { inputs?, signal? }`; Phase 3 will add `prior` to the same `opts` object later |
+| D11 | Orchestrator `workers` declared in the routine "(or a `map` body)" (ADR 0001) | **Deferred** (`CLAUDE.md` build order item 5; `validate.ts` still rejects `workers` and `channels` as phase 4) | B | none; Phase 6 adds no rule for it |
+| D12 | Canvas component and run URLs (`src/canvas.tsx`, `src/App.tsx`, `src/live.ts`, and App Shell Tasks E–F) | **Differs:** `Canvas`, `describeBlock`, `summary` and layout moved out of `src/App.tsx` into **`src/canvas.tsx`** (`ba2653e`); projects live in any `<project>/.gw/runs/` (ADR 0002); App Shell Task E mounts `<Shell />` at `/`, moves the demo to `?demo`, and views runs at `?project=<p>&view=runs&run=<id>` | A, D, E | Task D modifies `src/canvas.tsx` instead of `src/App.tsx`; demo checks use `?demo` once App Shell Task E lands; see Open question 1 on `call` node links in the App Shell |
+| D13 | `src/core/edit.ts` (`Place`, `Edit`, `apply`; plus in-flight `tryEdit` and `src/node/edit-file.ts`) and Phase 7 Task D CLI commands | **New since the draft** (`a568ee3`). `apply` searches `map.body` and `branch.cases`/`else`, and `add --in <map>` works, **but** `Place` has no `case?: string` (`add --in <branch>` refuses) and `set` blocks `cases`/`else`. Phase 7's status line deferred `Place.case` to Phase 6 | B, F | see Open question 2 (`Place.case`, `gw add --case`, and `gw show` formatting for `branch` and `map`) |
+| D14 | `src/api-types.ts` and `src/node/projects.ts` (`readRoutine`, `listRoutines`, `listRuns`), plus in-flight `src/node/api.ts` | **New since the draft** (`a695d27`). `readRoutine` calls `validate`, `roleIssues` and `ceiling(r, JUDGE_USD)` without `loadCalls`, so App Shell Design view shows no ceiling and misses `call-*` issues on routines with `call`; `listRuns` lists child runs alongside parent runs | F | `ceiling`'s optional `calls?` keeps `projects.ts` compiling; see Open question 3 on wiring `loadCalls` into `projects.ts` and child-run `pid`/listing |
 
 ## Global Constraints
 
@@ -105,9 +107,9 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 | File | Task | Responsibility |
 |---|---|---|
 | `src/core/model.ts`, `walk.ts`, `run.ts`, `conditions.ts`, `core.test.ts`; compatibility edits in `src/demo.ts` and `src/nodes.tsx` | A | The scope; branch, map, call and the four joins in the runner; `Verdict.score`; new events |
-| `src/core/validate.ts`, `ceiling.ts`, `ceiling.test.ts`, plus a new `validate.test.ts` | B | Lift `not-yet`; rules for the new blocks; the cost ceiling over branch, map, joins and calls |
-| `src/node/host-claude.ts` (+ test), `src/node/fixtures/fake-claude.mjs` | C | `SessionSpec.signal`: an abort kills the session, which ends `cancelled` |
-| `src/graph.ts`, `src/layout.ts`, `src/nodes.tsx`, `src/App.tsx`, `src/demo.ts` (`Live`, `reduce`), `src/live.test.ts`, `src/node/fixtures/blocks-run/` | D | The canvas draws branch, parallel, map, call and joins, live |
+| `src/core/validate.ts`, `shape.ts`, `shape.test.ts`, `ceiling.ts`, `ceiling.test.ts`, `core.test.ts`, `edit.test.ts`, plus a new `validate.test.ts` | B | Lift `not-yet`; shape checks and rules for the new blocks and `Routine.inputs`; the cost ceiling over branch, map, joins and calls |
+| `src/node/host-claude.ts` (+ test), `src/node/host-agy.ts` (+ test), `src/node/fixtures/fake-claude.mjs` | C | `SessionSpec.signal`: an abort kills the session in both hosts, which ends `cancelled` |
+| `src/graph.ts`, `src/layout.ts`, `src/nodes.tsx`, `src/canvas.tsx`, `src/demo.ts` (`Live`, `reduce`), `src/live.test.ts`, `src/node/fixtures/blocks-run/` | D | The canvas draws branch, parallel, map, call and joins, live |
 | `src/node/executor.ts` (+ test) | E | Item-keyed sessions, a race-free result path, cancellation, the `call` effect with child runs, `calls.json` |
 | `src/node/routines.ts` (+ test), `src/node/gw.ts` (+ test), `src/node/fixtures/blocks-*.ts`, `.gw/routines/blocks-*.ts`, `README.md` | F | Loading and checking callees, the ceiling with callees, `validate --json` reporting the ceiling, the README |
 
@@ -244,7 +246,7 @@ _Avoid_: worker (reserve for orchestrated steps), fork
   ```
 - [ ] **Step 2: Run `npm test`.** Expected: the new tests fail, and every existing test still passes.
 - [ ] **Step 3: Implement** in `model.ts`, `walk.ts`, `run.ts` and `conditions.ts`. Make the compatibility edits listed under Files.
-- [ ] **Step 4: Verify.** `npm test`, `npm run lint` and `npm run build` exit 0. `npm run dev` still animates the demo, checked by an isolated-browser screenshot.
+- [ ] **Step 4: Verify.** `npm test`, `npm run lint` and `npm run build` exit 0. `npm run dev` still animates the demo (`?demo` once App Shell Task E lands, or `/` before it), checked by an isolated-browser screenshot.
 - [ ] **Step 5: Report to the Lead,** including the proposed `CONTEXT.md` entries. The Lead commits.
 
 ### Task B: The validator and the cost ceiling cover the new blocks (worktree)
@@ -252,20 +254,22 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 **Skills:** mattpocock-skills:tdd, superpowers:using-git-worktrees, codebase-design, superpowers:verification-before-completion, ponytail
 
 **Files:**
-- Modify: `src/core/validate.ts`, `src/core/ceiling.ts`, `src/core/ceiling.test.ts`.
+- Modify: `src/core/validate.ts`, `src/core/shape.ts`, `src/core/shape.test.ts`, `src/core/ceiling.ts`, `src/core/ceiling.test.ts`, `src/core/core.test.ts` (and `src/core/edit.test.ts`: update the `not-yet` / `phase 6` assertions superseded by lifting `branch`, `map`, `call`, `join` and rewording `to: { routine }`).
 - Create: `src/core/validate.test.ts`, for the new rules only. The existing validator tests stay in `core.test.ts`.
-- No compatibility edits: `ceiling`'s new parameter is optional, so `gw.ts` compiles unchanged.
+- No compatibility edits outside tests: `ceiling`'s new parameter is optional, so `gw.ts` and `projects.ts` compile unchanged.
 
 **Interfaces:**
-- Consumes: Task A's `walk.children`, `Routine.inputs` and `Join`.
+- Consumes: Task A's `walk.children`, `Routine.inputs` and `Join`; `shapeIssues` and `FIELDS` in `src/core/shape.ts` (D5).
 - Produces:
   ```ts
   export function ceiling(r: Routine, judgeUsd: number, calls?: Record<string, Routine>): { usd: number | null; unbounded: string[] }
   // calls is keyed by path.normalize(call.routine); Task F supplies it
+  // shape.ts: FIELDS.routine gains 'inputs'; required shapes added for r.inputs, branch.on, map.over/as, join ({ best }) and call.with
   ```
 
 **Validator:**
-- **Lift `not-yet`** for branch, map, call and every join. Keep `to: { routine }` rejected, reworded to "escalating to a routine arrives when a routine needs it" (D5, open question 3).
+- **Shape (`shape.ts`):** add `'inputs'` to `FIELDS.routine`, and require `r.inputs` (when present) to be `string[]`, `branch.on` to be a condition or string, `map.over` and `map.as` to be strings, `join` (when present on `parallel` or `map`) to be `'all' | 'any' | 'first'` or `{ best: Condition }`, and `call.with` (when present) to be an object of strings, so `validate` never crashes on malformed JSON.
+- **Lift `not-yet`** for branch, map, call and every join. Keep `to: { routine }` rejected, reworded to "escalating to a routine arrives when a routine needs it" (D5, open question 3). Also check `noApp` (`inspects: ['app']`) on condition `branch.on` and `{ best }` joins, alongside `loop.until` and `gate.pass`.
 - **Known refs:**
   - `Routine.inputs` names count as defined before every block.
   - Inside a map body, the map's `as` counts as defined.
@@ -328,12 +332,12 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 **Skills:** mattpocock-skills:tdd, superpowers:using-git-worktrees, superpowers:verification-before-completion, ponytail
 
 **Files:**
-- Modify: `src/node/host-claude.ts`, `src/node/host-claude.test.ts`.
-- Modify `src/node/fixtures/fake-claude.mjs` only if the existing `sleep` scenario can't be used.
+- Modify: `src/node/host-claude.ts`, `src/node/host-claude.test.ts`, `src/node/host-agy.ts`, `src/node/host-agy.test.ts`.
+- Modify `src/node/fixtures/fake-claude.mjs` or `fake-agy.mjs` only if their existing `sleep` scenarios can't be used.
 - No compatibility edits: the executor maps any ended value other than `success` to its error text.
 
 **Interfaces:**
-- Consumes: P6 and D7 (`SessionSpec`, `SessionOutcome`).
+- Consumes: D7 (`SessionSpec`, `SessionOutcome` and `Host` across `host-claude.ts` and `host-agy.ts`).
 - Produces: `SessionSpec += { signal?: AbortSignal }`, and `SessionOutcome['ended'] += 'cancelled'`.
 
 **Behaviour:**
@@ -346,7 +350,7 @@ _Avoid_: worker (reserve for orchestrated steps), fork
   test('an abort kills the session and it ends cancelled')   // scenario sleep, abort after 100 ms → ended 'cancelled', resolves in < 2 s
   test('an aborted signal never spawns')                      // AbortSignal.abort() → ended 'cancelled'; bin that would throw is never run
   ```
-- [ ] **Step 2: Run `node --test src/node/host-claude.test.ts`.** Expected: it fails.
+- [ ] **Step 2: Run `node --test src/node/host-claude.test.ts src/node/host-agy.test.ts`.** Expected: it fails.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Verify.** `npm test`, `npm run lint` and `npm run build` exit 0.
 - [ ] **Step 5: Report to the Lead** with the worktree path.
@@ -356,11 +360,11 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 **Skills:** superpowers:using-git-worktrees, codebase-design, superpowers:verification-before-completion, ponytail
 
 **Files:**
-- Modify: `src/graph.ts`, `src/layout.ts`, `src/nodes.tsx`, `src/App.tsx`, `src/demo.ts` (`Live` and `reduce`, replacing Task A's stub cases), `src/live.test.ts`.
+- Modify: `src/graph.ts`, `src/layout.ts`, `src/nodes.tsx`, `src/canvas.tsx`, `src/demo.ts` (`Live` and `reduce`, replacing Task A's stub cases), `src/live.test.ts`.
 - Create: `src/node/fixtures/blocks-run/routine.json` and `log.jsonl`, a hand-written run that uses all four blocks and all four joins, for screenshots and tests.
 
 **Interfaces:**
-- Consumes: Task A's `RunEvent` variants, `JoinOutput` and `RunState` `'cancelled'`; P9 (`toActions`, `reduce`, `Live`).
+- Consumes: Task A's `RunEvent` variants, `JoinOutput` and `RunState` `'cancelled'`; D9 and D12 (`Canvas` and `describeBlock` in `src/canvas.tsx`, `toActions` in `src/live.ts`, `reduce` and `Live` in `src/demo.ts`).
 - Produces:
   ```ts
   // graph.ts
@@ -397,7 +401,7 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 - [ ] **Step 4: Verify.** `npm test`, `npm run lint` and `npm run build` exit 0.
   - Copy `src/node/fixtures/blocks-run/` to `.gw/runs/fixture-blocks/`, run `npm run dev`, and take isolated-browser screenshots of `?run=fixture-blocks`, at its end and mid-run with `grow-log.mjs`.
   - The screenshots must show: the cases fanning out and merging; the parallel join with its winner; the map frame with its item count and join; a cancelled candidate; the call link.
-  - The demo without `?run=` is unchanged.
+  - The demo (`?demo` once App Shell Task E lands, or `/` before it) is unchanged.
 - [ ] **Step 5: Report to the Lead** with the screenshots and the worktree path.
 
 ### Task E: Items, cancellation and child runs in the executor
@@ -409,7 +413,7 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 - No compatibility edits: `ExecutorDeps.calls` and `kits` are optional, so `gw.ts` compiles unchanged until Task F.
 
 **Interfaces:**
-- Consumes: Task A's `Executor.call`, `CallOutcome` and step context `key` and `signal`; Task A's `run(…, opts)`; Task C's `SessionSpec.signal`; `createRun` (P5); D6 (`snapshotRoles`, `RoleKit`, `pin`).
+- Consumes: Task A's `Executor.call`, `CallOutcome` and step context `key` and `signal`; Task A's `run(…, opts)`; Task C's `SessionSpec.signal`; `createRun`; D6 (`snapshotRoles`, `RoleKit`, `referencedRoles`, `assemble`, `pin`).
 - Produces:
   ```ts
   ExecutorDeps += {
@@ -421,9 +425,10 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 **Behaviour:**
 - **Items.**
   - Sessions are keyed by `` `${ctx.key ?? ''}${s.id}` ``, so `resume` never crosses items.
-  - `assemble` receives the attempt `dir` and writes `<dir>/result.json` into the contract, instead of reading `attempts.get(s.id)`. Today that read races between concurrent items.
+  - `assemble` already receives the attempt `dir` and writes `<dir>/result.json` into the contract on `main` (D6); thread `ctx.signal` into `assemble` → `read` → `command` as well, and keep the concurrent-item test pinning both result paths and sessions.
   - The manifest gains `item: ctx.key || undefined`.
   - Attempt numbers stay per step across the whole run, so folders never collide.
+- **Roles across callees and new conditions.** `referencedRoles(r)` also collects judge roles from condition `branch.on` and `{ best }` joins; when `d.kits` is omitted, `createExecutor` snapshots roles across `[d.routine, ...Object.values(d.calls ?? {})]` so child runs reusing parent `kits` have every callee role (D6).
 - **Cancellation.**
   - Agent steps pass `ctx.signal` to the host. A `cancelled` outcome throws `step <id> attempt <n>: cancelled`, carrying `usd`.
   - Command steps and command sources pass it to `exec(cmd, { signal })`.
@@ -463,15 +468,15 @@ _Avoid_: worker (reserve for orchestrated steps), fork
 - Modify: `src/node/gw.ts`, whose `load` moves to `routines.ts` (that is its call-site update); `src/node/gw.test.ts`; `README.md`.
 
 **Interfaces:**
-- Consumes: Task B's `ceiling(r, judgeUsd, calls)` and validator; Task E's `ExecutorDeps.calls`; P8 and D8 (`gw.ts`).
+- Consumes: Task B's `ceiling(r, judgeUsd, calls)` and validator; Task E's `ExecutorDeps.calls` and widened `referencedRoles`; D8 (`gw.ts`: `.json` + `.ts` `load`, `roleIssues`, and Phase 7 Task D's `projectOf(file)`).
 - Produces:
   ```ts
-  export function loadRoutine(file: string): Promise<Routine>                 // moved from gw.ts, same errors
+  export function loadRoutine(file: string): Promise<Routine>                 // moved from gw.ts (.json and .ts), same errors
   export function loadCalls(r: Routine, repo: string): Promise<{ calls: Record<string, Routine>; issues: Issue[] }>
   ```
 
 **Behaviour:**
-- **`loadCalls`** walks every `call` block, recursively, through callees.
+- **`loadCalls`** walks every `call` block, recursively, through callees (`repo` is the project folder from `projectOf(file)` in `gw.ts`, never `process.cwd()`).
   - Each callee is loaded from `path.resolve(repo, c.routine)` once, keyed by `path.normalize(c.routine)`.
   - It checks the following, each reported as an `Issue` at the call's id:
 
@@ -481,7 +486,7 @@ _Avoid_: worker (reserve for orchestrated steps), fork
     | `call-cycle` | the path is already on the current call stack (the message lists the chain) |
     | `call-inputs` | a `with` key isn't in the callee's `inputs`, or a callee input has no `with` key |
     | `call-invalid` | the callee's own `validate()` errors, prefixed with its path |
-- **`gw validate`** reports the routine's issues plus `loadCalls` issues, and exits 1 on any error. `--json` prints `{ ok, issues, ceiling }`, where `ceiling` is `ceiling(routine, JUDGE_USD, calls)`, so an agent sees a design's worst case without running it. Plain output prints `Cost ceiling: …` as its last line.
+- **`gw validate`** reports the routine's issues, `loadCalls` issues, and `roleIssues` across `routine` and `Object.values(calls)`, exiting 1 on any error. `--json` prints `{ ok, issues, ceiling }`, where `ceiling` is `ceiling(routine, JUDGE_USD, calls)`, so an agent sees a design's worst case without running it. Plain output prints `Cost ceiling: …` as its last line.
 - **`gw run`** refuses on the same errors, before the cost prompt. It passes `calls` to `ceiling` and to `createExecutor`.
 - **README:** add branch, map, call and the joins to "The model", one short paragraph each, using the same words as the validator messages. Note the `parallel-writers` warning, and that child runs appear as their own `?run=`.
 
@@ -550,3 +555,18 @@ Every agent step uses `model: 'haiku'`, `effort: 'low'` and `budget: { usd: 0.10
 - a `gw` command to list child runs (the `call` event and `parent.json` link them);
 - worktree isolation (open question 2);
 - a dedicated objective or score primitive (the Discussion settled it: map, score, join best by).
+
+## Open questions for the Lead
+
+1. **Child-run link on `call` nodes inside the App Shell (Task D, D12):** Task D sets a call node's link to `?run=<child>`, which hits legacy `/.gw/runs/<child>/` in this repo and fails for any other registered project (or under `gw ui`, which serves `dist/`). Should `Canvas` build `?project=<p>&view=runs&run=<child>` whenever `project` is in `location.search` (falling back to `?run=<child>` on the legacy route)?
+2. **CLI editing for `branch` cases and `gw show` tree output (Tasks B & F, D13):** Phase 7's status line deferred `Place.case?: string` in `src/core/edit.ts` to Phase 6; today `add --in <branch>` refuses and `set` blocks `cases`/`else`, so CLI / prompt-bar agents cannot add blocks into an existing `branch` (and `gw show` in Phase 7 Task D only formats `loop` and `parallel`, not `branch` cases/`else` or `map` bodies). Should Task B add `Place.case` (say how `else` is addressed: `--case else` vs `--else`) and Task F add `--case` + `branch`/`map` formatting in `gw show` (and `loadCalls` in `gw show`)?
+3. **App Shell `readRoutine` and child runs in `listRuns` (`src/node/projects.ts`, D14):**
+   - `readRoutine(project, file)` computes `issues` and `ceiling(r, JUDGE_USD)` without `loadCalls`, so in Design view any routine with `call` shows "No ceiling" and misses `call-*` errors unless Task F wires `loadCalls` into `projects.ts` too.
+   - Child runs share `<project>/.gw/runs/`, so `listRuns` lists them alongside parent runs, and while a child run is active it has no `<child>/pid` file, so `listRuns` marks it `stopped` until `end` is written (copying or writing `process.pid` when the parent has a `pid` fixes the live status). Should Task E/F do both?
+4. **App Shell Stop (`SIGTERM`) on an active child run (`src/node/gw.ts`, D8):** App Shell Task C's `SIGTERM` handler writes `exit`/`end` `'failed'` to the parent log and kills the process group, leaving an in-flight child run's `log.jsonl` without an `end` line (`stopped`). Keep that, or wire `SIGTERM` through `AbortController` into `run(..., { signal })`?
+
+**Lead answers (2026-12-06; default, review):**
+1. Yes. A call node links to `?project=<p>&view=runs&run=<child>` when the URL carries `project`, else `?run=<child>`. Task D.
+2. Yes. Task B adds `Place.case?: string`, where `--case else` addresses the else list (one flag, no `--else`). Task F adds `gw add --case <name>` and makes `gw show` print branch cases (`<indent>  [case <name>]`, `[else]`) and map bodies like loop bodies.
+3. Yes to both, in Task F: `readRoutine` passes `loadCalls` results to `validate` and `ceiling`; a child run writes the parent's pid to `<child>/pid`, and `listRuns` hides runs that have a `parent.json` (the parent's call node links to them).
+4. Wire it through the signal. Task A's `run(…, { signal })` and Task C's session abort already exist for cancellation, so on SIGTERM `gw run --inbox` aborts the controller, the runner ends children `cancelled`, and the handler then writes the parent's stop lines. Task F owns the `gw.ts` change.
