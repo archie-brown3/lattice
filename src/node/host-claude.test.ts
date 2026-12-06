@@ -53,15 +53,15 @@ test('start passes the full flag set', async () => {
   const schema = { type: 'object' }
   const { spec, argv } = setup('success', {
     model: 'haiku', effort: 'low', budget: { turns: 3, usd: 0.1, minutes: 2 },
-    jsonSchema: schema, tools: ['Read', 'Grep'],
+    jsonSchema: schema, tools: ['Read', 'Grep'], pluginDir: '/tmp/plug',
   })
   await start(spec)
   const a = pairs(argv())
   assert.match(String(a['--session-id']), /^[0-9a-f-]{36}$/)
   assert.deepEqual(a, {
-    '-p': 'do the work', '--output-format': 'stream-json', '--verbose': true,
+    '-p': 'do the work', '--output-format': 'stream-json', '--verbose': true, '--include-hook-events': true,
     '--append-system-prompt-file': spec.instructionsFile, '--dangerously-skip-permissions': true,
-    '--setting-sources': 'project,local', '--strict-mcp-config': true,
+    '--safe-mode': true, '--plugin-dir': '/tmp/plug',
     '--session-id': a['--session-id'],
     '--model': 'haiku', '--effort': 'low', '--max-turns': '3', '--max-budget-usd': '0.1',
     '--json-schema': JSON.stringify(schema), '--tools': 'Read,Grep',
@@ -77,15 +77,58 @@ test('resume passes --resume and no --session-id', async () => {
   assert.equal(out.session, 'abc-123')
 })
 
-test('isolated drops user settings, inherit keeps them', async () => {
-  const iso = setup('success')
+test('isolated passes safe mode and the plugin dir', async () => {
+  const iso = setup('success', { pluginDir: '/tmp/role-plugin' })
   await start(iso.spec)
-  assert.equal(pairs(iso.argv())['--setting-sources'], 'project,local')
-  assert.equal(pairs(iso.argv())['--strict-mcp-config'], true)
-  const inh = setup('success', { settings: 'inherit' })
+  const a = iso.argv()
+  assert.ok(a.includes('--safe-mode'))
+  assert.equal(pairs(a)['--plugin-dir'], '/tmp/role-plugin')
+  assert.ok(!a.includes('--setting-sources'))
+  assert.ok(!a.includes('project,local'))
+  assert.ok(!a.includes('--strict-mcp-config'))
+})
+
+test('inherit passes none of the isolation flags', async () => {
+  const inh = setup('success', { settings: 'inherit', pluginDir: '/tmp/role-plugin' })
   await start(inh.spec)
-  assert.ok(!inh.argv().includes('--setting-sources'))
-  assert.ok(!inh.argv().includes('--strict-mcp-config'))
+  const a = inh.argv()
+  assert.ok(!a.includes('--safe-mode'))
+  assert.ok(!a.includes('--plugin-dir'))
+})
+
+test('hooks and deny rules share one settings JSON', async () => {
+  const hooks = { SessionStart: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] }
+  const { spec, argv } = setup('success', { hooks, readonly: { deny: ['Read(./x/**)'] }, tools: ['Read'] })
+  await start(spec)
+  const raw = pairs(argv())['--settings']
+  assert.equal(typeof raw, 'string')
+  assert.deepEqual(JSON.parse(raw as string), { hooks, permissions: { deny: ['Read(./x/**)'] } })
+})
+
+test('hook events are always requested and reported', async () => {
+  const { spec, argv } = setup('hooks')
+  const out = await start(spec)
+  assert.ok(argv().includes('--include-hook-events'))
+  assert.deepEqual(out.hooks, [{ name: 'SessionStart:x', event: 'SessionStart', outcome: 'success' }])
+})
+
+test('a read-only session never skips permissions', async () => {
+  const { spec, argv } = setup('success', { readonly: { deny: ['Read(./.gw/runs/**)'] }, tools: ['Read', 'Grep', 'Glob'] })
+  await start(spec)
+  const a = argv()
+  assert.ok(!a.includes('--dangerously-skip-permissions'))
+  assert.equal(pairs(a)['--permission-mode'], 'dontAsk')
+  const i = a.indexOf('--allowedTools')
+  assert.ok(i !== -1)
+  assert.deepEqual(a.slice(i + 1, i + 4), ['Read', 'Grep', 'Glob'])
+})
+
+test('add dirs are passed', async () => {
+  const { spec, argv } = setup('success', { addDirs: ['/tmp/ev1', '/tmp/ev2'] })
+  await start(spec)
+  const a = argv()
+  const dirs = a.flatMap((v, i) => (v === '--add-dir' ? [a[i + 1]] : []))
+  assert.deepEqual(dirs, ['/tmp/ev1', '/tmp/ev2'])
 })
 
 test('turn and budget caps map to ended', async () => {

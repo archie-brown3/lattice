@@ -12,18 +12,24 @@ export type SessionSpec = {
   cwd: string; prompt: string; instructionsFile: string; settings: 'isolated' | 'inherit'
   model?: string; effort?: AgentRun['effort']; budget?: Budget
   jsonSchema?: object; tools?: string[]
+  pluginDir?: string // --plugin-dir: the role's skills (isolated only)
+  hooks?: object // Claude Code `hooks` object: the role's hooks, merged into --settings
+  addDirs?: string[] // --add-dir
+  readonly?: { deny: string[] } // judges: no --dangerously-skip-permissions; deny rules in --settings
   transcript: string; bin?: string // bin defaults to 'claude'
 }
 export type Loaded = {
   model: string; tools: string[]; mcp_servers: { name: string; status: string }[]
   skills: string[]; plugins: { name: string; path: string }[]; claude_code_version: string; permissionMode: string
 }
+export type HookEvent = { name: string; event: string; outcome: string }
 export type SessionOutcome = {
   /** The id the inner harness reported; '' when it died before saying one. */
   session: string
   ended: 'success' | 'max_turns' | 'max_budget' | 'timeout' | 'error'
-  usd: number; turns: number; loaded?: Loaded; structured?: unknown; error?: string
+  usd: number; turns: number; loaded?: Loaded; hooks?: HookEvent[]; structured?: unknown; error?: string
 }
+export type Host = { start: (spec: SessionSpec) => Promise<SessionOutcome>; resume: (id: string, spec: SessionSpec) => Promise<SessionOutcome> }
 
 export function start(spec: SessionSpec): Promise<SessionOutcome> {
   return session(spec, ['--session-id', randomUUID()])
@@ -38,10 +44,24 @@ const ENDED: Record<string, SessionOutcome['ended']> = {
 }
 
 function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
-  const args = ['-p', spec.prompt, '--output-format', 'stream-json', '--verbose',
-    '--append-system-prompt-file', spec.instructionsFile, '--dangerously-skip-permissions', ...which]
-  // isolated: the repo's own CLAUDE.md and settings load, the user's personal setup does not.
-  if (spec.settings === 'isolated') args.push('--setting-sources', 'project,local', '--strict-mcp-config')
+  const args = ['-p', spec.prompt, '--output-format', 'stream-json', '--verbose', '--include-hook-events',
+    '--append-system-prompt-file', spec.instructionsFile, ...which]
+  if (spec.readonly) {
+    args.push('--permission-mode', 'dontAsk')
+    if (spec.tools?.length) args.push('--allowedTools', ...spec.tools)
+  } else {
+    args.push('--dangerously-skip-permissions')
+  }
+  // isolated: --safe-mode drops every user/repo customization (including CLAUDE.md); role skills enter via --plugin-dir.
+  if (spec.settings === 'isolated') {
+    args.push('--safe-mode')
+    if (spec.pluginDir) args.push('--plugin-dir', spec.pluginDir)
+  }
+  const settingsObj: Record<string, unknown> = {}
+  if (spec.hooks && Object.keys(spec.hooks).length > 0) settingsObj.hooks = spec.hooks
+  if (spec.readonly?.deny.length) settingsObj.permissions = { deny: spec.readonly.deny }
+  if (Object.keys(settingsObj).length > 0) args.push('--settings', JSON.stringify(settingsObj))
+  for (const dir of spec.addDirs ?? []) args.push('--add-dir', dir)
   const b = spec.budget ?? {}
   if (spec.model) args.push('--model', spec.model)
   if (spec.effort) args.push('--effort', spec.effort)
@@ -51,7 +71,7 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   if (spec.tools) args.push('--tools', spec.tools.join(','))
 
   return new Promise((done) => {
-    const out: SessionOutcome = { session: '', ended: 'error', usd: 0, turns: 0 }
+    const out: SessionOutcome = { session: '', ended: 'error', usd: 0, turns: 0, hooks: [] }
     let seenResult = false
     let timedOut = false
     let failed: string | undefined // a failure on our side: spawn or transcript
@@ -69,6 +89,8 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
       if (m.type === 'system' && m.subtype === 'init') {
         const { model, tools, mcp_servers, skills, plugins, claude_code_version, permissionMode } = m
         out.loaded = { model, tools, mcp_servers, skills, plugins, claude_code_version, permissionMode }
+      } else if (m.type === 'system' && m.subtype === 'hook_response') {
+        out.hooks!.push({ name: String(m.hook_name ?? ''), event: String(m.hook_event ?? ''), outcome: String(m.outcome ?? '') })
       } else if (m.type === 'result') {
         seenResult = true
         out.usd = m.total_cost_usd ?? 0

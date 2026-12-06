@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for `claude -p --output-format stream-json`. Writes its argv to $FAKE_ARGV,
-// and its pid to $FAKE_PID when set, then plays $FAKE_SCENARIO: success, max_turns, max_budget, sleep, crash or not_logged_in.
+// and its pid to $FAKE_PID when set, then plays $FAKE_SCENARIO: success, max_turns, max_budget, sleep, crash, not_logged_in or hooks.
 import { writeFileSync } from 'node:fs'
 
 const argv = process.argv.slice(2)
@@ -33,6 +33,10 @@ line({ type: 'assistant', session_id: session,
 
 if (scenario === 'success') {
   result('success', flag('--json-schema') ? { structured_output: { score: 0.9, reason: 'ok' } } : { result: 'done' })
+} else if (scenario === 'hooks') {
+  line({ type: 'system', subtype: 'hook_started', session_id: session, hook_name: 'SessionStart:x', hook_event: 'SessionStart' })
+  line({ type: 'system', subtype: 'hook_response', session_id: session, hook_name: 'SessionStart:x', hook_event: 'SessionStart', stdout: 'hi', stderr: '', exit_code: 0, outcome: 'success' })
+  result('success', { result: 'done' })
 } else if (scenario === 'max_turns') {
   result('error_max_turns')
 } else if (scenario === 'max_budget') {
