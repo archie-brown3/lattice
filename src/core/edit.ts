@@ -6,7 +6,7 @@ import type { Block, Routine } from './model.ts'
 import { validate, type Issue } from './validate.ts'
 
 /** Where a new block goes. At most one of in, after and before; none means the end of the routine's blocks. */
-export type Place = { in?: string; branch?: number; after?: string; before?: string }
+export type Place = { in?: string; branch?: number; case?: string; after?: string; before?: string }
 /** The routine itself, for `set`. Ids must start with a letter or digit, so this can't clash with one. */
 export const ROUTINE = '@routine'
 export type Edit =
@@ -74,18 +74,31 @@ function add(r: Routine, block: Block, at: Place): void {
     const { list, index } = locate(r, at.in)
     const host = list[index]
     if (host.kind === 'parallel') {
+      if (at.case !== undefined) throw new Error(`"${host.id}" is a parallel; --case is only for a branch`)
       const n = at.branch
       if (n === undefined || !Number.isInteger(n) || n < 0 || n > host.branches.length) {
         throw new Error(`"${host.id}" is a parallel: add --branch <0..${host.branches.length}>, where ${host.branches.length} makes a new branch`)
       }
       if (n === host.branches.length) host.branches.push([b])
       else host.branches[n].push(b)
+    } else if (host.kind === 'branch') {
+      const key = at.case
+      if (at.branch !== undefined) throw new Error(`"${host.id}" is a branch; use --case <name>, not --branch`)
+      if (key === undefined) throw new Error(`"${host.id}" is a branch: add --case <name>, or --case else for its else list`)
+      if (key === 'else') (host.else ??= []).push(b)
+      else {
+        if (UNSAFE.includes(key)) throw new Error(`"${key}" is not a case name`)
+        if (!Object.hasOwn(host.cases, key)) host.cases[key] = []
+        host.cases[key].push(b)
+      }
     } else if (at.branch !== undefined) throw new Error(`"${host.id}" is a ${host.kind}; --branch is only for a parallel`)
+    else if (at.case !== undefined) throw new Error(`"${host.id}" is a ${host.kind}; --case is only for a branch`)
     else if (host.kind === 'loop' || host.kind === 'map') host.body.push(b)
-    else throw new Error(`"${host.id}" is a ${host.kind}; only loop, map and parallel hold blocks`)
+    else throw new Error(`"${host.id}" is a ${host.kind}; only loop, map, parallel and branch hold blocks`)
     return
   }
   if (at.branch !== undefined) throw new Error('--branch requires --in <id>; --branch is only for a parallel')
+  if (at.case !== undefined) throw new Error('--case requires --in <id>; --case is only for a branch')
   const sibling = at.after ?? at.before
   if (sibling === undefined) r.blocks.push(b)
   else {

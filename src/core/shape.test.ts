@@ -86,3 +86,32 @@ test('children of parallel, branch and map are checked recursively', () => {
   assert.ok(shapeIssues(routine([{ kind: 'branch', id: 'b', on: 'a.x', cases: { yes: [bad] }, else: [bad] }])).length >= 2)
   assert.ok(shapeIssues(routine([{ kind: 'map', id: 'm', over: 'a.x', as: 'i', max: 3, body: [bad] }])).some((i) => i.at === 'bad'))
 })
+
+test('inputs, branch on, map over and as, joins and call with are shape-checked', () => {
+  const msgs = (b: unknown, extra: object = {}) => shapeIssues({ ...routine([b]), ...extra }).filter((i) => i.level === 'error').map((i) => i.message).join('|')
+  const m = (extra: object) => ({ kind: 'map', id: 'm', over: 'a.x', as: 'i', max: 3, body: [], ...extra })
+  assert.match(msgs(agent, { inputs: 'x' }), /inputs must be an array of strings/)
+  assert.match(msgs(agent, { inputs: [1] }), /inputs must be an array of strings/)
+  assert.equal(msgs(agent, { inputs: ['x'] }), '')
+  assert.deepEqual(shapeIssues({ ...routine([agent]), inputs: ['x'] }), [], 'inputs is a known field')
+  assert.match(msgs({ kind: 'branch', id: 'b', cases: {} }), /on must be a condition or a string/)
+  assert.match(msgs({ kind: 'branch', id: 'b', on: 3, cases: {} }), /on must be a condition or a string/)
+  assert.match(msgs({ kind: 'branch', id: 'b', on: { kind: 'tests' }, cases: {} }), /on\.command/)
+  assert.equal(msgs({ kind: 'branch', id: 'b', on: 'a.x', cases: {} }), '')
+  assert.match(msgs(m({ over: undefined })), /over must be a string/)
+  assert.match(msgs(m({ as: 3 })), /as must be a string/)
+  assert.match(msgs(m({ join: 'best' })), /join must be 'all', 'any', 'first' or \{ best: condition \}/)
+  assert.match(msgs(m({ join: { best: 'x' } })), /join\.best must be a condition object/)
+  assert.match(msgs({ kind: 'parallel', id: 'p', branches: [], join: 5 }), /join must be/)
+  assert.equal(msgs(m({ join: { best: tests('t') } })), '')
+  for (const j of ['all', 'any', 'first']) assert.equal(msgs(m({ join: j })), '')
+  assert.match(msgs({ kind: 'call', id: 'c', routine: 'x.ts', with: 'a' }), /with must be an object of strings/)
+  assert.match(msgs({ kind: 'call', id: 'c', routine: 'x.ts', with: { a: 1 } }), /with must be an object of strings/)
+  assert.equal(msgs({ kind: 'call', id: 'c', routine: 'x.ts', with: { a: 'p.x' } }), '')
+})
+
+test('validate does not crash on the malformed new blocks', () => {
+  for (const b of [{ kind: 'branch', id: 'b' }, { kind: 'map', id: 'm', body: [] }, { kind: 'call', id: 'c', routine: 'x', with: [] }, { kind: 'map', id: 'm', over: 'a', as: 'i', body: [], join: { best: null } }]) {
+    assert.ok(validate(routine([b])).some((i) => i.rule === 'shape'), JSON.stringify(b))
+  }
+})

@@ -2,7 +2,7 @@ import type { Issue } from './validate.ts'
 
 /** The known keys per kind. Later phases that add a stored field add it here, or `gw show` warns `unknown-field`. */
 export const FIELDS: Record<string, string[]> = {
-  routine: ['name', 'trigger', 'global', 'channels', 'escalation', 'blocks'],
+  routine: ['name', 'inputs', 'trigger', 'global', 'channels', 'escalation', 'blocks'],
   step: ['id', 'title', 'kind', 'run', 'in', 'out'],
   loop: ['id', 'title', 'kind', 'body', 'until', 'checkAfter', 'limits', 'onLimit', 'pin', 'backpressure'],
   gate: ['id', 'title', 'kind', 'pass', 'onFail'],
@@ -76,6 +76,13 @@ export function shapeIssues(r: unknown): Issue[] {
     unknownKeys(c, `condition.${c.kind}`, at, who)
   }
 
+  /** A join is 'all', 'any', 'first' or { best: condition }. */
+  function join(j: unknown, at: string, who: string) {
+    if (j === undefined || (isStr(j) && ['all', 'any', 'first'].includes(j))) return
+    if (isObj(j) && 'best' in j) return condition(j.best, at, who, 'join.best')
+    add('error', 'shape', at, `${who}: join must be 'all', 'any', 'first' or { best: condition }`)
+  }
+
   function blocks(list: unknown, from: string, parent: string) {
     if (!Array.isArray(list)) return add('error', 'shape', parent, `${parent}: ${from} must be an array of blocks`)
     list.forEach((b, i) => block(b, `${from}.${i}`))
@@ -102,16 +109,25 @@ export function shapeIssues(r: unknown): Issue[] {
       case 'gate': condition(b.pass, at, who, 'pass'); break
       case 'parallel':
         if (need('branches', isArrs(b.branches), 'an array of arrays of blocks')) (b.branches as unknown[][]).forEach((l, i) => blocks(l, `${path}.branches.${i}`, at))
+        join(b.join, at, who)
         break
       case 'branch':
-        if (typeof b.on === 'object') condition(b.on, at, who, 'on')
+        if (isObj(b.on)) condition(b.on, at, who, 'on')
+        else need('on', isStr(b.on), 'a condition or a string')
         if (need('cases', isObj(b.cases) && Object.values(b.cases).every(Array.isArray), 'an object of arrays of blocks')) {
           for (const [k, l] of Object.entries(b.cases as object)) blocks(l, `${path}.cases.${k}`, at)
         }
         if (need('else', b.else === undefined || Array.isArray(b.else), 'an array of blocks') && b.else) blocks(b.else, `${path}.else`, at)
         break
-      case 'map': if (need('body', Array.isArray(b.body), 'an array of blocks')) blocks(b.body, `${path}.body`, at); break
-      default: need('routine', isStr(b.routine), 'a string')
+      case 'map':
+        need('over', isStr(b.over), 'a string')
+        need('as', isStr(b.as), 'a string')
+        if (need('body', Array.isArray(b.body), 'an array of blocks')) blocks(b.body, `${path}.body`, at)
+        join(b.join, at, who)
+        break
+      default:
+        need('routine', isStr(b.routine), 'a string')
+        need('with', b.with === undefined || (isObj(b.with) && Object.values(b.with).every(isStr)), 'an object of strings')
     }
     unknownKeys(b, kind, at, who)
   }
@@ -132,6 +148,7 @@ export function shapeIssues(r: unknown): Issue[] {
   const bad = (field: string, want: string) => add('error', 'shape', at, `routine: ${field} must be ${want}`)
   if (!isStr(r.name) || !r.name) bad('name', 'a non-empty string')
   if (!isObj(r.trigger) || !TRIGGERS.includes(r.trigger.kind as string)) bad('trigger.kind', `one of ${TRIGGERS.join(', ')}`)
+  if (r.inputs !== undefined && !isStrs(r.inputs)) bad('inputs', 'an array of strings')
   if (Array.isArray(r.blocks)) blocks(r.blocks, 'blocks', at)
   else bad('blocks', 'an array of blocks')
   unknownKeys(r, 'routine', at, 'routine')

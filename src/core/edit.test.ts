@@ -42,7 +42,7 @@ test('add refuses a bad place with the next step', () => {
   const r = routine(step('a'), par('P', [step('c')]))
   const add = (at: object, block: unknown = step('x')) => () => apply(r, { op: 'add', block: block as Block, at })
   refuses(add({ after: 'nope' }), /no block "nope"; run gw show <file> to list ids/)
-  refuses(add({ in: 'a' }), /"a" is a step; only loop, map and parallel hold blocks/)
+  refuses(add({ in: 'a' }), /"a" is a step; only loop, map, parallel and branch hold blocks/)
   refuses(add({ in: 'P' }), /"P" is a parallel: add --branch <0\.\.1>, where 1 makes a new branch/)
   refuses(add({ in: 'P', branch: 5 }), /--branch <0\.\.1>/)
   refuses(add({ in: 'P', branch: 0, after: 'a' }), /use one of --in, --after and --before/)
@@ -149,7 +149,7 @@ test('lookups search map bodies and branch cases and else', () => {
   assert.equal(tree(apply(r, { op: 'rm', id: 'y1' }).blocks), 'M(m1) B{yes: ; else: e1}')
   assert.equal(tree(apply(r, { op: 'add', block: step('x'), at: { after: 'e1' } }).blocks), 'M(m1) B{yes: y1; else: e1 x}')
   assert.equal(tree(apply(r, { op: 'add', block: step('x'), at: { in: 'M' } }).blocks), 'M(m1 x) B{yes: y1; else: e1}')
-  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'B' } }), /"B" is a branch; only loop, map and parallel hold blocks/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'B' } }), /"B" is a branch: add --case <name>/)
   assert.equal(apply(r, { op: 'set', target: 'e1', path: 'title', value: 'T' }).blocks.length, 2)
 })
 
@@ -178,7 +178,7 @@ test('tryEdit lists only the errors the edit introduced', () => {
   const branch = { kind: 'branch', id: 'br', on: 'a.k', cases: {} } as unknown as Block
   const got = tryEdit(r, { op: 'add', block: branch })
   assert.ok(got.issues.some((i) => i.rule === 'unknown-ref' && i.at === 'a'), 'the old error is still reported')
-  assert.deepEqual(got.introduced.map((i) => `${i.rule}:${i.at}`), ['not-yet:br'])
+  assert.deepEqual(got.introduced.map((i) => `${i.rule}:${i.at}`), ['branch-cases:br'])
   assert.equal(tree(got.routine.blocks), 'a br{}')
   assert.deepEqual(tryEdit(r, { op: 'set', target: 'a', path: 'title', value: 'T' }).introduced, [], 'a harmless edit introduces nothing')
   assert.deepEqual(tryEdit(r, { op: 'rm', id: 'a' }).introduced, [], 'removing the broken block introduces nothing')
@@ -212,4 +212,25 @@ test('set appends at array length and refuses indices past the end of a list', (
     () => apply(compound, { op: 'set', target: 'C', path: 'until.of.2.command', value: 'true' }),
     /"2" in "until\.of\.2\.command" is past the end of the list \(length 1\)/,
   )
+})
+
+test('add --in a branch takes --case, and --case else is the else list', () => {
+  const r = routine({ kind: 'branch', id: 'B', on: 'x.kind', cases: { yes: [step('y1')] }, else: [step('e1')] }, step('s'))
+  assert.equal(tree(apply(r, { op: 'add', block: step('x'), at: { in: 'B', case: 'yes' } }).blocks), 'B{yes: y1 x; else: e1} s')
+  assert.equal(tree(apply(r, { op: 'add', block: step('x'), at: { in: 'B', case: 'else' } }).blocks), 'B{yes: y1; else: e1 x} s')
+  assert.equal(tree(apply(r, { op: 'add', block: step('x'), at: { in: 'B', case: 'no' } }).blocks), 'B{yes: y1; no: x; else: e1} s', 'a new case is made')
+  const bare = routine({ kind: 'branch', id: 'B', on: 'x.kind', cases: {} }, step('s'))
+  assert.equal(tree(apply(bare, { op: 'add', block: step('x'), at: { in: 'B', case: 'else' } }).blocks), 'B{else: x} s', 'a new else is made')
+  assert.equal(r.blocks[0].kind === 'branch' && r.blocks[0].else?.length, 1, 'the input is not changed')
+})
+
+test('add refuses --case anywhere but in a branch, and --branch in a branch', () => {
+  const r = routine({ kind: 'branch', id: 'B', on: 'x.kind', cases: {} }, loop('L', []), par('P', [step('c')]), step('s'))
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'L', case: 'a' } }), /"L" is a loop; --case is only for a branch/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'P', branch: 0, case: 'a' } }), /"P" is a parallel; --case is only for a branch/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 's', case: 'a' } }), /"s" is a step; --case is only for a branch/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'B', branch: 0 } }), /"B" is a branch; use --case <name>, not --branch/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { case: 'a' } }), /--case requires --in <id>/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'B', case: 'a', after: 's' } }), /use one of --in, --after and --before/)
+  refuses(() => apply(r, { op: 'add', block: step('x'), at: { in: 'B', case: '__proto__' } }), /"__proto__" is not a case name/)
 })

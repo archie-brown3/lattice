@@ -176,7 +176,7 @@ test('the migration example runs end to end with a scripted world', async () => 
   assert.ok(events.some((e) => e.type === 'exit' && e.at === 'loop-main' && e.state === 'done'))
 })
 
-test('blocks phase 1 cannot run are rejected with their phase', () => {
+test('what still waits for a later phase is rejected with its phase', () => {
   const r = {
     name: 'r', trigger: { kind: 'manual' },
     escalation: { to: { person: '@me' } },
@@ -192,7 +192,7 @@ test('blocks phase 1 cannot run are rejected with their phase', () => {
   } as unknown as Routine
   const issues = validate(r).filter((i) => i.rule === 'not-yet')
   const phase = (at: string) => issues.filter((i) => i.at === at).map((i) => i.message.match(/arrives in phase (\d)/)?.[1])
-  for (const id of ['br', 'mp', 'cl', 'pa']) assert.deepEqual(phase(id), ['6'], id)
+  for (const id of ['br', 'mp', 'cl', 'pa']) assert.deepEqual(phase(id), [], `${id} runs since phase 6`)
   assert.deepEqual(phase('a2'), ['4'])
   assert.deepEqual(phase('r'), ['4'], 'a routine escalation to a person is allowed since phase 2')
   assert.deepEqual([...issues.filter((i) => i.at === 'ga' || i.at === 'lo')], [], 'gate escalation and pin are allowed since phase 2')
@@ -481,7 +481,8 @@ test('escalation and pin are allowed; step and routine targets are not yet', () 
   assert.deepEqual(step, ['error:not-yet:r'])
   const phase = (r: Routine) => validate(r).find((i) => i.rule === 'not-yet')?.message.match(/phase (\d)/)?.[1]
   assert.equal(phase(base({ escalation: { to: { step: 'helper' } } }, [])), '4')
-  assert.equal(phase(base({}, [{ kind: 'gate', id: 'g', pass: tests('t'), onFail: { to: { routine: 'other.ts' } } }])), '6')
+  assert.equal(phase(base({}, [{ kind: 'gate', id: 'g', pass: tests('t'), onFail: { to: { routine: 'other.ts' } } }])), undefined, 'a routine target waits for no phase')
+  assert.match(validate(base({}, [{ kind: 'gate', id: 'g', pass: tests('t'), onFail: { to: { routine: 'other.ts' } } }]))[0].message, /arrives when a routine needs it/)
   assert.deepEqual(notYet(base({}, [{ kind: 'gate', id: 'g', pass: tests('t'), onFail: { to: { routine: 'other.ts' } } }])), ['error:not-yet:g'])
   assert.deepEqual(notYet(base({}, [{ kind: 'gate', id: 'g', pass: judge(['c'], ['files', 'app']), onFail: 'stop' }])), ['error:not-yet:g'])
   assert.deepEqual(notYet(base({}, [loop('l', { until: judge(['c'], ['app']) })])), ['error:not-yet:l'])
