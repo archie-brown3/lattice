@@ -1,0 +1,61 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { Routine } from '../core/model.ts'
+import type { RunEvent } from '../core/run.ts'
+import { createRun, readLog } from './run-folder.ts'
+
+const routine: Routine = {
+  name: 'demo',
+  trigger: { kind: 'manual' },
+  blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder' } }],
+}
+const root = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gw-run-folder-'))
+const event = (n: number): RunEvent => ({ type: 'iteration', loop: 'l', n })
+
+test('routine.json is the routine', () => {
+  const run = createRun(root(), routine)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(run.dir, 'routine.json'), 'utf8')), routine)
+})
+
+test('appends read back in order', () => {
+  const run = createRun(root(), routine)
+  for (let i = 0; i < 100; i++) run.append(event(i))
+  const log = readLog(run.dir)
+  assert.deepEqual(log.map((l) => l.seq), Array.from({ length: 100 }, (_, i) => i))
+  assert.deepEqual(log[7]?.event, event(7))
+  assert.ok(!Number.isNaN(Date.parse(log[0]!.at)))
+})
+
+test('a torn last line is skipped', () => {
+  const run = createRun(root(), routine)
+  run.append(event(0))
+  run.append(event(1))
+  fs.appendFileSync(path.join(run.dir, 'log.jsonl'), '{"seq":2,')
+  assert.equal(readLog(run.dir).length, 2)
+})
+
+test('a run with no log yet reads as empty', () => {
+  assert.deepEqual(readLog(createRun(root(), routine).dir), [])
+})
+
+test('two runs in the same millisecond get different ids', () => {
+  const r = root()
+  const ids = new Set(Array.from({ length: 50 }, () => createRun(r, routine).id))
+  assert.equal(ids.size, 50)
+})
+
+test('attemptDir creates <dir>/<step>/<n>/', () => {
+  const run = createRun(root(), routine)
+  const dir = run.attemptDir('work', 1)
+  assert.ok(fs.existsSync(dir))
+  assert.ok(dir.endsWith(path.join('work', '1')))
+  assert.equal(path.relative(run.dir, dir), path.join('work', '1'))
+})
+
+test('attemptDir refuses a step id that would leave the run folder', () => {
+  const run = createRun(root(), routine)
+  for (const id of ['..', 'a/b', '../x', '']) assert.throws(() => run.attemptDir(id, 1), /step id/)
+})
