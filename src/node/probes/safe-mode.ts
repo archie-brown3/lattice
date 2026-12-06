@@ -1,12 +1,12 @@
 // Manual Haiku probe for Phase 2 Task B: verifies instructions, plugin skills, hooks and deny rules under --safe-mode.
-// Run by hand: node src/node/probes/safe-mode.ts (costs a few cents on Haiku; not part of npm test).
+// Run by hand: node src/node/probes/safe-mode.ts (GW_PROBE_MODEL=sonnet to switch model) (costs a few cents on Haiku; not part of npm test).
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { start } from '../host-claude.ts'
 
 const dir = mkdtempSync(path.join(tmpdir(), 'gw-safe-mode-probe-'))
-const base = { cwd: dir, settings: 'isolated' as const, model: 'haiku', effort: 'low' as const, budget: { usd: 0.05, turns: 3, minutes: 2 } }
+const base = { cwd: dir, settings: 'isolated' as const, model: process.env.GW_PROBE_MODEL ?? 'haiku', effort: 'low' as const, budget: { usd: 0.05, turns: 3, minutes: 2 } }
 const schema = {
   type: 'object',
   properties: { word: { type: ['string', 'null'] }, browserTool: { type: ['string', 'null'] } },
