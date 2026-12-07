@@ -80,7 +80,9 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     let stderr = ''
     let lastAssistant: { stopReason?: string; errorMessage?: string; text: string } | undefined
 
-    const child = spawn(spec.bin ?? 'pi', args, { cwd: spec.cwd })
+    // `pi -p --mode json` reads stdin when it is a pipe and waits for EOF before it starts, so leaving stdin
+    // inherited hangs every real run. Nothing is ever written to pi's stdin: give it /dev/null.
+    const child = spawn(spec.bin ?? 'pi', args, { cwd: spec.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     const transcript = child.stdout.pipe(createWriteStream(spec.transcript))
     transcript.on('error', (e) => { failed = e.message; child.kill('SIGTERM') })
     child.stderr.on('data', (d) => { stderr += d })

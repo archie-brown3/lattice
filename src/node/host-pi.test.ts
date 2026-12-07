@@ -23,7 +23,7 @@ function setup(scenario: string, over: Partial<SessionSpec> = {}) {
   return { dir, spec, argv }
 }
 
-test('pi start passes flags, parses session/cost/turns/loaded, and records transcript', async () => {
+test('pi start passes flags, parses session/cost/turns/loaded, and records transcript', { timeout: 5000 }, async () => {
   const { dir, spec, argv } = setup('success', { model: 'openai/gpt-5.4', effort: 'high' })
   const pluginDir = join(dir, 'plugin')
   mkdirSync(join(pluginDir, 'skills', 's1'), { recursive: true })
@@ -47,7 +47,7 @@ test('pi start passes flags, parses session/cost/turns/loaded, and records trans
   assert.ok(readFileSync(spec.transcript, 'utf8').includes('"type":"agent_settled"'))
 })
 
-test('pi safe + readonly judge uses read-only tools, isolation flags, and extracts fenced JSON structured output', async () => {
+test('pi safe + readonly judge uses read-only tools, isolation flags, and extracts fenced JSON structured output', { timeout: 5000 }, async () => {
   const { spec, argv } = setup('fenced-json', {
     settings: 'safe',
     readonly: { deny: ['Read(./.lattice/runs/**)'] },
@@ -70,7 +70,7 @@ test('pi safe + readonly judge uses read-only tools, isolation flags, and extrac
   assert.deepEqual(out.structured, { score: 0.92, reason: 'solid', citations: [] })
 })
 
-test('pi resume passes --session and preserves session id', async () => {
+test('pi resume passes --session and preserves session id', { timeout: 5000 }, async () => {
   const { spec, argv } = setup('success')
   const out = await resume('sess-42', spec)
   assert.equal(argv()[argv().indexOf('--session') + 1], 'sess-42')
@@ -78,7 +78,7 @@ test('pi resume passes --session and preserves session id', async () => {
   assert.equal(out.session, 'sess-42')
 })
 
-test('pi splits JSONL strictly on LF so U+2028 inside strings does not corrupt events', async () => {
+test('pi splits JSONL strictly on LF so U+2028 inside strings does not corrupt events', { timeout: 5000 }, async () => {
   const { spec } = setup('unicode')
   const out = await start(spec)
   assert.equal(out.ended, 'success')
@@ -86,7 +86,7 @@ test('pi splits JSONL strictly on LF so U+2028 inside strings does not corrupt e
   assert.equal(out.turns, 1)
 })
 
-test('pi waits through willRetry and succeeds when the retry succeeds', async () => {
+test('pi waits through willRetry and succeeds when the retry succeeds', { timeout: 5000 }, async () => {
   const { spec } = setup('retry-then-ok')
   const out = await start(spec)
   assert.equal(out.ended, 'success')
@@ -94,7 +94,7 @@ test('pi waits through willRetry and succeeds when the retry succeeds', async ()
   assert.equal(out.turns, 2)
 })
 
-test('pi enforces max_turns and max_budget caps in-host', async () => {
+test('pi enforces max_turns and max_budget caps in-host', { timeout: 5000 }, async () => {
   const t = await start(setup('multi-turn', { budget: { turns: 1 } }).spec)
   assert.equal(t.ended, 'max_turns')
 
@@ -102,7 +102,7 @@ test('pi enforces max_turns and max_budget caps in-host', async () => {
   assert.equal(b.ended, 'max_budget')
 })
 
-test('pi error, crash, missing binary and timeout return error/timeout outcomes', async () => {
+test('pi error, crash, missing binary and timeout return error/timeout outcomes', { timeout: 5000 }, async () => {
   const err = await start(setup('error').spec)
   assert.equal(err.ended, 'error')
   assert.match(err.error ?? '', /OAuth refresh failed/)
@@ -124,7 +124,7 @@ test('pi error, crash, missing binary and timeout return error/timeout outcomes'
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
 
-test('pi abort kills the session and aborted signal never spawns', async () => {
+test('pi abort kills the session and aborted signal never spawns', { timeout: 5000 }, async () => {
   const { spec } = setup('sleep')
   const ac = new AbortController()
   setTimeout(() => ac.abort(), 100)
@@ -136,7 +136,7 @@ test('pi abort kills the session and aborted signal never spawns', async () => {
   assert.deepEqual(pre, { session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
 })
 
-test('pi skips --model for Claude aliases so it falls back to its own default', async () => {
+test('pi skips --model for Claude aliases so it falls back to its own default', { timeout: 5000 }, async () => {
   const alias = setup('success', { model: 'haiku' })
   await start(alias.spec)
   assert.ok(!alias.argv().includes('--model'), 'a Claude alias must not reach pi as a model id')

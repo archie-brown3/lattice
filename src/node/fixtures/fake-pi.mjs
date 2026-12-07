@@ -7,6 +7,18 @@ const argv = process.argv.slice(2)
 if (process.env.FAKE_ARGV) writeFileSync(process.env.FAKE_ARGV, JSON.stringify(argv))
 if (process.env.FAKE_PID) writeFileSync(process.env.FAKE_PID, String(process.pid))
 
+// Real `pi -p --mode json` reads stdin when it is a pipe and waits for EOF before it does anything, so a parent
+// that leaves stdin open hangs forever. Fixtures must behave the same, or the host's stdio choice goes untested.
+if (!process.stdin.isTTY) {
+  await new Promise((resolve) => {
+    process.stdin.on('data', () => {})
+    process.stdin.on('end', resolve)
+    process.stdin.on('close', resolve)
+    process.stdin.on('error', resolve)
+    process.stdin.resume()
+  })
+}
+
 const flag = (name) => {
   const i = argv.indexOf(name)
   return i === -1 ? undefined : argv[i + 1]
