@@ -2,6 +2,7 @@
 // The shell's one door to the server: the HTTP contract in src/api-types.ts, and the URL as the app's state.
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { ApiError, AttemptDetail, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary } from '../api-types.ts'
+import type { Routine } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { clock } from '../live.ts'
 
@@ -11,7 +12,7 @@ const root = (p: string) => `/api/projects/${seg(p)}`
 /** The run's URL prefix, the base `useRunLog` and `fetchRoutine` poll. */
 export const runBase = (p: string, run: string) => `${root(p)}/runs/${seg(run)}/`
 
-async function call<T>(method: 'GET' | 'POST' | 'DELETE', url: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown): Promise<T> {
   // The server refuses any write that is not application/json (a web page cannot send that cross-site), body or no body.
   const res = await fetch(url, { method, cache: 'no-store', ...(method === 'GET' ? {} : { headers: { 'content-type': 'application/json' } }), ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const text = await res.text()
@@ -28,7 +29,9 @@ export const api = {
   addExample: () => call<ProjectSummary>('POST', '/api/projects/example'),
   removeProject: (id: string) => call<void>('DELETE', root(id)),
   routines: (p: string) => call<RoutineSummary[]>('GET', `${root(p)}/routines`),
+  createRoutine: (p: string, file: string) => call<RoutineDetail>('POST', `${root(p)}/routines`, { file }),
   routine: (p: string, file: string) => call<RoutineDetail>('GET', `${root(p)}/routines/${seg(file)}`),
+  saveRoutine: (p: string, file: string, body: { base: string; routine: Routine; undo?: boolean }) => call<RoutineDetail>('PUT', `${root(p)}/routines/${seg(file)}`, body),
   runs: (p: string) => call<RunSummary[]>('GET', `${root(p)}/runs`),
   start: (p: string, file: string, harness: 'claude' | 'agy' = 'claude') => call<{ run: string }>('POST', `${root(p)}/runs`, { file, harness }),
   stop: (p: string, run: string) => call<{ stopped: boolean; reason?: string }>('POST', `${runBase(p, run)}stop`),

@@ -5,7 +5,13 @@ import type { Issue } from './core/validate.ts'
 
 export type ProjectSummary = { id: string; name: string; path: string; missing: boolean; git: boolean }
 export type RoutineSummary = { file: string; name: string; editable: boolean; errors: number; warnings: number; loadError?: string }
-export type RoutineDetail = RoutineSummary & { routine?: Routine; issues: Issue[]; ceiling?: { usd: number | null; unbounded: string[] } }
+export type RoutineDetail = RoutineSummary & {
+  routine?: Routine
+  issues: Issue[]
+  ceiling?: { usd: number | null; unbounded: string[] }
+  version?: string
+  roles?: string[]
+}
 export type RunStatus = 'running' | 'waiting-on-you' | 'done' | 'limit' | 'failed' | 'waiting' | 'paused' | 'stopped'
 export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; questions: number }
 export type QuestionItem =

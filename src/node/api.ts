@@ -6,8 +6,10 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import type { ApiError, Launcher, Reply } from '../api-types.ts'
+import type { Routine } from '../core/model.ts'
+import { newFile, saveFile } from './edit-file.ts'
 import {
-  addExample, addProject, attempt, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe,
+  addExample, addProject, attempt, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe, seedRoles,
 } from './projects.ts'
 
 class HttpError extends Error {
@@ -96,9 +98,36 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
     ['POST', ['pick-folder'], () => pickFolder()],
     ['DELETE', ['projects', ':p'], ({ params }) => { removeProject(params.p!, configDir); return {} }],
     ['GET', ['projects', ':p', 'routines'], ({ project }) => listRoutines(project())],
+    ['POST', ['projects', ':p', 'routines'], ({ project, body }) => {
+      const raw = field(body, 'file')
+      if (typeof raw !== 'string' || !raw.trim()) throw bad('file is required')
+      const file = raw.trim().endsWith('.json') ? raw.trim() : `${raw.trim()}.json`
+      safe(file)
+      const dir = project()
+      const full = path.join(dir, '.lattice', 'routines', file)
+      if (existsSync(full)) throw new HttpError(409, `${file} already exists`)
+      const out = newFile(full)
+      if (!out.written) throw bad(out.error ?? 'could not create routine')
+      seedRoles(dir, configDir)
+      return readRoutine(dir, file)
+    }],
     ['GET', ['projects', ':p', 'routines', ':file'], ({ project, params }) => {
       const dir = project()
       if (!existsSync(path.join(dir, '.lattice', 'routines', params.file!))) throw new HttpError(404, `no routine ${params.file} in ${dir}`)
+      return readRoutine(dir, params.file!)
+    }],
+    ['PUT', ['projects', ':p', 'routines', ':file'], ({ project, params, body }) => {
+      const dir = project()
+      const full = path.join(dir, '.lattice', 'routines', params.file!)
+      if (!existsSync(full)) throw new HttpError(404, `no routine ${params.file} in ${dir}`)
+      if (prompting.has(params.p!)) throw new HttpError(409, 'the prompt bar is changing this routine; try again once it finishes')
+      const base = field(body, 'base')
+      const routine = field(body, 'routine')
+      const undo = field(body, 'undo') === true
+      if (typeof base !== 'string' || !base) throw bad('base version is required')
+      if (!isObj(routine)) throw bad('routine object is required')
+      const out = saveFile(full, routine as Routine, { base, undo })
+      if (!out.written) throw new HttpError(out.conflict ? 409 : 400, out.error ?? 'could not save routine')
       return readRoutine(dir, params.file!)
     }],
     ['GET', ['projects', ':p', 'runs'], ({ project }) => listRuns(project())],
@@ -181,7 +210,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
   async function handle(req: IncomingMessage, res: ServerResponse) {
     // A web page can reach this port from the browser. Host stops DNS rebinding; JSON-only writes stop a cross-site form or text/plain POST.
     if (!LOCAL_HOST.test(req.headers.host ?? '')) throw new HttpError(403, 'this API answers only on localhost')
-    if ((req.method === 'POST' || req.method === 'DELETE') && !/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
+    if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE') && !/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
       throw new HttpError(415, 'writes must be sent as application/json')
     }
     const pathname = rawPath(req)
@@ -203,7 +232,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
       return dir
     }
     const run = () => runPath(project(), params.run!)
-    const body = req.method === 'POST' ? await readBody(req) : undefined
+    const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : undefined
     const out = await route[2]({ params, body, res, project, run })
     if (!res.headersSent && !res.writableEnded) send(res, 200, out)
   }

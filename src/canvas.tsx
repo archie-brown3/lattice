@@ -9,6 +9,9 @@ import type { Live } from './demo.ts'
 import { describe, leaves, refsOf } from './core/conditions.ts'
 import { find } from './core/walk.ts'
 import type { Block, Join, Routine, RunState } from './core/model.ts'
+import type { Place } from './core/edit.ts'
+import type { PaletteKind } from './shell/blocks.ts'
+import { DRAG_MIME } from './shell/Palette.tsx'
 
 const none: Record<string, boolean> = {}
 const nodeTypes = { step: StepNode, loop: LoopNode, exit: ExitNode, join: JoinNode }
@@ -42,7 +45,10 @@ const summary = (o?: Record<string, unknown>) => o && Object.keys(o).length
 /** What the canvas shows and how it is driven: the scripted demo can be paused and restarted; a real run is only watched. */
 export type Source = { live: Live; runId?: string; paused?: boolean; waitingOn?: string | null; togglePause?: () => void; approve?: () => void; restart?: () => void }
 
-export function Canvas({ routine, source: demo, selected, onSelect }: { routine: Routine; source: Source; selected?: string; onSelect?: (id: string | null) => void }) {
+export function Canvas({ routine, source: demo, selected, onSelect, dragging, onDropBlock }: {
+  routine: Routine; source: Source; selected?: string; onSelect?: (id: string | null) => void
+  dragging?: PaletteKind | null; onDropBlock?: (kind: PaletteKind, at: Place) => void
+}) {
   const { live } = demo
   const graph = useMemo(() => toGraph(routine), [routine])
     // Which nodes the person expanded; a restarted run (new `started`) collapses them all again.
@@ -84,6 +90,8 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         const child = live.calls[b.id]
         d[b.id] = {
           id: b.id, title: b.title ?? b.id, ...info, state, expanded,
+          command: b.kind === 'step' && b.run.kind === 'command' ? b.run.command : undefined,
+          cases: b.kind === 'branch' ? [...Object.keys(b.cases), ...(b.else ? ['else'] : [])] : undefined,
           result: state === 'running' ? undefined : [attempt && `#${attempt.n} · ${money(attempt.usd)}`, summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
           reason: failureReason(live, b.id),
           // A parallel's or a map's verdicts are per candidate: its join node says what the judge saw.
@@ -94,6 +102,7 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
           escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
           stats: agent ? [['spent', money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
+          onDropAfter: onDropBlock ? (k) => onDropBlock(k, { after: b.id }) : undefined,
         } satisfies StepData
       } else if (n.kind === 'join' && n.block && (n.block.kind === 'parallel' || n.block.kind === 'map')) {
         const b = n.block
@@ -140,6 +149,7 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         pinned: live.pins[l.id],
         pinHelp: pinHelp(l.pin),
         outcome: live.exits[l.id]?.state,
+        onDropInside: onDropBlock ? (k) => onDropBlock(k, { in: l.id }) : undefined,
       } satisfies LoopData
     }
     for (const m of graph.maps) {
@@ -148,17 +158,29 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         icon: 'map', title: m.title ?? m.id,
         round: it ? `item ${it.index + 1} of ${it.of}` : `up to ${m.max} items`,
         meters: [], outcome: live.exits[m.id]?.state,
+        onDropInside: onDropBlock ? (k) => onDropBlock(k, { in: m.id }) : undefined,
       } satisfies LoopData
     }
     return d
-  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed])
+  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed, onDropBlock])
 
   const frames = graph.order.flatMap((id) => graph.loops.find((l) => l.id === id) ?? graph.maps.find((m) => m.id === id) ?? [])
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([
+  const buildNodes = useCallback((): Node[] => [
     ...frames.map((l) => ({ id: l.id, type: 'loop', parentId: graph.parentOf[l.id], position: { x: 0, y: 0 }, data: {}, style: { width: 320, height: 200 }, selectable: false })),
     ...graph.nodes.map((n) => ({ id: n.id, type: n.kind === 'exit' || n.kind === 'join' ? n.kind : 'step', parentId: n.parent, position: { x: 0, y: 0 }, data: {} })),
     // Only nodes that open the Inspector are tab stops.
-  ].map((n) => ({ ...n, focusable: !!find(routine, n.id) })) as Node[])
+  ].map((n) => ({ ...n, focusable: !!find(routine, n.id) })) as Node[], [frames, graph, routine])
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(buildNodes())
+  const structureKey = [...frames.map((f) => `${f.id}:${graph.parentOf[f.id] ?? ''}`), ...graph.nodes.map((n) => `${n.id}:${n.parent ?? ''}`)].join('|')
+  useEffect(() => {
+    setNodes((prev) => {
+      const byId = new Map(prev.map((n) => [n.id, n]))
+      return buildNodes().map((n) => {
+        const old = byId.get(n.id)
+        return old ? { ...n, position: old.position, ...(old.style ? { style: old.style } : {}) } : n
+      })
+    })
+  }, [structureKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const flowNodes = useMemo(() => nodes.map((n) => ({ ...n, data: data[n.id], ...(n.id === selected ? { domAttributes: { 'data-selected': '' } as Node['domAttributes'] } : {}) })), [nodes, data, selected])
 
   const edges: Edge[] = useMemo(() => graph.edges.map(({ source, target, label }) => {
@@ -196,9 +218,16 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
 
   return (
       <ReactFlow
-        className={phase === 'settled' ? 'settled' : phase === 'loading' ? 'loading' : undefined}
+        className={[phase === 'settled' ? 'settled' : phase === 'loading' ? 'loading' : '', dragging ? 'dragging-block' : ''].filter(Boolean).join(' ') || undefined}
         nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange as never}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
+        onDragOver={(e) => { if (!onDropBlock) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
+        onDrop={(e) => {
+          if (!onDropBlock) return
+          e.preventDefault()
+          const k = (e.dataTransfer.getData(DRAG_MIME) || e.dataTransfer.getData('text/plain')) as PaletteKind
+          if (k) onDropBlock(k, {})
+        }}
         onKeyDown={(e) => {
           // Only the node itself: Enter on its expand button or call link keeps its own meaning.
           const el = e.target as HTMLElement

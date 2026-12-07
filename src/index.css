@@ -59,9 +59,30 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 
 /* Step node */
 .step { width: 248px; background: var(--s1); border: 1px solid var(--line-2); border-radius: var(--r-node); padding-bottom: 12px;
-  transition: border-color 200ms ease-out, background-color 200ms ease-out; }
+  transition: border-color 200ms ease-out, background-color 200ms ease-out, box-shadow 150ms ease-out; }
 .step[data-open] { width: 420px; }
+/* Distinct component silhouettes per block kind under Lattice's graphite design language */
+.step[data-kind='agent'] { border-left: 3px solid var(--accent); }
+.step[data-kind='command'] { background: #161719; border-radius: 8px; }
+.step[data-kind='person'] { background: linear-gradient(180deg, rgb(140 155 255 / 0.08), var(--s1)); border-color: rgb(140 155 255 / 0.35); }
+.step[data-kind='gate'] { border-radius: 18px; border-color: rgb(199 165 102 / 0.45); }
+.step[data-kind='trigger'] { border-radius: 999px; padding-bottom: 10px; }
 .step[data-state='idle'], .step[data-state='cancelled'] { background: var(--s0); border-color: var(--line); }
+.step[data-kind='agent'][data-state='idle'] { border-left: 3px solid color-mix(in srgb, var(--accent) 65%, transparent); }
+.step[data-kind='command'][data-state='idle'] { background: #161719; }
+.step[data-kind='person'][data-state='idle'] { background: linear-gradient(180deg, rgb(140 155 255 / 0.06), var(--s0)); border-color: rgb(140 155 255 / 0.28); }
+.step[data-kind='gate'][data-state='idle'] { border-color: rgb(199 165 102 / 0.35); }
+.step[data-drop-over] { border-color: var(--accent) !important; box-shadow: 0 0 0 2px var(--accent-tint); }
+.kind-glyph { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; flex: none; background: var(--s2); color: var(--t2); }
+.kind-glyph[data-k='agent'] { background: var(--accent-tint); color: var(--accent); }
+.kind-glyph[data-k='command'] { background: rgb(166 221 91 / 0.12); color: var(--ok); }
+.kind-glyph[data-k='person'] { background: var(--wait-tint); color: var(--wait); }
+.kind-glyph[data-k='gate'] { background: rgb(199 165 102 / 0.14); color: var(--claim); }
+.kind-glyph[data-k='branch'] { background: var(--wait-tint); color: var(--wait); }
+.step-cmd { margin: 6px 14px 0 32px; padding: 4px 8px; border-radius: 5px; background: var(--s0); border: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-cmd code { font-size: 11.5px; color: var(--ok); }
+.step-cases { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 14px 0 32px; }
+.case-chip { font: 11px var(--mono); color: var(--t2); background: var(--s2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; }
 .step[data-state='idle'] .step-title, .step[data-state='cancelled'] .step-title { color: var(--t2); }
 .step[data-state='running'] { border-color: var(--accent); }
 .step[data-state='claimed'] { border-color: color-mix(in srgb, var(--claim) 45%, transparent); }
@@ -154,8 +175,13 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .step-link:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
 
 /* Loop frames */
-.loop { width: 100%; height: 100%; border-radius: var(--r-loop); border: 1px solid var(--line-2); background: rgb(34 35 38 / 0.6); }
+.loop { position: relative; width: 100%; height: 100%; border-radius: var(--r-loop); border: 1px solid var(--line-2); background: rgb(34 35 38 / 0.6); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
 .loop[data-inner] { background: rgb(42 43 46 / 0.55); border-style: dashed; }
+.loop[data-drop-over] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-tint); background: rgb(242 102 46 / 0.06); }
+.loop-drop-hint { display: none; position: absolute; bottom: 10px; left: 16px; right: 16px; padding: 5px 10px; border-radius: 7px; border: 1.5px dashed var(--line-3); text-align: center; font-size: 11.5px; color: var(--t3); pointer-events: none; }
+.dragging-block .react-flow__node-loop { pointer-events: all !important; }
+.dragging-block .loop-drop-hint { display: block; }
+.dragging-block .loop[data-drop-over] .loop-drop-hint { border-color: var(--accent); color: var(--accent); background: var(--accent-tint); font-weight: 500; }
 .loop-head { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .loop-title { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; }
 .loop-title svg { color: var(--t3); }

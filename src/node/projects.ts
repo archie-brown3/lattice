@@ -12,6 +12,7 @@ import type {
   AttemptDetail, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunStatus, RunSummary,
 } from '../api-types.ts'
 import { checkRoutine, roleIssues } from './cli.ts'
+import { versionOf } from './edit-file.ts'
 import { readLog } from './run-folder.ts'
 
 const JUDGE_USD = 0.25 // default, review: matches `graph`'s cap on one judge session
@@ -158,18 +159,30 @@ export function listRoutines(project: string): RoutineSummary[] {
   })
 }
 
+/** Role names available in `<project>/.lattice/roles/*.md`. */
+export function listRoles(project: string): string[] {
+  const dir = path.join(project, '.lattice', 'roles')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort()
+}
+
 export async function readRoutine(project: string, file: string): Promise<RoutineDetail> {
   const full = path.join(routinesDir(project), safe(file))
   if (!file.endsWith('.json') && !file.endsWith('.ts')) throw new Error(`"${file}" is not a routine file`)
   const editable = file.endsWith('.json')
   const loaded = editable ? parseJson(full) : await loadTs(full)
+  const roles = listRoles(project)
   // The callees are loaded so a `call` shows its callee's issues and cost, as `graph validate` does.
   const { issues, calls } = loaded.routine ? await checkRoutine(project, loaded.routine, path.join('.lattice', 'routines', file)) : { issues: [], calls: {} }
   const detail = summarise(file, editable, loaded, issues)
-  if (!loaded.routine) return { ...detail, issues }
+  if (!loaded.routine) return { ...detail, issues, roles }
   // A routine that fails its checks has no meaningful ceiling.
   const sound = errorsOf(issues) === 0
-  return { ...detail, routine: loaded.routine, issues, ...(sound ? { ceiling: ceiling(loaded.routine, JUDGE_USD, calls) } : {}) }
+  return {
+    ...detail, routine: loaded.routine, issues, roles,
+    ...(editable ? { version: versionOf(loaded.routine) } : {}),
+    ...(sound ? { ceiling: ceiling(loaded.routine, JUDGE_USD, calls) } : {}),
+  }
 }
 
 // ── runs ──────────────────────────────────────────────────────────

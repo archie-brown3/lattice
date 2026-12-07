@@ -4,16 +4,18 @@ import type { Block } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import { api } from './client.ts'
+import type { Editor } from './editor.ts'
 import { inspect, manifestView, money } from './inspect.ts'
 
 const WORD = { idle: 'Not started', running: 'Running', waiting: 'Waiting on you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit its limit', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled' } as const
 
 /** The Node Inspector: three levels of one block, over the canvas's right edge. Summary always; Details open in Design; Engineering closed. */
-export function Inspector({ block, live, issues, project, run, onClose }: {
-  block: Block; live?: Live; issues?: Issue[]; project: string; run?: string; onClose: () => void
+export function Inspector({ block, live, issues, project, run, editor, onClose }: {
+  block: Block; live?: Live; issues?: Issue[]; project: string; run?: string; editor?: Editor; onClose: () => void
 }) {
   const { summary, details, engineering } = inspect(block, live, issues)
   const problems = engineering.issues
+  const canEdit = Boolean(editor?.editable && !run)
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     addEventListener('keydown', esc)
@@ -36,7 +38,9 @@ export function Inspector({ block, live, issues, project, run, onClose }: {
 
         <details className="insp-level" open={!run}>
           <summary>Details{problems.length > 0 && <span className="tag bad">{problems.length} issue{problems.length > 1 ? 's' : ''}</span>}</summary>
-          <dl>{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono={k === 'Command' || k === 'Reads' || k === 'Writes' || undefined}>{v}</dd></div>)}</dl>
+          {canEdit && editor
+            ? <EditFields key={block.id} block={block} editor={editor} onRemoved={onClose} />
+            : <dl>{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono={k === 'Command' || k === 'Reads' || k === 'Writes' || undefined}>{v}</dd></div>)}</dl>}
           {problems.map((i, n) => <p key={n} className="insp-issue" data-level={i.level}><b>{i.level}</b> {i.message}</p>)}
         </details>
 
@@ -48,6 +52,109 @@ export function Inspector({ block, live, issues, project, run, onClose }: {
         </details>
       </div>
     </aside>
+  )
+}
+
+function TextField({ label, value, mono, multi, onSave }: {
+  label: string; value: string; mono?: boolean; multi?: boolean; onSave: (v: string) => void
+}) {
+  const [edit, setEdit] = useState<{ base: string; draft: string }>({ base: value, draft: value })
+  const draft = edit.base === value ? edit.draft : value
+  const setDraft = (next: string) => setEdit({ base: value, draft: next })
+  const commit = () => { if (draft !== value) onSave(draft) }
+  return (
+    <label className="insp-field">
+      <span>{label}</span>
+      {multi
+        ? <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.currentTarget.blur() } }} />
+        : <input data-mono={mono || undefined} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(value); e.currentTarget.blur() } }} />}
+    </label>
+  )
+}
+
+function NumberField({ label, value, step, min, onSave }: {
+  label: string; value: number | undefined; step?: number; min?: number; onSave: (v: number | undefined) => void
+}) {
+  const str = value === undefined ? '' : String(value)
+  const [edit, setEdit] = useState<{ base: string; draft: string }>({ base: str, draft: str })
+  const draft = edit.base === str ? edit.draft : str
+  const setDraft = (next: string) => setEdit({ base: str, draft: next })
+  const commit = () => {
+    if (draft === str) return
+    const trimmed = draft.trim()
+    if (!trimmed) { onSave(undefined); return }
+    const n = Number(trimmed)
+    if (!Number.isNaN(n)) onSave(n)
+  }
+  return (
+    <label className="insp-field">
+      <span>{label}</span>
+      <input type="number" step={step} min={min} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(str); e.currentTarget.blur() } }} />
+    </label>
+  )
+}
+
+function EditFields({ block, editor, onRemoved }: { block: Block; editor: Editor; onRemoved: () => void }) {
+  const set = (path: string, value: unknown) => { void editor.setField(block.id, path, value) }
+  return (
+    <div className="insp-form">
+      <TextField label="Name" value={block.title ?? ''} onSave={(v) => set('title', v.trim() || undefined)} />
+
+      {block.kind === 'step' && block.run.kind === 'agent' && (
+        <>
+          <div className="insp-row">
+            <label className="insp-field">
+              <span>Role</span>
+              <select value={block.run.role} onChange={(e) => set('run.role', e.target.value)}>
+                {[...new Set([block.run.role, ...editor.roles])].map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </label>
+            <TextField label="Model" value={block.run.model ?? ''} mono onSave={(v) => set('run.model', v.trim() || undefined)} />
+          </div>
+          <div className="insp-row">
+            <NumberField label="Spending cap ($)" value={block.run.budget?.usd} step={0.05} min={0.01} onSave={(v) => set('run.budget.usd', v)} />
+            <NumberField label="Max turns" value={block.run.budget?.turns} step={1} min={1} onSave={(v) => set('run.budget.turns', v)} />
+          </div>
+          <TextField label="Instructions" value={block.run.prompt ?? ''} multi onSave={(v) => set('run.prompt', v)} />
+        </>
+      )}
+
+      {block.kind === 'step' && block.run.kind === 'command' && (
+        <TextField label="Command" value={block.run.command} mono onSave={(v) => set('run.command', v)} />
+      )}
+
+      {block.kind === 'step' && block.run.kind === 'human' && (
+        <>
+          <TextField label="Who" value={block.run.who} onSave={(v) => set('run.who', v)} />
+          <TextField label="Question" value={block.run.ask} multi onSave={(v) => set('run.ask', v)} />
+        </>
+      )}
+
+      {block.kind === 'loop' && (
+        <div className="insp-row">
+          <NumberField label="Max rounds" value={block.limits.iterations} step={1} min={1} onSave={(v) => { if (v !== undefined) set('limits.iterations', Math.round(v)) }} />
+          <NumberField label="Spending cap ($)" value={block.limits.usd} step={0.1} min={0.05} onSave={(v) => set('limits.usd', v)} />
+        </div>
+      )}
+
+      {block.kind === 'gate' && (
+        <label className="insp-field">
+          <span>On fail</span>
+          <select value={typeof block.onFail === 'string' ? block.onFail : 'retry'} onChange={(e) => set('onFail', e.target.value)}>
+            <option value="retry">Go round again</option>
+            <option value="stop">Stop the run</option>
+          </select>
+        </label>
+      )}
+
+      {editor.error && <p className="insp-issue" data-level="error" role="alert">{editor.error}</p>}
+
+      <div className="insp-actions">
+        <button className="btn danger" disabled={editor.saving} onClick={async () => { if (await editor.removeBlock(block.id)) onRemoved() }}>
+          Remove block
+        </button>
+      </div>
+    </div>
   )
 }
 

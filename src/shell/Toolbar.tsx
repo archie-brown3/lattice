@@ -41,8 +41,11 @@ function Start({ label, detail, onStart }: { label: string; detail?: RoutineDeta
   )
 }
 
-/** The toolbar over a routine: what it is, whether it is sound, what a run may cost, and Start. */
-export function DesignBar({ name, detail, onStart }: { name: string; detail?: RoutineDetail; onStart: (harness: Harness) => Promise<void> }) {
+/** The toolbar over a routine: what it is, whether it is sound, what a run may cost, Undo, and Start. */
+export function DesignBar({ name, detail, canUndo, onUndo, note, onStart }: {
+  name: string; detail?: RoutineDetail; canUndo?: boolean; onUndo?: () => void; note?: string
+  onStart: (harness: Harness) => Promise<void>
+}) {
   const errors = detail?.issues.filter((i) => i.level === 'error').length ?? 0
   const warnings = (detail?.issues.length ?? 0) - errors
   // A routine is only called valid once the server has opened and checked it; until then nothing is claimed.
@@ -53,7 +56,9 @@ export function DesignBar({ name, detail, onStart }: { name: string; detail?: Ro
     <header className="bar">
       <span className="crumb">Routines <span>/</span> <b>{name}</b></span>
       {valid && <span className="valid" data-bad={errors > 0 || !!detail?.loadError || undefined} title={detail?.issues.map((i) => `${i.level}: ${i.message}`).join('\n')}>{valid}</span>}
+      {note && <span className="note" data-bad role="alert">{note}</span>}
       <span className="grow" />
+      {canUndo && onUndo && <button className="btn" onClick={onUndo} title="Undo last edit (⌘Z)">Undo</button>}
       {detail?.routine && <span className="ceiling">{cost ? (cost.usd === null ? 'No ceiling' : `Ceiling ${money(cost.usd)}`) : ''}</span>}
       <Start label="Start run" detail={detail} onStart={onStart} />
     </header>

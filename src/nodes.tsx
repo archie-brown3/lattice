@@ -1,8 +1,16 @@
-import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
-import { Handle, NodeToolbar, Position, useViewport,type NodeProps, type Node } from '@xyflow/react'
+import { useId, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { Handle, NodeToolbar, Position, useViewport, type NodeProps, type Node } from '@xyflow/react'
 import type { Answer, Authority, Evidence, RunState } from './core/model.ts'
+import type { PaletteKind } from './shell/blocks.ts'
+import { DRAG_MIME } from './shell/Palette.tsx'
 
 type Sized = { onSize: (id: string, width: number, height: number) => void }
+type DropHandler = (kind: PaletteKind) => void
+
+function readDragKind(e: DragEvent): PaletteKind | null {
+  const raw = e.dataTransfer.getData(DRAG_MIME) || e.dataTransfer.getData('text/plain')
+  return raw ? (raw as PaletteKind) : null
+}
 
 export type StepData = Sized & {
   id: string
@@ -10,6 +18,8 @@ export type StepData = Sized & {
   title: string
   meta: string
   state: RunState
+  command?: string
+  cases?: string[]
   result?: string
   /** Why it failed or hit a limit. */
   reason?: string
@@ -24,6 +34,7 @@ export type StepData = Sized & {
   escalation?: { reason: string; answer?: Answer | null }
   log?: string[]
   stats?: [string, string][]
+  onDropAfter?: DropHandler
 }
 
 export type ExitRow = {
@@ -50,6 +61,7 @@ export type LoopData = {
   pinned?: { files: number; missing: string[]; changed: string[] }
   pinHelp?: { text: string; globs: string[]; always: string }
   outcome?: string
+  onDropInside?: DropHandler
 }
 
 const stateLabel: Record<RunState, string> = {
@@ -90,6 +102,17 @@ const Chevron = ({ open }: { open: boolean }) => (
   </svg>
 )
 
+function KindGlyph({ kind }: { kind: string }) {
+  const k = kind.toLowerCase()
+  if (k === 'agent') return <span className="kind-glyph" data-k="agent" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 2l1.8 4.2L14 8l-4.2 1.8L8 14l-1.8-4.2L2 8l4.2-1.8L8 2z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg></span>
+  if (k === 'command') return <span className="kind-glyph" data-k="command" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 5l3 3-3 3M8 11h5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
+  if (k === 'person') return <span className="kind-glyph" data-k="person" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5.5" r="2.5" stroke="currentColor" strokeWidth="1.5" /><path d="M3.5 13.5c.6-2.3 2.3-3.5 4.5-3.5s3.9 1.2 4.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>
+  if (k === 'gate') return <span className="kind-glyph" data-k="gate" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 2l5.5 6L8 14 2.5 8 8 2z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg></span>
+  if (k === 'branch') return <span className="kind-glyph" data-k="branch" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 3v10M4 8c0-2 2-3 4-3h4M4 8c0 2 2 3 4 3h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>
+  if (k === 'parallel') return <span className="kind-glyph" data-k="parallel" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M3 8h10M3 12h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>
+  return null
+}
+
 // Clicks anywhere on a card toggle it, except on controls and inside the open body, where people read and select text.
 const fromCard = (e: MouseEvent) => !(e.target as HTMLElement).closest('input, button, a, textarea, select, .step-body')
 
@@ -98,13 +121,24 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
   const compact = useZoomedOut()
   const open = data.expanded && !compact
   const busy = data.state === 'running'
+  const [dropOver, setDropOver] = useState(false)
+  const kindKey = data.kind.toLowerCase()
   return (
-    <div ref={ref} className="step" data-state={data.state} data-open={open || undefined} data-lit={data.highlighted || undefined}
-      onClick={(e) => { if (fromCard(e)) data.toggle() }}>
+    <div ref={ref} className="step" data-kind={kindKey} data-state={data.state} data-open={open || undefined} data-lit={data.highlighted || undefined} data-drop-over={dropOver || undefined}
+      onClick={(e) => { if (fromCard(e)) data.toggle() }}
+      onDragOver={(e) => { if (!data.onDropAfter) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setDropOver(true) }}
+      onDragLeave={() => setDropOver(false)}
+      onDrop={(e) => {
+        if (!data.onDropAfter) return
+        e.preventDefault(); e.stopPropagation(); setDropOver(false)
+        const k = readDragKind(e)
+        if (k) data.onDropAfter(k)
+      }}>
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="t" type="target" position={Position.Top} />
       <div className="step-head">
         <span className="dot" aria-hidden="true" />
+        <KindGlyph kind={data.kind} />
         <span className="step-title">{data.title}</span>
         <span className="step-state">{stateLabel[data.state]}</span>
         {!compact && (
@@ -114,6 +148,10 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
         )}
       </div>
       {!compact && <div className="step-meta">{data.kind} · {data.meta}</div>}
+      {!compact && data.command && <div className="step-cmd"><code>$ {data.command}</code></div>}
+      {!compact && data.cases && data.cases.length > 0 && (
+        <div className="step-cases">{data.cases.map((c) => <span key={c} className="case-chip">{c}</span>)}</div>
+      )}
       {!compact && data.result && <div className="step-result"><code>{data.result}</code></div>}
       {!compact && data.verdict && <div className="step-result">{data.verdict}</div>}
       {!compact && data.reason && <div className="step-reason" title={data.reason}>{data.reason}</div>}
@@ -242,8 +280,17 @@ function Pins({ count, help }: { count: number; help: NonNullable<LoopData['pinH
 export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
   const compact = useZoomedOut()
   const pinChanged = (data.pinned?.changed.length ?? 0) > 0
+  const [dropOver, setDropOver] = useState(false)
   return (
-    <div className="loop" data-outcome={data.outcome} data-flagged={pinChanged || undefined}>
+    <div className="loop" data-outcome={data.outcome} data-flagged={pinChanged || undefined} data-drop-over={dropOver || undefined}
+      onDragOver={(e) => { if (!data.onDropInside) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setDropOver(true) }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setDropOver(false) }}
+      onDrop={(e) => {
+        if (!data.onDropInside) return
+        e.preventDefault(); e.stopPropagation(); setDropOver(false)
+        const k = readDragKind(e)
+        if (k) data.onDropInside(k)
+      }}>
       <Handle id="t" type="target" position={Position.Top} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="b" type="source" position={Position.Bottom} />
@@ -272,6 +319,7 @@ export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
           </div>
         )}
       </header>
+      {data.onDropInside && <div className="loop-drop-hint" aria-hidden="true">Drop inside {data.title}</div>}
     </div>
   )
 }

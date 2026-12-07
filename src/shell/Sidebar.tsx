@@ -16,6 +16,7 @@ type Props = {
   projects: ProjectSummary[]; project?: string; routines?: RoutineSummary[]; runs?: RunSummary[]; route: Route
   onProject: (id: string) => void; onRoutine: (file: string) => void; onRun: (id: string) => void
   onAdd: (path: string) => Promise<void>; onRemove: (id: string) => void
+  onNewRoutine?: (name: string) => Promise<void>
 }
 
 export function Sidebar(p: Props) {
@@ -63,6 +64,7 @@ export function Sidebar(p: Props) {
               </ul>
             </nav>
             {p.routines?.length === 0 && <p className="empty">No routines yet.</p>}
+            {p.onNewRoutine && <NewRoutine onCreate={p.onNewRoutine} />}
           </section>
         )}
 
@@ -89,6 +91,31 @@ export function Sidebar(p: Props) {
         )}
       </div>
     </aside>
+  )
+}
+
+function NewRoutine({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string>()
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (open) input.current?.focus() }, [open])
+  const close = () => { setOpen(false); setName(''); setError(undefined) }
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!name.trim()) return
+    try { await onCreate(name.trim()); close() } catch (err) { setError((err as Error).message) }
+  }
+  if (!open) return <button className="link" onClick={() => setOpen(true)}>New routine…</button>
+  return (
+    <form className="add" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape') close() }}>
+      <input ref={input} value={name} onChange={(e) => { setName(e.target.value); setError(undefined) }} placeholder="my-loop" aria-label="Routine name" spellCheck={false} autoComplete="off" />
+      {error && <p className="hint bad" role="alert">{error}</p>}
+      <div className="add-actions">
+        <button className="btn accent" type="submit" disabled={!name.trim()}>Create</button>
+        <button className="btn" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
   )
 }
 

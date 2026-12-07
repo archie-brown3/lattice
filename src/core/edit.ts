@@ -26,13 +26,18 @@ export function apply(r: Routine, e: Edit): Routine {
   return out
 }
 
+/** Errors present in `after` and not in `before`, matched on rule, at and message. */
+export function introduced(before: Routine, after: Routine): { issues: Issue[]; introduced: Issue[] } {
+  const key = (i: Issue) => JSON.stringify([i.rule, i.at, i.message])
+  const had = new Set(validate(before).filter((i) => i.level === 'error').map(key))
+  const issues = validate(after)
+  return { issues, introduced: issues.filter((i) => i.level === 'error' && !had.has(key(i))) }
+}
+
 /** apply, then validate. introduced: errors present after the edit and not before, matched on rule, at and message. Throws what apply throws. */
 export function tryEdit(r: Routine, e: Edit): { routine: Routine; issues: Issue[]; introduced: Issue[] } {
   const routine = apply(r, e)
-  const key = (i: Issue) => JSON.stringify([i.rule, i.at, i.message])
-  const had = new Set(validate(r).filter((i) => i.level === 'error').map(key))
-  const issues = validate(routine)
-  return { routine, issues, introduced: issues.filter((i) => i.level === 'error' && !had.has(key(i))) }
+  return { routine, ...introduced(r, routine) }
 }
 
 /** Every list of blocks a block holds: loop and map body, parallel branches, branch cases and else. */

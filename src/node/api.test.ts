@@ -40,7 +40,7 @@ after(() => { for (const s of servers) s.close() })
 
 const call = async (method: string, url: string, body?: unknown, b = base) => {
   // Writes always say they are JSON, even without a body: the server refuses anything a web page could send cross-site.
-  const write = method === 'POST' || method === 'DELETE'
+  const write = method === 'POST' || method === 'PUT' || method === 'DELETE'
   const res = await fetch(b + url, { method, ...(write ? { headers: { 'content-type': 'application/json' } } : {}), ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const text = await res.text()
   return { status: res.status, text, json: () => JSON.parse(text) }
@@ -262,4 +262,40 @@ test('POST /api/pick-folder returns a picked path or cancelled, behind the JSON 
     req.end()
   })
   assert.equal(status, 415)
+})
+
+test('POST and PUT /api/projects/:p/routines create, save, detect conflicts, and refuse errors', async () => {
+  const { id } = project('edit-api')
+  const created = await call('POST', `/api/projects/${id}/routines`, { file: 'my-loop' })
+  assert.equal(created.status, 200)
+  const detail = created.json()
+  assert.equal(detail.file, 'my-loop.json')
+  assert.ok(detail.version)
+  assert.ok(detail.roles.includes('builder'))
+  assert.equal((await call('POST', `/api/projects/${id}/routines`, { file: 'my-loop' })).status, 409)
+
+  // Save a valid routine update
+  const next = { ...detail.routine, blocks: [{ kind: 'step', id: 's1', title: 'Check', run: { kind: 'command', command: 'echo ok' } }] }
+  const saved = await call('PUT', `/api/projects/${id}/routines/my-loop.json`, { base: detail.version, routine: next })
+  assert.equal(saved.status, 200)
+  const savedDetail = saved.json()
+  assert.equal(savedDetail.routine.blocks.length, 1)
+  assert.notEqual(savedDetail.version, detail.version)
+
+  // Stale base -> 409
+  const stale = await call('PUT', `/api/projects/${id}/routines/my-loop.json`, { base: detail.version, routine: next })
+  assert.equal(stale.status, 409)
+
+  // Introduced validator error -> 400
+  const badLoop = { ...savedDetail.routine, blocks: [{ kind: 'loop', id: 'l1', body: [], until: { kind: 'iterations', n: 1 }, limits: { iterations: 0 } }] }
+  const refused = await call('PUT', `/api/projects/${id}/routines/my-loop.json`, { base: savedDetail.version, routine: badLoop })
+  assert.equal(refused.status, 400)
+
+  // Undo restores previous routine through the base hash
+  const undone = await call('PUT', `/api/projects/${id}/routines/my-loop.json`, { base: savedDetail.version, routine: detail.routine, undo: true })
+  assert.equal(undone.status, 200)
+  assert.equal(undone.json().routine.blocks.length, 0)
+
+  // PUT without application/json -> 415
+  assert.equal(await send('PUT', `/api/projects/${id}/routines/my-loop.json`, { 'content-type': 'text/plain' }, '{}'), 415)
 })
