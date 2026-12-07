@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlow, Background, BackgroundVariant, useNodesState, useReactFlow, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
 import { ExitNode, JoinNode, LoopNode, StepNode, type ExitData, type ExitRow, type JoinData, type LoopData, type StepData } from './nodes'
-import { callHref, conditionOf, exitId, failureReason, inspected, joinId, judgeText, keyOpens, money, pinHelp, roundLabel, toGraph } from './graph.ts'
+import { blockIdForNode, callHref, conditionOf, exitId, failureReason, inspected, joinId, judgeText, keyOpens, money, pinHelp, roundLabel, toGraph } from './graph.ts'
 import { clock } from './live.ts'
 import { edgeAxis, layout } from './layout.ts'
 import type { Live } from './demo.ts'
@@ -168,8 +168,8 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
   const buildNodes = useCallback((): Node[] => [
     ...frames.map((l) => ({ id: l.id, type: 'loop', parentId: graph.parentOf[l.id], position: { x: 0, y: 0 }, data: {}, style: { width: 320, height: 200 }, selectable: false })),
     ...graph.nodes.map((n) => ({ id: n.id, type: n.kind === 'exit' || n.kind === 'join' ? n.kind : 'step', parentId: n.parent, position: { x: 0, y: 0 }, data: {} })),
-    // Only nodes that open the Inspector are tab stops.
-  ].map((n) => ({ ...n, focusable: !!find(routine, n.id) })) as Node[], [frames, graph, routine])
+    // Every node backed by a block (including loop exits and parallel/map joins) is a tab stop.
+  ].map((n) => ({ ...n, focusable: !!blockIdForNode(routine, n.id) })) as Node[], [frames, graph, routine])
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(buildNodes())
   const structureKey = [...frames.map((f) => `${f.id}:${graph.parentOf[f.id] ?? ''}`), ...graph.nodes.map((n) => `${n.id}:${n.parent ?? ''}`)].join('|')
   useEffect(() => {
@@ -181,7 +181,11 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
       })
     })
   }, [structureKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  const flowNodes = useMemo(() => nodes.map((n) => ({ ...n, data: data[n.id], ...(n.id === selected ? { domAttributes: { 'data-selected': '' } as Node['domAttributes'] } : {}) })), [nodes, data, selected])
+  // Never pass a node whose data was just removed (e.g. during the render right after deleting a block).
+  const flowNodes = useMemo(
+    () => nodes.filter((n) => data[n.id] !== undefined).map((n) => ({ ...n, data: data[n.id]!, ...(blockIdForNode(routine, n.id) === selected ? { domAttributes: { 'data-selected': '' } as Node['domAttributes'] } : {}) })),
+    [nodes, data, routine, selected],
+  )
 
   const edges: Edge[] = useMemo(() => graph.edges.map(({ source, target, label }) => {
     // Edges that merge turn late, just above their target, so a long one never runs behind a card on the way.
@@ -213,7 +217,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
       }
     }).catch((e) => console.error('layout failed', e))
     return () => { cancelled = true }
-  }, [key, fonts]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, structureKey, fonts]) // eslint-disable-line react-hooks/exhaustive-deps
 
 
   return (
@@ -234,7 +238,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
           const id = el.classList.contains('react-flow__node') ? keyOpens(routine, e.key, el.dataset.id) : undefined
           if (id) { e.preventDefault(); onSelect?.(id) }
         }}
-        onNodeClick={(_, n) => { if (find(routine, n.id)) onSelect?.(n.id) }} onPaneClick={() => onSelect?.(null)}
+        onNodeClick={(_, n) => { const target = blockIdForNode(routine, n.id); if (target) onSelect?.(target) }} onPaneClick={() => onSelect?.(null)}
         minZoom={0.25} maxZoom={1.5}
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#34312d" />

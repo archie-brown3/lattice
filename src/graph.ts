@@ -60,8 +60,15 @@ export function failureReason(live: Live, id: string): string | undefined {
   return live.exits[id]?.reason.replace(/^(\w*Error: )?(step \S+ attempt \d+: )?/, '')
 }
 
+/** The block id that owns a canvas node: `<loop>:exit` -> `<loop>`, `<id>:join` -> `<id>`, else the id itself if it's a block. */
+export const blockIdForNode = (r: Routine, id?: string): string | undefined => {
+  if (!id) return undefined
+  const base = id.replace(/:(exit|join)$/, '')
+  return find(r, base) ? base : undefined
+}
+
 /** The block a key press on a focused canvas node opens: Enter or Space, as a click would. */
-export const keyOpens = (r: Routine, key: string, id?: string) => ((key === 'Enter' || key === ' ') && id && find(r, id) ? id : undefined)
+export const keyOpens = (r: Routine, key: string, id?: string) => ((key === 'Enter' || key === ' ') ? blockIdForNode(r, id) : undefined)
 
 export const exitId = (loopId: string) => `${loopId}:exit`
 export const joinId = (id: string) => `${id}:join`

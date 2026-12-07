@@ -54,9 +54,12 @@ const useNow = (ms: number) => {
   return now
 }
 
-class Boundary extends Component<{ children: ReactNode }, { error?: string }> {
-  state: { error?: string } = {}
+class Boundary extends Component<{ resetKey?: string; children: ReactNode }, { error?: string; resetKey?: string }> {
+  state: { error?: string; resetKey?: string } = {}
   static getDerivedStateFromError(e: Error) { return { error: e.message } }
+  static getDerivedStateFromProps(props: { resetKey?: string }, state: { error?: string; resetKey?: string }) {
+    return state.error && props.resetKey !== state.resetKey ? { error: undefined, resetKey: props.resetKey } : { resetKey: props.resetKey }
+  }
   render() { return this.state.error ? <Note mono bad>This routine could not be drawn: {this.state.error}</Note> : this.props.children }
 }
 
@@ -198,7 +201,7 @@ function DesignView({ file, bar, selected, onSelect, onStarted, onEdited }: {
                 onPick={(kind) => void dropBlock(kind, pickAt())}
               />
             )}
-            <Boundary key={file}>
+            <Boundary key={file} resetKey={d.version}>
               <Canvas
                 key={file}
                 routine={d.routine}

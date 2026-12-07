@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { AttemptDetail } from '../api-types.ts'
-import type { Block } from '../core/model.ts'
+import { describe } from '../core/conditions.ts'
+import type { Block, Condition, Evidence, Op } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
+import type { PaletteKind } from './blocks.ts'
 import { api } from './client.ts'
 import type { Editor } from './editor.ts'
 import { inspect, manifestView, money } from './inspect.ts'
@@ -131,20 +133,58 @@ function EditFields({ block, editor, onRemoved }: { block: Block; editor: Editor
       )}
 
       {block.kind === 'loop' && (
-        <div className="insp-row">
-          <NumberField label="Max rounds" value={block.limits.iterations} step={1} min={1} onSave={(v) => { if (v !== undefined) set('limits.iterations', Math.round(v)) }} />
-          <NumberField label="Spending cap ($)" value={block.limits.usd} step={0.1} min={0.05} onSave={(v) => set('limits.usd', v)} />
-        </div>
+        <>
+          <div className="insp-row">
+            <NumberField label="Max rounds" value={block.limits.iterations} step={1} min={1} onSave={(v) => { if (v !== undefined) set('limits.iterations', Math.round(v)) }} />
+            <NumberField label="Spending cap ($)" value={block.limits.usd} step={0.1} min={0.05} onSave={(v) => set('limits.usd', v)} />
+          </div>
+          <ConditionEditor label="Stops when" value={block.until} onChange={(c) => set('until', c)} />
+          <TextField
+            label="Pinned files (comma-separated)"
+            value={(block.pin ?? []).join(', ')}
+            mono
+            onSave={(v) => {
+              const list = v.split(',').map((s) => s.trim()).filter(Boolean)
+              set('pin', list.length > 0 ? list : undefined)
+            }}
+          />
+        </>
       )}
 
       {block.kind === 'gate' && (
-        <label className="insp-field">
-          <span>On fail</span>
-          <select value={typeof block.onFail === 'string' ? block.onFail : 'retry'} onChange={(e) => set('onFail', e.target.value)}>
-            <option value="retry">Go round again</option>
-            <option value="stop">Stop the run</option>
-          </select>
-        </label>
+        <>
+          <ConditionEditor label="Passes when" value={block.pass} onChange={(c) => set('pass', c)} />
+          <label className="insp-field">
+            <span>On fail</span>
+            <select value={typeof block.onFail === 'string' ? block.onFail : 'retry'} onChange={(e) => set('onFail', e.target.value)}>
+              <option value="retry">Go round again</option>
+              <option value="stop">Stop the run</option>
+            </select>
+          </label>
+        </>
+      )}
+
+      {block.kind === 'branch' && (
+        <>
+          {typeof block.on === 'string'
+            ? <TextField label="Route on output" value={block.on} mono onSave={(v) => { if (v.trim()) set('on', v.trim()) }} />
+            : <ConditionEditor label="Condition" value={block.on} onChange={(c) => set('on', c)} />}
+          <div className="insp-cases">
+            <span className="insp-sub">Cases</span>
+            {[...Object.entries(block.cases), ...(block.else ? [['else', block.else] as const] : [])].map(([name, list]) => (
+              <div key={name} className="insp-case">
+                <div className="insp-case-head">
+                  <b>{name}</b>
+                  <span className="hint">{list.length} block{list.length === 1 ? '' : 's'}</span>
+                  <AddCaseBlock disabled={editor.saving} onAdd={(k) => void editor.addBlock(k, { in: block.id, case: name })} />
+                </div>
+                {list.length > 0 && (
+                  <p className="insp-case-list">{list.map((b) => b.title ?? b.id).join(' → ')}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
       )}
 
       {editor.error && <p className="insp-issue" data-level="error" role="alert">{editor.error}</p>}
@@ -154,6 +194,104 @@ function EditFields({ block, editor, onRemoved }: { block: Block; editor: Editor
           Remove block
         </button>
       </div>
+    </div>
+  )
+}
+
+function AddCaseBlock({ disabled, onAdd }: { disabled?: boolean; onAdd: (k: PaletteKind) => void }) {
+  return (
+    <select
+      className="case-add"
+      aria-label="Add block to case"
+      disabled={disabled}
+      value=""
+      onChange={(e) => { if (e.target.value) onAdd(e.target.value as PaletteKind) }}
+    >
+      <option value="">+ Add block…</option>
+      <option value="agent">Agent</option>
+      <option value="command">Command</option>
+      <option value="human">Person</option>
+      <option value="gate">Checkpoint</option>
+    </select>
+  )
+}
+
+function defaultCondition(kind: 'tests' | 'approval' | 'judge' | 'check'): Condition {
+  if (kind === 'tests') return { kind: 'tests', command: 'npm test', label: 'tests pass' }
+  if (kind === 'approval') return { kind: 'approval', who: 'you' }
+  if (kind === 'judge') return { kind: 'judge', criteria: ['Output meets the goal'], inspects: ['files'], threshold: 0.8, role: 'judge', model: 'haiku' }
+  return { kind: 'check', ref: 'step.done', op: '==', value: true }
+}
+
+function ConditionEditor({ label, value, onChange }: { label: string; value: Condition; onChange: (c: Condition) => void }) {
+  const simple = value.kind === 'tests' || value.kind === 'approval' || value.kind === 'judge' || value.kind === 'check'
+  return (
+    <div className="insp-cond">
+      <label className="insp-field">
+        <span>{label}</span>
+        <select
+          value={simple ? value.kind : 'other'}
+          onChange={(e) => {
+            const k = e.target.value
+            if (k === 'tests' || k === 'approval' || k === 'judge' || k === 'check') onChange(defaultCondition(k))
+          }}
+        >
+          <option value="tests">Tests command</option>
+          <option value="approval">Human approval</option>
+          <option value="judge">AI judge</option>
+          <option value="check">Check output</option>
+          {!simple && <option value="other">{describe(value)}</option>}
+        </select>
+      </label>
+
+      {value.kind === 'tests' && (
+        <TextField label="Test command" value={value.command} mono onSave={(cmd) => { if (cmd.trim()) onChange({ ...value, command: cmd.trim() }) }} />
+      )}
+
+      {value.kind === 'approval' && (
+        <TextField label="Approver" value={value.who} onSave={(who) => { if (who.trim()) onChange({ ...value, who: who.trim() }) }} />
+      )}
+
+      {value.kind === 'judge' && (
+        <>
+          <TextField
+            label="Criteria (one per line)"
+            value={value.criteria.join('\n')}
+            multi
+            onSave={(text) => {
+              const criteria = text.split('\n').map((s) => s.trim()).filter(Boolean)
+              if (criteria.length > 0) onChange({ ...value, criteria })
+            }}
+          />
+          <label className="insp-field">
+            <span>Judge inspects</span>
+            <select
+              value={value.inspects.includes('files') && value.inspects.includes('transcript') ? 'both' : value.inspects[0] ?? 'files'}
+              onChange={(e) => {
+                const v = e.target.value
+                const inspects: Evidence[] = v === 'both' ? ['files', 'transcript'] : [v as Evidence]
+                onChange({ ...value, inspects })
+              }}
+            >
+              <option value="files">Project files</option>
+              <option value="transcript">Agent transcript</option>
+              <option value="both">Files &amp; transcript</option>
+            </select>
+          </label>
+        </>
+      )}
+
+      {value.kind === 'check' && (
+        <div className="insp-row">
+          <TextField label="Output ref" value={value.ref} mono onSave={(ref) => { if (ref.trim()) onChange({ ...value, ref: ref.trim() }) }} />
+          <label className="insp-field">
+            <span>Operator</span>
+            <select value={value.op} onChange={(e) => onChange({ ...value, op: e.target.value as Op })}>
+              {(['==', '!=', '>', '>=', '<', '<='] as const).map((op) => <option key={op} value={op}>{op}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
     </div>
   )
 }

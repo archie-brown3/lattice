@@ -82,12 +82,13 @@ export function makeBlock(kind: PaletteKind, routine: Routine, defaultRole = 'bu
     case 'branch': {
       const id = nextId(routine, 'route')
       const passId = nextId(routine, 'on-pass', new Set([id]))
+      const failId = nextId(routine, 'on-fail', new Set([id, passId]))
       return {
         kind: 'branch', id, title: 'Route by check',
         on: { kind: 'tests', command: 'true', label: 'check passes' },
         cases: {
           pass: [{ kind: 'step', id: passId, title: 'When it passes', run: { kind: 'command', command: 'echo pass' } }],
-          fail: [],
+          fail: [{ kind: 'step', id: failId, title: 'When it fails', run: { kind: 'command', command: 'echo fail' } }],
         },
       }
     }
