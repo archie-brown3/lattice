@@ -36,8 +36,7 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 /* Top bar */
 .bar { display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 52px; border-bottom: 1px solid var(--line); background: var(--s1); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 500; }
-.mark { width: 14px; height: 14px; border-radius: 4px; background:
-  conic-gradient(from 90deg, var(--accent) 0 25%, transparent 0 50%, var(--accent) 0 75%, transparent 0) 0 0 / 7px 7px; }
+.mark { width: 18px; height: 18px; flex: none; background: url('/favicon.svg') center / contain no-repeat; }
 .crumb { color: var(--t3); } .crumb span { margin: 0 2px; }
 .status { display: flex; align-items: center; gap: 8px; color: var(--t2); font-variant-numeric: tabular-nums; }
 .grow { flex: 1; }
