@@ -16,6 +16,20 @@ Compose complex routines from individual agents, with built-in context managemen
 
 Design, run and observe everything from simple agent loops to interconnected workflows. Get started quickly with ready-to-use templates.
 
+<br/>
+
+<p align="center">
+  <img src="docs/screenshot-design.png" width="840" alt="Lattice visual routine designer — blocks palette, branch workflow canvas, plain-English node inspector, and prompt bar" />
+</p>
+<p align="center"><sub><b>Design view</b> — visual blocks palette, structured routine canvas, plain-English Node Inspector, and natural-language prompt bar.</sub></p>
+
+<br/>
+
+<p align="center">
+  <img src="docs/screenshot-run.png" width="840" alt="Lattice live run observation — nested loops, live step telemetry, spend budgets, and verification gates" />
+</p>
+<p align="center"><sub><b>Live run observation</b> — nested agent loops, real-time step telemetry, spend ceilings, and verification gates.</sub></p>
+
 </div>
 
 ## Start here
