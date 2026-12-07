@@ -16,11 +16,12 @@ type Props = {
   projects: ProjectSummary[]; project?: string; routines?: RoutineSummary[]; runs?: RunSummary[]; route: Route
   onProject: (id: string) => void; onRoutine: (file: string) => void; onRun: (id: string) => void
   onAdd: (path: string) => Promise<void>; onRemove: (id: string) => void
-  onNewRoutine?: (name: string) => Promise<void>
+  onNewRoutine?: (name: string) => Promise<void>; onDeleteRoutine?: (file: string) => Promise<void>
 }
 
 export function Sidebar(p: Props) {
   const [all, setAll] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<string>()
   const runs = [...(p.runs ?? [])].sort((a, b) => b.started.localeCompare(a.started))
   const shown = all ? runs : runs.slice(0, SHOWN)
   const inRuns = p.route.view === 'runs'
@@ -52,13 +53,27 @@ export function Sidebar(p: Props) {
             <nav aria-label="Routines">
               <ul>
                 {p.routines?.map((r) => (
-                  <li key={r.file} className="row">
+                  <li key={r.file} className="row" onMouseLeave={() => { if (confirmDelete === r.file) setConfirmDelete(undefined) }}>
                     <button className="row-main" aria-current={!inRuns && r.file === p.route.routine ? 'true' : undefined} onClick={() => p.onRoutine(r.file)} title={r.name}>
                       <span className="row-name">{stem(r.file)}</span>
                       {/* A .ts routine lists with no errors until it is opened, so a count is only ever shown, never a clean bill. */}
                       {r.errors > 0 && <span className="tag bad">{r.errors} error{r.errors > 1 ? 's' : ''}</span>}
                       <span className="tag mono">{r.file.endsWith('.ts') ? 'ts' : 'json'}</span>
                     </button>
+                    {r.editable && p.onDeleteRoutine && (
+                      <button
+                        className={confirmDelete === r.file ? 'row-act danger' : 'row-act'}
+                        onClick={() => {
+                          if (confirmDelete === r.file) { setConfirmDelete(undefined); void p.onDeleteRoutine!(r.file) }
+                          else setConfirmDelete(r.file)
+                        }}
+                        onBlur={() => { if (confirmDelete === r.file) setConfirmDelete(undefined) }}
+                        title={confirmDelete === r.file ? `Click again to delete ${r.file}` : `Delete ${r.file}`}
+                        aria-label={confirmDelete === r.file ? `Confirm delete ${stem(r.file)}` : `Delete ${stem(r.file)}`}
+                      >
+                        {confirmDelete === r.file ? 'Delete?' : 'Delete'}
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

@@ -298,4 +298,9 @@ test('POST and PUT /api/projects/:p/routines create, save, detect conflicts, and
 
   // PUT without application/json -> 415
   assert.equal(await send('PUT', `/api/projects/${id}/routines/my-loop.json`, { 'content-type': 'text/plain' }, '{}'), 415)
+
+  // DELETE routine
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/my-loop.json`)).status, 200)
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/my-loop.json`)).status, 404)
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/foo.ts`)).status, 400)
 })

@@ -133,6 +133,7 @@ export default function Shell() {
         onAdd={async (path) => { const added = await api.addProject(path); projects.reload(); go({ project: added.id, routine: undefined, run: undefined, node: undefined, view: 'design' }) }}
         onRemove={async (id) => { await api.removeProject(id); projects.reload(); if (id === route.project) go({ project: undefined, routine: undefined, run: undefined, node: undefined, view: 'design' }) }}
         onNewRoutine={project ? async (name) => { const created = await api.createRoutine(project, name); routines.reload(); nav({ routine: created.file }) } : undefined}
+        onDeleteRoutine={project ? async (f) => { await api.deleteRoutine(project, f); routines.reload(); if (f === file) nav({ routine: undefined }) } : undefined}
       />
       <main className="main">{stage}</main>
     </div>

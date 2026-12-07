@@ -2,7 +2,7 @@
 // It never imports a launcher; start, stop and prompt go through the one passed in. Anything it reads lives under a
 // project's `.lattice/`, and every path segment of a request must be a safe name before any route sees it.
 import { execFile } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import type { ApiError, Launcher, Reply } from '../api-types.ts'
@@ -129,6 +129,16 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
       const out = saveFile(full, routine as Routine, { base, undo })
       if (!out.written) throw new HttpError(out.conflict ? 409 : 400, out.error ?? 'could not save routine')
       return readRoutine(dir, params.file!)
+    }],
+    ['DELETE', ['projects', ':p', 'routines', ':file'], ({ project, params }) => {
+      const dir = project()
+      const file = params.file!
+      if (!file.endsWith('.json')) throw bad('only .json routines can be deleted from the app')
+      if (prompting.has(params.p!)) throw new HttpError(409, 'the prompt bar is changing this project; try again once it finishes')
+      const full = path.join(dir, '.lattice', 'routines', file)
+      if (!existsSync(full)) throw new HttpError(404, `no routine ${file} in ${dir}`)
+      rmSync(full)
+      return {}
     }],
     ['GET', ['projects', ':p', 'runs'], ({ project }) => listRuns(project())],
     ['GET', ['projects', ':p', 'runs', ':run', 'routine.json'], ({ run, res }) => textFile(res, path.join(run(), 'routine.json'), 'application/json')],

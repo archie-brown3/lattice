@@ -32,6 +32,7 @@ export const api = {
   createRoutine: (p: string, file: string) => call<RoutineDetail>('POST', `${root(p)}/routines`, { file }),
   routine: (p: string, file: string) => call<RoutineDetail>('GET', `${root(p)}/routines/${seg(file)}`),
   saveRoutine: (p: string, file: string, body: { base: string; routine: Routine; undo?: boolean }) => call<RoutineDetail>('PUT', `${root(p)}/routines/${seg(file)}`, body),
+  deleteRoutine: (p: string, file: string) => call<void>('DELETE', `${root(p)}/routines/${seg(file)}`),
   runs: (p: string) => call<RunSummary[]>('GET', `${root(p)}/runs`),
   start: (p: string, file: string, harness: 'claude' | 'agy' = 'claude') => call<{ run: string }>('POST', `${root(p)}/runs`, { file, harness }),
   stop: (p: string, run: string) => call<{ stopped: boolean; reason?: string }>('POST', `${runBase(p, run)}stop`),

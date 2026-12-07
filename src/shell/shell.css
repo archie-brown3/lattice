@@ -30,6 +30,7 @@
 .row-act { all: unset; box-sizing: border-box; position: absolute; right: 4px; height: 22px; padding: 0 8px; border-radius: 5px; font-size: 12px; color: var(--t2); background: var(--s3); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; }
 .row:hover .row-act, .row:focus-within .row-act, .row[data-missing] .row-act { opacity: 1; pointer-events: auto; }
 .row-act:hover { color: var(--t1); }
+.row-act.danger { color: var(--bad); opacity: 1; pointer-events: auto; }
 .row[data-missing] .row-main { padding-right: 70px; }
 .row:hover .row-main:not(:disabled) .tag { visibility: hidden; }
 
