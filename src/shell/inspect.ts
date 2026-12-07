@@ -92,22 +92,39 @@ export const loadFailure = (file: string, message: string) => (message.startsWit
  * The role's plugin is the routine's; everything else is the person's own setup, which `settings` says whether it was loaded.
  */
 export function manifestView(manifest: unknown) {
-  const m = manifest as { settings?: unknown; loaded?: { model?: unknown; tools?: unknown; plugins?: unknown; mcp_servers?: unknown } } | null | undefined
+  const m = manifest as { harness?: unknown; settings?: unknown; loaded?: { model?: unknown; tools?: unknown; plugins?: unknown; mcp_servers?: unknown } } | null | undefined
   const l = m?.loaded
   if (!l || typeof l !== 'object') return undefined
+  const harness = m?.harness === 'pi' ? 'pi' : m?.harness === 'agy' ? 'agy' : 'claude'
   const names = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : (x as { name?: string })?.name ?? '')).filter(Boolean) : [])
   const all = names(l.plugins)
   const safe = m.settings === 'safe' // only judges run in safe mode, which lists installed plugins and loads none
   const plugins = safe ? [] : all.filter((p) => !p.startsWith('lattice-role-'))
   const tools = names(l.tools)
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const heading = safe ? `Judge session setup (${count(tools.length, 'tool')})`
+    : harness === 'pi' ? `Your pi setup (${count(tools.length, 'tool')})`
+    : harness === 'agy' ? `Your agy setup (${count(tools.length, 'tool')})`
+    : `Your Claude Code setup (${count(plugins.length, 'plugin')}, ${count(tools.length, 'tool')})`
+  const note = safe ? 'Judges run in safe mode, without your setup.'
+    : harness === 'pi' ? m.settings === 'inherit' ? 'This session ran with your own pi setup, context files included.' : "Sessions add the role's skills; your own context files stay out."
+    : harness === 'agy' ? m.settings === 'inherit' ? 'This session ran with your whole setup as is.' : 'Sessions load your own setup, with slash commands off.'
+    : m.settings === 'inherit' ? 'This session inherited your whole setup, your personal CLAUDE.md included.'
+    : "Sessions load your setup plus the role's skills; your personal CLAUDE.md stays out."
   return {
     ...(typeof l.model === 'string' ? { model: l.model } : {}),
     rolePlugin: all.find((p) => p.startsWith('lattice-role-')),
     plugins, servers: names(l.mcp_servers), tools,
-    heading: safe ? `Judge session setup (${count(tools.length, 'tool')})` : `Your Claude Code setup (${count(plugins.length, 'plugin')}, ${count(tools.length, 'tool')})`,
-    note: safe ? 'Judges run in safe mode, without your setup.'
-      : m.settings === 'inherit' ? 'This session inherited your whole setup, your personal CLAUDE.md included.'
-      : "Sessions load your setup plus the role's skills; your personal CLAUDE.md stays out.",
+    heading, note,
   }
+}
+
+/** How to reattach a person to a finished session, in the words of the harness that ran it. */
+export function resumeCommand(manifest: unknown, session?: string): string | undefined {
+  const m = manifest as { harness?: unknown; session?: unknown } | null | undefined
+  const sid = session ?? (typeof m?.session === 'string' ? m.session : undefined)
+  if (!sid) return undefined
+  if (m?.harness === 'pi') return `pi --session ${sid}`
+  if (m?.harness === 'agy') return `agy --resume ${sid}`
+  return `claude --resume ${sid}`
 }

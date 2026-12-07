@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Gate, Step } from '../core/model.ts'
 import { fresh, reduce } from '../demo.ts'
-import { inspect, loadFailure, manifestView, money, shapeErrors } from './inspect.ts'
+import { inspect, loadFailure, manifestView, money, resumeCommand, shapeErrors } from './inspect.ts'
 
 const agent: Step = { kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder', model: 'haiku', budget: { usd: 0.1, turns: 3 }, prompt: 'Write notes.md' }, in: ['plan'], out: ['file'] }
 const gate: Gate = { kind: 'gate', id: 'review', pass: { kind: 'tests', command: 'npm test' } }
@@ -90,6 +90,15 @@ test('the setup note never claims what the session did not do', () => {
   assert.equal(manifestView({ settings: 'inherit', loaded })!.note, 'This session inherited your whole setup, your personal CLAUDE.md included.')
   assert.equal(manifestView(undefined), undefined)
   assert.equal(manifestView({ loaded: 3 }), undefined)
+})
+
+test('manifestView and resumeCommand adapt to pi and agy harnesses', () => {
+  const pi = manifestView({ harness: 'pi', settings: 'isolated', loaded: { model: 'openai/gpt-5.4', tools: ['read', 'bash'], plugins: [], mcp_servers: [] } })
+  assert.match(pi?.heading ?? '', /pi setup/)
+  assert.equal(resumeCommand({ harness: 'pi', session: 's-pi' }), 'pi --session s-pi')
+  assert.equal(resumeCommand({ harness: 'agy', session: 's-agy' }), 'agy --resume s-agy')
+  assert.equal(resumeCommand({ harness: 'claude', session: 's-cl' }), 'claude --resume s-cl')
+  assert.equal(resumeCommand(undefined, 's-fallback'), 'claude --resume s-fallback')
 })
 
 test('a load failure names the file once', () => {

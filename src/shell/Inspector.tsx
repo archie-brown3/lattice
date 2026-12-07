@@ -1,19 +1,26 @@
 import { useEffect, useState } from 'react'
-import type { AttemptDetail } from '../api-types.ts'
+import type { AttemptDetail, HarnessInfo } from '../api-types.ts'
 import { describe } from '../core/conditions.ts'
-import type { Block, Condition, Evidence, Op } from '../core/model.ts'
+import { EFFORTS, type Block, type Condition, type Evidence, type Op } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import type { PaletteKind } from './blocks.ts'
 import { api } from './client.ts'
 import type { Editor } from './editor.ts'
-import { inspect, manifestView, money } from './inspect.ts'
+import { inspect, manifestView, money, resumeCommand } from './inspect.ts'
 
 const WORD = { idle: 'Not started', running: 'Running', waiting: 'Waiting on you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit its limit', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled' } as const
 
+/** Every model any harness offers, once each, as type-ahead suggestions for a Model field. */
+function modelSuggestions(harnesses?: HarnessInfo[]) {
+  const seen = new Map<string, string>()
+  for (const h of harnesses ?? []) for (const m of h.models) if (!seen.has(m.id)) seen.set(m.id, m.label)
+  return [...seen].map(([id, label]) => ({ id, label }))
+}
+
 /** The Node Inspector: three levels of one block, over the canvas's right edge. Summary always; Details open in Design; Engineering closed. */
-export function Inspector({ block, live, issues, project, run, editor, onClose }: {
-  block: Block; live?: Live; issues?: Issue[]; project: string; run?: string; editor?: Editor; onClose: () => void
+export function Inspector({ block, live, issues, project, run, editor, harnesses, onClose }: {
+  block: Block; live?: Live; issues?: Issue[]; project: string; run?: string; editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
 }) {
   const { summary, details, engineering } = inspect(block, live, issues)
   const problems = engineering.issues
@@ -41,7 +48,7 @@ export function Inspector({ block, live, issues, project, run, editor, onClose }
         <details className="insp-level" open={!run}>
           <summary>Details{problems.length > 0 && <span className="tag bad">{problems.length} issue{problems.length > 1 ? 's' : ''}</span>}</summary>
           {canEdit && editor
-            ? <EditFields key={block.id} block={block} editor={editor} onRemoved={onClose} />
+            ? <EditFields key={block.id} block={block} editor={editor} harnesses={harnesses} onRemoved={onClose} />
             : <dl>{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono={k === 'Command' || k === 'Reads' || k === 'Writes' || undefined}>{v}</dd></div>)}</dl>}
           {problems.map((i, n) => <p key={n} className="insp-issue" data-level={i.level}><b>{i.level}</b> {i.message}</p>)}
         </details>
@@ -57,8 +64,8 @@ export function Inspector({ block, live, issues, project, run, editor, onClose }
   )
 }
 
-function TextField({ label, value, mono, multi, onSave }: {
-  label: string; value: string; mono?: boolean; multi?: boolean; onSave: (v: string) => void
+function TextField({ label, value, mono, multi, list, onSave }: {
+  label: string; value: string; mono?: boolean; multi?: boolean; list?: string; onSave: (v: string) => void
 }) {
   const [edit, setEdit] = useState<{ base: string; draft: string }>({ base: value, draft: value })
   const draft = edit.base === value ? edit.draft : value
@@ -69,7 +76,7 @@ function TextField({ label, value, mono, multi, onSave }: {
       <span>{label}</span>
       {multi
         ? <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.currentTarget.blur() } }} />
-        : <input data-mono={mono || undefined} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(value); e.currentTarget.blur() } }} />}
+        : <input list={list} data-mono={mono || undefined} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(value); e.currentTarget.blur() } }} />}
     </label>
   )
 }
@@ -96,10 +103,16 @@ function NumberField({ label, value, step, min, onSave }: {
   )
 }
 
-function EditFields({ block, editor, onRemoved }: { block: Block; editor: Editor; onRemoved: () => void }) {
+function EditFields({ block, editor, harnesses, onRemoved }: { block: Block; editor: Editor; harnesses?: HarnessInfo[]; onRemoved: () => void }) {
   const set = (path: string, value: unknown) => { void editor.setField(block.id, path, value) }
+  const models = modelSuggestions(harnesses)
   return (
     <div className="insp-form">
+      {models.length > 0 && (
+        <datalist id="lattice-models">
+          {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        </datalist>
+      )}
       <TextField label="Name" value={block.title ?? ''} onSave={(v) => set('title', v.trim() || undefined)} />
 
       {block.kind === 'step' && block.run.kind === 'agent' && (
@@ -111,8 +124,15 @@ function EditFields({ block, editor, onRemoved }: { block: Block; editor: Editor
                 {[...new Set([block.run.role, ...editor.roles])].map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
             </label>
-            <TextField label="Model" value={block.run.model ?? ''} mono onSave={(v) => set('run.model', v.trim() || undefined)} />
+            <TextField label="Model" value={block.run.model ?? ''} mono list="lattice-models" onSave={(v) => set('run.model', v.trim() || undefined)} />
           </div>
+          <label className="insp-field">
+            <span>Reasoning</span>
+            <select value={block.run.effort ?? ''} onChange={(e) => set('run.effort', e.target.value || undefined)}>
+              <option value="">Default</option>
+              {EFFORTS.map((level) => <option key={level} value={level}>{level}</option>)}
+            </select>
+          </label>
           <div className="insp-row">
             <NumberField label="Spending cap ($)" value={block.run.budget?.usd} step={0.05} min={0.01} onSave={(v) => set('run.budget.usd', v)} />
             <NumberField label="Max turns" value={block.run.budget?.turns} step={1} min={1} onSave={(v) => set('run.budget.turns', v)} />
@@ -254,6 +274,7 @@ function ConditionEditor({ label, value, onChange }: { label: string; value: Con
 
       {value.kind === 'judge' && (
         <>
+          <TextField label="Model" value={value.model ?? ''} mono list="lattice-models" onSave={(m) => onChange({ ...value, model: m.trim() || undefined })} />
           <TextField
             label="Criteria (one per line)"
             value={value.criteria.join('\n')}
@@ -331,8 +352,7 @@ function AttemptView({ project, run, step, n, session }: { project: string; run:
   if (got.error || !got.detail) return <p className="insp-issue" data-level="error">{got.error}</p>
   const { manifest, result, transcriptPath } = got.detail
   const loaded = manifestView(manifest)
-  const sid = session ?? (manifest as { session?: string } | undefined)?.session
-  const command = sid ? `claude --resume ${sid}` : undefined
+  const command = resumeCommand(manifest, session)
   return (
     <div className="attempt-detail">
       {loaded ? (

@@ -231,7 +231,7 @@ function DesignView({ file, bar, harnesses, selected, onSelect, onStarted, onEdi
                 onDropBlock={editor.editable ? (k, at) => void dropBlock(k, at) : undefined}
               />
             </Boundary>
-            <Panel routine={d.routine} id={selected} live={live} issues={d.issues} project={project} editor={editor} onClose={() => onSelect(null)} />
+            <Panel routine={d.routine} id={selected} live={live} issues={d.issues} project={project} editor={editor} harnesses={harnesses} onClose={() => onSelect(null)} />
           </div>
         )
         : null}
@@ -279,7 +279,7 @@ function RunView({ project, run, summary, file, harnesses, selected, onSelect, o
       {!found ? <Note>Loading run…</Note>
         : 'error' in found ? <Note mono bad>{found.error}</Note>
         : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>
-          <Panel routine={found.routine} id={selected} live={live} project={project} run={run} onClose={() => onSelect(null)} /></div>}
+          <Panel routine={found.routine} id={selected} live={live} project={project} run={run} harnesses={harnesses} onClose={() => onSelect(null)} /></div>}
     </>
   )
 }
@@ -326,7 +326,7 @@ function EmptyRoutines({ onCreate }: { onCreate: (name: string, withLoop: boolea
 }
 
 /** The inspector for the selected node, or nothing when none is selected or the id is not in the routine. */
-function Panel({ routine, id, ...rest }: { routine: Routine; id?: string; live: Live; issues?: Issue[]; project: string; run?: string; editor?: Editor; onClose: () => void }) {
+function Panel({ routine, id, ...rest }: { routine: Routine; id?: string; live: Live; issues?: Issue[]; project: string; run?: string; editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void }) {
   const block = id ? find(routine, id) : undefined
   return block ? <Inspector key={block.id} block={block} {...rest} /> : null
 }
