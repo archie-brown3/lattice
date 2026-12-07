@@ -131,9 +131,23 @@ export default function Shell() {
         onRoutine={(f) => nav({ routine: f })}
         onRun={(id) => go({ view: 'runs', run: id, node: undefined })}
         onAdd={async (path) => { const added = await api.addProject(path); projects.reload(); go({ project: added.id, routine: undefined, run: undefined, node: undefined, view: 'design' }) }}
-        onRemove={async (id) => { await api.removeProject(id); projects.reload(); if (id === route.project) go({ project: undefined, routine: undefined, run: undefined, node: undefined, view: 'design' }) }}
+        onRemove={async (id) => {
+          try {
+            await api.removeProject(id)
+            if (list) projects.replace(list.filter((p) => p.id !== id))
+            projects.reload()
+            if (id === route.project || id === project) go({ project: undefined, routine: undefined, run: undefined, node: undefined, view: 'design' })
+          } catch (e) { console.error('removeProject failed', e) }
+        }}
         onNewRoutine={project ? async (name) => { const created = await api.createRoutine(project, name); routines.reload(); nav({ routine: created.file }) } : undefined}
-        onDeleteRoutine={project ? async (f) => { await api.deleteRoutine(project, f); routines.reload(); if (f === file) nav({ routine: undefined }) } : undefined}
+        onDeleteRoutine={project ? async (f) => {
+          try {
+            await api.deleteRoutine(project, f)
+            if (routines.data) routines.replace(routines.data.filter((r) => r.file !== f))
+            routines.reload()
+            if (f === file) nav({ routine: undefined })
+          } catch (e) { console.error('deleteRoutine failed', e) }
+        } : undefined}
       />
       <main className="main">{stage}</main>
     </div>
