@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import type { Answer, Citation, Parallel, Routine, Step } from './model.ts'
 import { all, approval, check, evaluate, iterations, judge, tests, type Effects } from './conditions.ts'
 import { validate } from './validate.ts'
-import { run, type Executor, type RunEvent } from './run.ts'
+import { run, type Attempt, type Executor, type RunEvent } from './run.ts'
+import type { FailureInfo } from './failures.ts'
+import { fresh, reduce, type Action } from '../demo.ts'
 import { effectMigration, featureFactory } from './examples.ts'
 
 const cite: Citation = { source: 'file', path: 'notes.md', quote: 'fine' }
@@ -700,4 +702,62 @@ test('run starts from its inputs', async () => {
   const sb = sandbox(async (_s, ctx) => { seen = ctx.outputs.topic; return { output: {} } })
   await run(routine([reader('a', { in: ['topic'] })]), sb.exec, sb.emit, { inputs: { topic: 'x' } })
   assert.equal(seen, 'x')
+})
+
+// ── live logs: failure taxonomy and the events that carry it ───────
+test('a failed step reports its failure on the attempt, system and exit events', async () => {
+  const failure: FailureInfo = {
+    code: 'harness-auth', source: 'inner-harness', summary: 'Authentication failed for claude',
+    rawError: 'Not logged in', at: 'build', attempt: 1, harness: 'claude',
+  }
+  const attempt: Attempt = { n: 1, usd: 0.2, dir: 'build/1', ended: 'error', error: 'Not logged in', failure, stderrPath: 'build/1/stderr.log' }
+  const sb = sandbox(async () => { throw Object.assign(new Error(failure.summary), { usd: 0.2, attempt, failure }) })
+  const res = await run({ name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build')] }, sb.exec, sb.emit)
+  assert.equal(res.state, 'failed')
+  assert.equal(res.usd, 0.2, 'a failed attempt still spent money')
+  const seen = sb.events.map((e) => e.type)
+  assert.deepEqual(seen.slice(seen.indexOf('attempt')), ['attempt', 'step', 'system', 'exit', 'end'])
+  assert.deepEqual(sb.of('attempt'), [{ type: 'attempt', step: 'build', attempt }])
+  assert.deepEqual(sb.of('system'), [
+    { type: 'system', level: 'error', at: 'build', message: failure.summary, code: 'harness-auth', detail: 'Not logged in' },
+  ])
+  assert.deepEqual(sb.of('exit'), [{ type: 'exit', at: 'build', state: 'failed', reason: failure.summary, failure }])
+})
+
+test('a step can emit events, and a command gets the asking block and its own emit hook', async () => {
+  const asked: { at?: string; label?: string; hasEmit: boolean }[] = []
+  const sb = sandbox(async (_s, ctx) => {
+    ctx.emit?.({ type: 'step', id: 'inner', state: 'done' })
+    return { output: {} }
+  }, {
+    command: async (_c, _signal, meta) => {
+      asked.push({ at: meta?.at, label: meta?.label, hasEmit: typeof meta?.emit === 'function' })
+      meta?.emit?.({ type: 'system', level: 'info', message: 'tests started' })
+      return { code: 0, output: '' }
+    },
+  })
+  const r: Routine = { name: 'x', trigger: { kind: 'manual' }, blocks: [agent('build'), { kind: 'gate', id: 'ga', title: 'Tests pass', pass: tests('t') }] }
+  const res = await run(r, sb.exec, sb.emit)
+  assert.equal(res.state, 'done')
+  assert.deepEqual(asked, [{ at: 'ga', label: 'Tests pass', hasEmit: true }])
+  assert.deepEqual(sb.of('system'), [{ type: 'system', level: 'info', message: 'tests started' }])
+  assert.deepEqual(sb.of('step').filter((e) => e.id === 'inner'), [{ type: 'step', id: 'inner', state: 'done' }])
+})
+
+test('the demo tracks running attempts, command logs, system messages and failures', () => {
+  const failure: FailureInfo = { code: 'command-failed', source: 'command', summary: 'pnpm test failed (exit 1)', rawError: 'boom', exitCode: 1 }
+  const actions: Action[] = [
+    { type: 'attempt-start', step: 'build', n: 2, dir: 'build/2', harness: 'agy', model: 'flash' },
+    { type: 'command-log', id: 'cmd-1', label: 'pnpm test', stream: 'commands/1-pnpm-test.log' },
+    { type: 'command-log', id: 'cmd-1', label: 'pnpm test', stream: 'commands/1-pnpm-test.log', exitCode: 1 },
+    { type: 'system', level: 'warn', message: 'retrying', code: 'harness-rate-limit', at: 'build' },
+    { type: 'exit', at: 'build', state: 'failed', reason: failure.summary, failure },
+  ]
+  const live = actions.reduce(reduce, fresh())
+  assert.deepEqual(live.runningAttempts.build, { n: 2, dir: 'build/2', harness: 'agy', model: 'flash' })
+  assert.deepEqual(live.commandLogs, [{ id: 'cmd-1', label: 'pnpm test', stream: 'commands/1-pnpm-test.log', exitCode: 1 }])
+  assert.deepEqual(live.system, [{ level: 'warn', message: 'retrying', code: 'harness-rate-limit', at: 'build' }])
+  assert.deepEqual(live.failures, [failure])
+  const done = reduce(live, { type: 'attempt', step: 'build', attempt: { n: 2, usd: 0.2, dir: 'build/2', ended: 'error' } })
+  assert.deepEqual(done.runningAttempts, {}, 'the attempt arriving means nothing is running any more')
 })

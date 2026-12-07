@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { Answer, Routine, RunState, Verdict } from './core/model.ts'
+import type { FailureCode, FailureInfo, SystemLevel } from './core/failures.ts'
 import { run, type Attempt, type Executor, type RunEvent } from './core/run.ts'
 
 // A scripted world for the demo: two procedures to migrate, CI fails the first
@@ -16,6 +17,14 @@ export type Live = {
   log: string[]
   /** The latest attempt of each step, from the run log. */
   attempts: Record<string, Attempt>
+  /** The attempt each step is working on right now, so a live view can follow its folder. */
+  runningAttempts: Record<string, { n: number; dir: string; harness?: string; model?: string }>
+  /** Every failure the run reported, oldest first. */
+  failures: FailureInfo[]
+  /** What the outer harness said as it worked, oldest first. */
+  system: { level: SystemLevel; message: string; code?: FailureCode; detail?: string; at?: string }[]
+  /** The commands checks and command steps ran, one entry per command. */
+  commandLogs: { id: string; label: string; stream: string; exitCode?: number }[]
   pins: Record<string, { files: number; missing: string[]; changed: string[] }>
   escalations: Record<string, { reason: string; answer?: Answer | null }>
   /** The case each branch took, or null when none matched; `routeValues` is what it looked for. */
@@ -34,7 +43,7 @@ export type Live = {
 }
 
 export const fresh = (): Live => ({
-  states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {},
+  states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {}, runningAttempts: {}, failures: [], system: [], commandLogs: [],
   pins: {}, escalations: {}, routes: {}, routeValues: {}, items: {}, joins: {}, calls: {}, judges: {}, usd: 0, started: Date.now(),
 })
 
@@ -63,6 +72,20 @@ export function reduce(s: Live, a: Action): Live {
       ...s,
       exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } },
       states: { ...s.states, [a.at]: a.state === 'done' ? 'done' : a.state === 'limit' ? 'limit' : a.state === 'waiting' ? 'waiting' : a.state === 'paused' ? 'paused' : 'failed' },
+      ...(a.failure ? { failures: [...s.failures, a.failure] } : {}),
+    }
+    case 'system': return {
+      ...s,
+      system: [...s.system, {
+        level: a.level, message: a.message,
+        ...(a.code ? { code: a.code } : {}), ...(a.detail ? { detail: a.detail } : {}), ...(a.at ? { at: a.at } : {}),
+      }],
+    }
+    // One entry per command: the executor may log a command's start and its exit separately.
+    case 'command-log': {
+      const entry = { id: a.id, label: a.label, stream: a.stream, ...(a.exitCode !== undefined ? { exitCode: a.exitCode } : {}) }
+      const seen = s.commandLogs.findIndex((c) => c.id === a.id)
+      return { ...s, commandLogs: seen < 0 ? [...s.commandLogs, entry] : s.commandLogs.map((c, i) => (i === seen ? entry : c)) }
     }
     case 'log': return { ...s, log: [...s.log, a.line].slice(-4) }
     case 'output': return { ...s, outputs: { ...s.outputs, [a.id]: a.output }, usd: s.usd + a.usd }
@@ -95,7 +118,18 @@ export function reduce(s: Live, a: Action): Live {
       ...(a.usd !== undefined ? { usd: Math.max(s.usd, a.usd) } : {}),
       states: Object.fromEntries(Object.entries(s.states).map(([id, st]) => [id, st === 'running' ? 'cancelled' : st])),
     }
-    case 'attempt': return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, usd: s.usd + a.attempt.usd }
+    case 'attempt': {
+      // The attempt's files exist now, so it is no longer the one running.
+      const { [a.step]: _running, ...runningAttempts } = s.runningAttempts
+      return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, runningAttempts, usd: s.usd + a.attempt.usd }
+    }
+    case 'attempt-start': return {
+      ...s,
+      runningAttempts: {
+        ...s.runningAttempts,
+        [a.step]: { n: a.n, dir: a.dir, ...(a.harness ? { harness: a.harness } : {}), ...(a.model ? { model: a.model } : {}) },
+      },
+    }
   }
 }
 

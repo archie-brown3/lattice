@@ -1,8 +1,9 @@
 import type { Answer, Block, Branch, Call, Escalation, Gate, Join, Loop, MapBlock, Parallel, Result, Routine, RunState, Step, Verdict } from './model.ts'
 import { describe, evaluate, resolve, type Effects, type EvalContext } from './conditions.ts'
+import type { FailureCode, FailureInfo, SystemLevel } from './failures.ts'
 
-/** One try at a step, as the executor reports it: its session, spend and the folder its files are in. */
-export type Attempt = { n: number; session?: string; usd: number; dir: string; ended: string; status?: Result['status'] }
+/** One try at a step, as the executor reports it: its session, spend, the folder its files are in and, when it failed, why. */
+export type Attempt = { n: number; session?: string; usd: number; dir: string; ended: string; status?: Result['status']; error?: string; failure?: FailureInfo; stderrPath?: string }
 
 /** Everything a run may do to the outside world, injected so the runner stays pure and testable. */
 export type Outputs = EvalContext['outputs']
@@ -11,9 +12,11 @@ export type JoinOutput = { results: (Record<string, unknown> | null)[]; ok: numb
 /** What a called routine's child run hands back. */
 export type CallOutcome = { run: string; state: RunResult['state']; outputs: Outputs; usd: number }
 
-export type Executor = Effects & {
-  /** `key` is '' at the top level, else the map items the step sits in, e.g. 'fan[2]/'. `signal` aborts when a `first` join has its winner. */
-  step: (step: Step, ctx: { iteration: number; outputs: Outputs; key?: string; signal?: AbortSignal }) => Promise<{ output?: Record<string, unknown>; usd?: number; attempt?: Attempt; escalate?: { reason: string; to?: Escalation['to'] } }>
+export type Executor = Omit<Effects, 'command'> & {
+  /** `meta` names the gate or loop asking and carries the run's emit hook, so a command can file its own events and log. */
+  command: (c: string, signal?: AbortSignal, meta?: { at?: string; label?: string; emit?: (e: RunEvent) => void }) => Promise<{ code: number; output: string; logStream?: string }>
+  /** `key` is '' at the top level, else the map items the step sits in, e.g. 'fan[2]/'. `signal` aborts when a `first` join has its winner. A long step reports its own progress through `emit`. */
+  step: (step: Step, ctx: { iteration: number; outputs: Outputs; key?: string; signal?: AbortSignal; emit?: (e: RunEvent) => void }) => Promise<{ output?: Record<string, unknown>; usd?: number; attempt?: Attempt; escalate?: { reason: string; to?: Escalation['to'] } }>
   /** Runs another routine as a child run. Absent: a call block fails. `started` reports the child run's id as soon as it exists. */
   call?: (c: Call, ctx: { inputs: Record<string, unknown>; signal?: AbortSignal; started: (run: string) => void }) => Promise<CallOutcome>
   /** Fingerprints of everything pinned for this loop: path → sha256 ('absent' for a pattern that matches nothing). Called at loop start and before every exit. */
@@ -28,9 +31,15 @@ export type Executor = Effects & {
 export type RunEvent =
   | { type: 'iteration'; loop: string; n: number; item?: string }
   | { type: 'step'; id: string; state: RunState; item?: string }
+  /** Emitted before a step's attempt starts, so a live view can follow its folder while it works. */
+  | { type: 'attempt-start'; step: string; n: number; dir: string; harness?: string; model?: string; item?: string }
   | { type: 'attempt'; step: string; attempt: Attempt; item?: string }
+  /** A plain-language message for the run's log: what the outer harness did or noticed. */
+  | { type: 'system'; level: SystemLevel; message: string; code?: FailureCode; detail?: string; at?: string; item?: string }
+  /** The command a check or command step ran, and where its output was written. */
+  | { type: 'command-log'; id: string; label: string; stream: string; exitCode?: number; item?: string }
   | { type: 'verdict'; at: string; verdict: Verdict; item?: string }
-  | { type: 'exit'; at: string; state: EndState; reason: string; item?: string }
+  | { type: 'exit'; at: string; state: EndState; reason: string; failure?: FailureInfo; item?: string }
   /** Which case a branch took: its key, 'else', or null when none matched. */
   | { type: 'route'; at: string; case: string | null; value?: string; item?: string }
   | { type: 'item'; map: string; index: number; of: number; item?: string }
@@ -58,6 +67,9 @@ type Claims = Map<string, { id: string; key: string }>
 type Scope = { outputs: Outputs; iteration: number; key: string; claimed: Claims; tally: Tally; why: { retry?: { at: string; detail: string } }; signal?: AbortSignal }
 const spend = (sc: Scope, n: number) => { for (let t: Tally | undefined = sc.tally; t; t = t.up) t.n += n }
 const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)
+/** What a thrown step failure carried, when the executor attached it. */
+const failureOf = (e: unknown): FailureInfo | undefined => (e as { failure?: FailureInfo })?.failure
+const attemptOf = (e: unknown): Attempt | undefined => (e as { attempt?: Attempt })?.attempt
 /** How a container block shows once its work ends. A retry is the enclosing loop going round again, so it shows nothing. */
 const AFTER: Partial<Record<Signal, RunState>> = { ok: 'done', limit: 'limit', waiting: 'waiting', paused: 'paused', failed: 'failed', cancelled: 'cancelled' }
 
@@ -78,7 +90,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
   const effectsFor = (sc: Scope, at?: { id: string; title?: string }): Effects => ({
     ...exec,
     approve: (who) => exec.approve(who, at),
-    command: (c) => exec.command(c, sc.signal),
+    command: (c, _signal, meta) => exec.command(c, sc.signal, { ...meta, ...(at ? { at: at.id } : {}), ...(at?.title ? { label: at.title } : {}), emit: (e) => out(sc, e) }),
     judge: async (c, seen) => {
       try { const j = await exec.judge(c, seen, sc.signal); spend(sc, j.usd ?? 0); return j } catch (e) { spend(sc, usdOf(e)); throw e }
     },
@@ -161,7 +173,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
   async function step(s: Step, sc: Scope): Promise<Signal> {
     out(sc, { type: 'step', id: s.id, state: s.run.kind === 'human' ? 'waiting' : 'running' })
     try {
-      const res = await exec.step(s, { iteration: sc.iteration, outputs: sc.outputs, key: sc.key, signal: sc.signal })
+      const res = await exec.step(s, { iteration: sc.iteration, outputs: sc.outputs, key: sc.key, signal: sc.signal, emit: (e) => out(sc, e) })
       if (res.attempt) out(sc, { type: 'attempt', step: s.id, attempt: res.attempt })
       spend(sc, res.usd ?? 0)
       // A step that comes back after its candidate was cancelled does not count, whatever it returned.
@@ -176,9 +188,14 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     } catch (e) {
       // A failed attempt still spent money: the executor's error carries it.
       spend(sc, usdOf(e))
+      const failedAttempt = attemptOf(e)
+      if (failedAttempt) out(sc, { type: 'attempt', step: s.id, attempt: failedAttempt })
       if (sc.signal?.aborted) { out(sc, { type: 'step', id: s.id, state: 'cancelled' }); return 'cancelled' }
+      const failure = failureOf(e)
+      const reason = failure?.summary ?? String(e)
       out(sc, { type: 'step', id: s.id, state: 'failed' })
-      out(sc, { type: 'exit', at: s.id, state: 'failed', reason: String(e) })
+      out(sc, { type: 'system', level: 'error', at: s.id, message: reason, ...(failure ? { code: failure.code, detail: failure.rawError } : {}) })
+      out(sc, { type: 'exit', at: s.id, state: 'failed', reason, ...(failure ? { failure } : {}) })
       return 'failed'
     }
     // Agents only ever claim; something else verifies.
@@ -428,4 +445,4 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
 }
 
 /** The events that say which map item they happened in. */
-const ITEMED = new Set<RunEvent['type']>(['step', 'attempt', 'verdict', 'exit', 'route', 'join', 'call', 'escalation', 'answer', 'iteration', 'pinned', 'pin-changed', 'item'])
+const ITEMED = new Set<RunEvent['type']>(['step', 'attempt', 'attempt-start', 'system', 'command-log', 'verdict', 'exit', 'route', 'join', 'call', 'escalation', 'answer', 'iteration', 'pinned', 'pin-changed', 'item'])

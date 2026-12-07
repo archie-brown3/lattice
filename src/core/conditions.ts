@@ -11,8 +11,8 @@ export const any = (...of: Condition[]): Condition => ({ kind: 'any', of })
 
 /** What evaluating a condition may call out to. Injected, so the core never shells out or calls a model itself. */
 export type Effects = {
-  /** `signal` aborts when the candidate asking was cancelled, so the executor can stop the command. */
-  command: (command: string, signal?: AbortSignal) => Promise<{ code: number; output: string }>
+  /** `signal` aborts when the candidate asking was cancelled, so the executor can stop the command. `meta` names the block asking, so its command log can be filed under the step. */
+  command: (command: string, signal?: AbortSignal, meta?: { at?: string; label?: string }) => Promise<{ code: number; output: string; logStream?: string }>
   /** Gets the whole condition, so the executor knows what the judge may inspect. `signal` as for `command`. */
   judge: (c: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>, signal?: AbortSignal) => Promise<{ score: number; reason: string; citations: Citation[]; usd?: number; judge?: { n: number; session?: string; ended?: string } }>
   /** `at` is the block asking (its id and title), so a person sees what they are approving. */
