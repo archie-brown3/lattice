@@ -54,7 +54,7 @@ Early prototype, December 2026. Nothing here is stable.
 | --- | --- |
 | Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate, parallel, branch, map and call, with the joins all, any, first and best by, pinning, escalation (pause default) and citation-checked judge verdicts. |
 | Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code and `agy` CLI hosts, the guardrailed executor, the project registry and the local HTTP API (`api.ts`). |
-| CLI (`graph`) | `graph validate` (including role/skill/hook checks) and `graph run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine editing on plain JSON: `new`, `show`, `add`, `wrap`, `set`, `rm` (see "Editing a routine"). `graph run --inbox` and `graph ui` serve the app. |
+| CLI (`graph`) | Project registry (`project list\|add\|rm`), routine file CRUD (`ls`, `new`, `delete`), `validate` (including role/skill/hook checks), `run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause), block editing on plain JSON (`show`, `add`, `wrap`, `set`, `rm`), and `graph ui`. |
 | App (`src/shell`, `src/canvas.tsx`) | Working. Projects (native macOS folder picker + paste fallback), routines and runs; Design and Runs views; collapsible Blocks palette with drag-and-drop into loops and between blocks; distinct block silhouettes; plain-English Node Inspector with inline field, condition, and branch-case editing + Undo; start, stop, approve and answer escalations; and an NL prompt bar backed by `graph`. |
 | Routine files | Plain JSON (`.lattice/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
 | Real agents | Proven on Haiku: loops that stop at their limit, pinned files that pause a run, escalations answered in the app, judges that must cite, and an agent building a routine through `graph` alone. |
@@ -137,12 +137,17 @@ Run it with `npm run dev`, or `npm run build && npm run graph -- ui` (serves on 
 ## Editing a routine
 
 ```bash
-npm run graph -- new <file.json> [--name <name>] [--json]
-npm run graph -- show <file> [--json]
-npm run graph -- add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]
-npm run graph -- wrap <file> <id,id,...> <block-json | -> [--force] [--json]
-npm run graph -- set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]
-npm run graph -- rm <file> <id> [--force] [--json]
+graph project list [--json]
+graph project add [dir] [--json]
+graph project rm <id> [--json]
+graph ls [dir | project-id] [--json]
+graph new <file.json> [--name <name>] [--json]
+graph delete <file.json> [--json]
+graph show <file> [--json]
+graph add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]
+graph wrap <file> <id,id,...> <block-json | -> [--force] [--json]
+graph set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]
+graph rm <file> <id> [--force] [--json]
 ```
 
 - **The file.** An editable routine is a plain `.json` `Routine` under `<project>/.lattice/routines/`. `.ts` routines run and show (`editable: false`) but edits refuse them; start a `.json` with `graph new`.

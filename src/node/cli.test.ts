@@ -703,3 +703,41 @@ test('graph usage points at the lattice skill, and every routine the skill names
     assert.equal(JSON.parse(r.stdout).ok, true, `${rel} ok`)
   }
 })
+
+test('graph project add, list, rm and routine ls, delete provide full CRUD', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-crud-'))
+  const cfg = mkdtempSync(path.join(tmpdir(), 'lattice-crud-cfg-'))
+  const env = { ...process.env, LATTICE_CONFIG_DIR: cfg }
+  const run = (args: string[]) => spawnSync('node', [cli, ...args], { cwd: dir, encoding: 'utf8', env })
+
+  // Register current folder
+  const added = run(['project', 'add', '--json'])
+  assert.equal(added.status, 0, added.stderr)
+  const proj = JSON.parse(added.stdout) as { id: string; path: string }
+  assert.equal(proj.path, realpathSync(dir))
+
+  // List projects
+  const listed = run(['project', 'list', '--json'])
+  assert.equal(listed.status, 0, listed.stderr)
+  assert.equal(JSON.parse(listed.stdout).length, 1)
+
+  // Create routine, list by project id, then delete it
+  const file = path.join(dir, '.lattice', 'routines', 'demo.json')
+  assert.equal(run(['new', file]).status, 0)
+  const ls = run(['ls', proj.id, '--json'])
+  assert.equal(ls.status, 0, ls.stderr)
+  assert.equal(JSON.parse(ls.stdout)[0].file, 'demo.json')
+
+  const del = run(['delete', file, '--json'])
+  assert.equal(del.status, 0, del.stderr)
+  assert.equal(existsSync(file), false)
+  assert.equal(run(['delete', file]).status, 1)
+  assert.equal(run(['delete', path.join(dir, 'x.ts')]).status, 1)
+
+  // Remove project (folder stays on disk)
+  const rm = run(['project', 'rm', proj.id, '--json'])
+  assert.equal(rm.status, 0, rm.stderr)
+  assert.equal(JSON.parse(run(['project', 'list', '--json']).stdout).length, 0)
+  assert.equal(existsSync(dir), true)
+  assert.equal(run(['project', 'rm', proj.id]).status, 1)
+})

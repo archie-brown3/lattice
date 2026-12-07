@@ -22,7 +22,7 @@ import type { Host } from './host-claude.ts'
 import { snapshotRoles } from './role-kit.ts'
 import { loadCalls, loadRoutine } from './routines.ts'
 import { createRun } from './run-folder.ts'
-import { seedRoles } from './projects.ts'
+import { addProject, listProjects, listRoutines, projectPath, removeProject, seedRoles } from './projects.ts'
 
 const CONFIRM_ABOVE_USD = 5 // default, review
 const JUDGE_USD = 0.25 // default, review: the cap on one judge session
@@ -36,7 +36,12 @@ const USAGE =
   'usage: graph validate <file> [--json]\n' +
   '       graph run <file> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]\n' +
   '       graph ui [--port 4317]\n' +
+  '       graph project list [--json]\n' +
+  '       graph project add [dir] [--json]\n' +
+  '       graph project rm <id> [--json]\n' +
+  '       graph ls [dir | project-id] [--json]\n' +
   '       graph new <file.json> [--name <name>] [--json]\n' +
+  '       graph delete <file.json> [--json]\n' +
   '       graph show <file> [--json]\n' +
   '       graph add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]\n' +
   '       graph wrap <file> <id,id,...> <block-json | -> [--force] [--json]\n' +
@@ -326,6 +331,64 @@ function runEdit(command: string, rest: string[], v: Opts): number {
   return 1
 }
 
+function runProject(rest: string[], json?: boolean): number {
+  const [sub, arg, extra] = rest
+  if (extra !== undefined) { warn(USAGE); return 1 }
+  if (sub === 'list') {
+    if (arg !== undefined) { warn(USAGE); return 1 }
+    const list = listProjects()
+    if (json) say(JSON.stringify(list))
+    else if (list.length === 0) say('(no projects registered)')
+    else for (const p of list) say(`${p.id}\t${p.path}${p.missing ? '\t[missing]' : ''}`)
+    return 0
+  }
+  if (sub === 'add') {
+    try {
+      const added = addProject(arg ?? process.cwd())
+      if (json) say(JSON.stringify(added))
+      else say(`added ${added.id} (${added.path})`)
+      return 0
+    } catch (e) {
+      warn(`graph: ${(e as Error).message}`)
+      return 1
+    }
+  }
+  if (sub === 'rm') {
+    if (!arg) { warn(USAGE); return 1 }
+    const found = listProjects().find((p) => p.id === arg)
+    if (!found) { warn(`graph: no project "${arg}"; run graph project list`); return 1 }
+    removeProject(arg)
+    if (json) say(JSON.stringify({ removed: arg }))
+    else say(`removed ${arg} (folder untouched)`)
+    return 0
+  }
+  warn(USAGE)
+  return 1
+}
+
+function runLs(rest: string[], json?: boolean): number {
+  const [arg, extra] = rest
+  if (extra !== undefined) { warn(USAGE); return 1 }
+  const dir = arg ? (projectPath(arg) ?? path.resolve(arg)) : process.cwd()
+  if (!existsSync(dir)) { warn(`graph: folder does not exist: ${dir}`); return 1 }
+  const list = listRoutines(dir)
+  if (json) say(JSON.stringify(list))
+  else if (list.length === 0) say('(no routines)')
+  else for (const r of list) say(`${r.file}\t${r.name}${r.errors > 0 ? `\t[${r.errors} error${r.errors > 1 ? 's' : ''}]` : ''}`)
+  return 0
+}
+
+function runDelete(rest: string[], json?: boolean): number {
+  const [file, extra] = rest
+  if (!file || extra !== undefined) { warn(USAGE); return 1 }
+  if (!file.endsWith('.json')) { warn(`graph: ${file} is not a .json routine; delete only removes editable .json routines`); return 1 }
+  if (!existsSync(file)) { warn(`graph: ${file} does not exist`); return 1 }
+  rmSync(file)
+  if (json) say(JSON.stringify({ deleted: file }))
+  else say(`deleted ${file}`)
+  return 0
+}
+
 async function main(argv: string[]): Promise<number> {
   const args = parse(argv)
   if (!args) return 1
@@ -336,6 +399,9 @@ async function main(argv: string[]): Promise<number> {
     if (!Number.isInteger(port) || port < 0 || port > 65535) { warn(`graph: bad port "${args.values.port}"\n${USAGE}`); return 1 }
     return ui(port)
   }
+  if (command === 'project') return runProject(args.positionals.slice(1), json)
+  if (command === 'ls') return runLs(args.positionals.slice(1), json)
+  if (command === 'delete') return runDelete(args.positionals.slice(1), json)
   if (command === 'show') {
     if (!file || args.positionals.length > 2) { warn(USAGE); return 1 }
     return runShow(file, json)

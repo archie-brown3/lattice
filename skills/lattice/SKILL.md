@@ -67,6 +67,16 @@ graph <command> <args...>
 ```
 Run `graph` (or `npm run graph`) with no arguments to print the full command usage, including paths to `README.md`, `model.ts`, and this skill.
 
+**Projects & routine file CRUD:**
+```bash
+graph project list [--json]                  # list registered projects
+graph project add [dir] [--json]             # register a folder (defaults to cwd) and seed starter roles
+graph project rm <id> [--json]               # unregister a project (never deletes files on disk)
+graph ls [dir | project-id] [--json]         # list routines in a project (defaults to cwd)
+graph new <file.json> [--name <name>]        # create a blank routine (seeds starter roles)
+graph delete <file.json> [--json]            # delete an editable .json routine file
+```
+
 **Exit codes for `graph run`:** `0` done, `2` stopped at a limit, `3` waiting, `4` paused (unanswered escalation or pin change), `1` failed or refused.
 
 ## 3. Question-to-docs map
