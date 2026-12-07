@@ -57,6 +57,30 @@ test('shared roles copy into a new project, never over its own', () => {
   assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/b.md'), 'utf8'), 'mine')
 })
 
+test('a folder with no roles is seeded with the starter roles', () => {
+  const dir = folder('fresh')
+  addProject(dir, tmp('cfg'))
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.gw/roles')).sort(), ['builder.md', 'judge.md', 'writer.md'])
+})
+
+test('a folder with its own roles gets no starter roles', () => {
+  const dir = folder('own')
+  write(dir, 'roles/builder.md', 'mine')
+  addProject(dir, tmp('cfg'))
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.gw/roles')), ['builder.md'])
+  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/builder.md'), 'utf8'), 'mine')
+})
+
+test('a shared role wins over the starter role of the same name', () => {
+  const cfg = tmp('cfg')
+  fs.mkdirSync(path.join(cfg, 'roles'))
+  fs.writeFileSync(path.join(cfg, 'roles', 'builder.md'), 'from config')
+  const dir = folder('shared')
+  addProject(dir, cfg)
+  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/builder.md'), 'utf8'), 'from config')
+  assert.ok(fs.existsSync(path.join(dir, '.gw/roles/writer.md')))
+})
+
 test('ids are unique and adding twice returns the same project', () => {
   const cfg = tmp('cfg')
   const a = folder('Notes')

@@ -109,3 +109,20 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: '
   assert.match(brief, /limits\.usd/)
   assert.ok(brief.length < 1400, `brief stays short (${brief.length})`)
 })
+
+test('the prompt brief names the roles the project has, so the agent uses one', async () => {
+  const dir = project()
+  writeFileSync(path.join(dir, '.gw/roles/writer.md'), 'write\n')
+  writeFileSync(path.join(dir, '.gw/roles/notes.txt'), 'not a role\n')
+  const argvFile = path.join(dir, 'argv.json')
+  const bin = path.join(dir, 'fake-claude')
+  writeFileSync(bin, `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify({ argv: process.argv.slice(2) }))
+process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'ok\\nx.json', total_cost_usd: 0 }))
+`)
+  chmodSync(bin, 0o755)
+  await createLauncher({ claudeBin: bin }).prompt(dir, 'make tidy')
+  const { argv } = JSON.parse(readFileSync(argvFile, 'utf8'))
+  const brief: string = argv[argv.indexOf('-p') + 1]
+  assert.match(brief, /role[^.:]*: example, writer\./)
+})

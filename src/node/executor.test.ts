@@ -128,6 +128,31 @@ test('instructions are role, then global layer, then context', async () => {
   assert.ok(text.includes('done'), 'contract names the out keys')
 })
 
+test('the instructions name the project folder for work files, and only result.json goes elsewhere', async () => {
+  const t = setup({ agent: { context: { maxTokens: 1, sources: [] } } })
+  await t.go()
+  const text = t.read('work', '1', 'instructions.md')
+  assert.ok(text.includes(`The project folder is ${t.repo}. It is your working directory`), 'names the project, absolute, even when context is cut')
+  assert.match(text, /relative paths? resolves? there/i)
+  assert.match(text, /only result\.json/i)
+  assert.equal(t.calls[0].spec.cwd, t.repo)
+})
+
+test('each attempt records the prompt it was given, an escalation answer included', async () => {
+  const t = setup({
+    agent: { context: { maxTokens: 1, sources: [] } },
+    answer: async () => ({ by: 'sam', decision: 'continue', note: 'use notes.md' }),
+    script: (n) => ({ result: n === 1 ? { status: 'escalate', summary: 's', escalate: { reason: 'which file?', to: { person: 'sam' } } } : ok({ done: true }) }),
+  })
+  await t.go()
+  assert.equal(t.read('work', '1', 'prompt.md'), t.calls[0].spec.prompt)
+  assert.equal(t.read('work', '2', 'prompt.md'), t.calls[1].spec.prompt)
+  assert.match(t.read('work', '2', 'prompt.md'), /Your escalation was answered by sam: use notes\.md/)
+  // Phase 2 acceptance 3: the instructions carry it too, outside the context cap.
+  assert.match(t.read('work', '2', 'instructions.md'), /Your escalation was answered by sam: use notes\.md/)
+  assert.doesNotMatch(t.read('work', '1', 'instructions.md'), /Your escalation was answered/)
+})
+
 test('the prompt is the step prompt plus its in refs as JSON', async () => {
   const t = setup()
   const r = t.exec.step({ ...t.work, in: ['other.x'] }, { iteration: 1, outputs: { other: { x: 42 } } })

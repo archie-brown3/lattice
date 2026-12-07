@@ -1,7 +1,7 @@
 // Starts, stops and prompts for the app: the server-side half of `Launcher` (src/api-types.ts).
 // A run is still one `gw run` process, started detached so it outlives the server (no daemon).
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import type { Socket } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -67,9 +67,12 @@ export function createLauncher(o: { claudeBin?: string } = {}): Launcher {
 
     prompt(project, text, file) {
       const gw = `node ${GW}`
+      const dir = path.join(project, '.gw/roles')
+      const roles = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort() : []
       const brief =
         `You edit this project's routines, and only through \`${gw} new|show|add|wrap|set|rm\` on files under .gw/routines/.` +
         (file ? ` The routine open in the app is .gw/routines/${file}: change it only when the request is a change to it. If the request describes a whole routine, create a new file with \`new\` and never overwrite ${file}.` : '') +
+        (roles.length ? ` Give each agent step one of this project's roles: ${roles.join(', ')}.` : '') +
         ` Unless the request says otherwise, give every agent step budget usd 0.10, turns 6, minutes 5, and every loop limits.iterations and limits.usd.` +
         ` Run \`${gw} show\` after each edit to check it. Finish with one sentence on what changed, and the routine's file name on its own last line.\n\nRequest: ${text}`
       const args = ['-p', brief, '--model', 'sonnet', '--safe-mode', '--max-turns', '40', '--max-budget-usd', '0.50', '--allowedTools', `Bash(${gw} *)`, '--output-format', 'json']

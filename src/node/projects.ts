@@ -58,7 +58,10 @@ export function projectPath(id: string, dir = configDir()): string | undefined {
   return readRegistry(dir).find((e) => e.id === id)?.path
 }
 
-/** Registers a folder and creates its `.gw/`. Shared roles in `<dir>/roles` copy in without overwriting the project's own. */
+const STARTER = fileURLToPath(new URL('../../examples/starter', import.meta.url))
+
+/** Registers a folder and creates its `.gw/`. Shared roles in `<dir>/roles` copy in without overwriting the project's own;
+ *  a folder that had no roles also gets the starter ones, so a routine can start in it. */
 export function addProject(folder: string, dir = configDir()): ProjectSummary {
   const full = path.resolve(folder)
   if (!existsSync(full) || !statSync(full).isDirectory()) throw new Error(`${full} does not exist or is not a folder`)
@@ -72,15 +75,17 @@ export function addProject(folder: string, dir = configDir()): ProjectSummary {
   for (let n = 2; projects.some((e) => e.id === id); n++) id = `${slug}-${n}`
 
   for (const d of ['routines', 'roles', 'runs']) mkdirSync(path.join(full, '.gw', d), { recursive: true })
-  const shared = path.join(dir, 'roles')
-  if (existsSync(shared)) cpSync(shared, path.join(full, '.gw', 'roles'), { recursive: true, force: false })
+  const roles = path.join(full, '.gw', 'roles')
+  const bare = !readdirSync(roles).some((f) => f.endsWith('.md'))
+  // Shared first: neither copy overwrites, so a shared role wins over a starter of the same name.
+  for (const from of [path.join(dir, 'roles'), ...(bare ? [path.join(STARTER, '.gw', 'roles')] : [])]) {
+    if (existsSync(from)) cpSync(from, roles, { recursive: true, force: false })
+  }
 
   const entry = { id, path: full, name }
   writeRegistry(dir, [...projects, entry])
   return summary(entry)
 }
-
-const STARTER = fileURLToPath(new URL('../../examples/starter', import.meta.url))
 
 /** Copies the starter example into the config folder (once; a copy that exists is never overwritten) and registers it.
  *  A copy, so running its routines never touches this repo. */

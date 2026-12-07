@@ -178,8 +178,10 @@ export function createExecutor(d: ExecutorDeps): Executor {
 
     const sessionKey = `${ctx.key ?? ''}${s.id}`
     const prior = a.session === 'resume' ? sessions.get(sessionKey) : undefined // a falsy id means no earlier session: start fresh
+    const prompt = promptFor(a, s, ctx.outputs)
+    writeFileSync(path.join(dir, 'prompt.md'), prompt)
     const spec: SessionSpec = {
-      cwd: d.repo, prompt: promptFor(a, s, ctx.outputs), instructionsFile, settings,
+      cwd: d.repo, prompt, instructionsFile, settings,
       pluginDir: settings === 'isolated' ? kit.pluginDir : undefined,
       hooks: settings === 'isolated' && Object.keys(kit.hooksJson).length > 0 ? kit.hooksJson : undefined,
       model: a.model, effort: a.effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'), signal: ctx.signal,
@@ -239,10 +241,14 @@ export function createExecutor(d: ExecutorDeps): Executor {
     }).filter(Boolean).join('\n')
 
     const keys = (s.out ?? []).map((k) => `"${k}"`).join(', ') || 'none'
-    const contract = `\n## Result\n\nWhen you finish, write a JSON file to ${path.join(dir, 'result.json')} shaped as\n` +
+    // Said outright: with the result file as the only absolute path, agents wrote their work files beside it.
+    const where = `\n## Where to work\n\nThe project folder is ${path.resolve(d.repo)}. It is your working directory: create and change all work files there, and every relative path resolves there. ` +
+      'Only result.json, below, goes into the run folder; put no work files beside it.\n'
+    const contract = `${where}\n## Result\n\nWhen you finish, write a JSON file to ${path.join(dir, 'result.json')} shaped as\n` +
       '{"status": "done" | "blocked" | "escalate", "summary": "<one sentence>", "outputs": {…}, "escalate": {"reason": "…"}}\n' +
       `"outputs" must hold these keys: ${keys}. Report "blocked" if you cannot continue. The runner reads only this file, never your terminal text.\n`
-    return { text: body + contract, sources: gathered.map(describeSource), cut }
+    const esc = answered(s, outputs)
+    return { text: body + (esc ? `\n## Escalation\n\n${esc}\n` : '') + contract, sources: gathered.map(describeSource), cut }
   }
 
   async function read(src: Source, outputs: Parameters<Executor['step']>[1]['outputs'], signal?: AbortSignal): Promise<string> {
@@ -359,10 +365,15 @@ function verifyCitations(
   return { valid, rejected }
 }
 
-function promptFor(a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs']): string {
+/** The answer to this step's escalation, as one line, or '' when there is none. */
+function answered(s: Step, outputs: Parameters<Executor['step']>[1]['outputs']): string {
   const prev = outputs[s.id]
-  const esc = prev && typeof prev.answer === 'string' && typeof prev.answeredBy === 'string'
-    ? `Your escalation was answered by ${prev.answeredBy}: ${prev.answer}\n\n` : ''
+  return prev && typeof prev.answer === 'string' && typeof prev.answeredBy === 'string'
+    ? `Your escalation was answered by ${prev.answeredBy}: ${prev.answer}` : ''
+}
+
+function promptFor(a: AgentRun, s: Step, outputs: Parameters<Executor['step']>[1]['outputs']): string {
+  const esc = answered(s, outputs) && `${answered(s, outputs)}\n\n`
   const inputs = Object.fromEntries((s.in ?? []).map((ref) => [ref, resolve(ref, outputs)]))
   return `${esc}${a.prompt ?? ''}${s.in?.length ? `\n\nInputs:\n${JSON.stringify(inputs, null, 2)}` : ''}`.trim()
 }
