@@ -11,6 +11,10 @@ export type StepData = Sized & {
   meta: string
   state: RunState
   result?: string
+  /** Why it failed or hit a limit. */
+  reason?: string
+  /** A judge's verdict and what it inspected. */
+  verdict?: string
   link?: { href: string; text: string }
   params: [string, string][]
   expanded: boolean
@@ -111,6 +115,8 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
       </div>
       {!compact && <div className="step-meta">{data.kind} · {data.meta}</div>}
       {!compact && data.result && <div className="step-result"><code>{data.result}</code></div>}
+      {!compact && data.verdict && <div className="step-result">{data.verdict}</div>}
+      {!compact && data.reason && <div className="step-reason" title={data.reason}>{data.reason}</div>}
       {!compact && data.link && <div className="step-result"><a className="step-link nodrag" href={data.link.href}>{data.link.text}</a></div>}
       {!compact && data.escalation && (
         <div className="escalation" data-answered={data.escalation.answer !== undefined || undefined}>

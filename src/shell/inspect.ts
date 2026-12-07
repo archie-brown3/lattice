@@ -1,14 +1,14 @@
 // What the Node Inspector says about one block, as data, so the three disclosure levels can be tested without rendering.
-import type { Block, RunState, Verdict } from '../core/model.ts'
+import type { Block, Condition, RunState, Verdict } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import { describe } from '../core/conditions.ts'
-import { money } from '../graph.ts'
+import { conditionOf, failureReason, inspected, money } from '../graph.ts'
 
 export { money }
 
 export type Inspection = {
-  summary: { kind: string; title: string; state?: RunState; line?: string }
+  summary: { kind: string; title: string; state?: RunState; line?: string; reason?: string }
   details: [label: string, value: string][]
   /** `dir` is the run subfolder an attempt's files are in: the block's id, or 'judges' for a judge session. */
   engineering: { attempts: { n: number; usd?: number; ended?: string; session?: string; dir?: string }[]; issues: Issue[] }
@@ -19,9 +19,10 @@ export const shapeErrors = (issues: Issue[]) => issues.filter((i) => i.level ===
 const who = (to: Record<string, string>) => Object.values(to)[0] ?? ''
 
 /** A verdict in words. Only a deterministic or human pass is "verified"; a model's pass and a count are not, and say so. */
-export function verdictLine(v: Verdict): string {
-  const seen = v.inspects?.length ? `inspected ${v.inspects.join(', ')}` : v.detail
-  if (!v.pass) return `Failed: ${v.detail}`
+export function verdictLine(v: Verdict, c?: Condition): string {
+  const evidence = inspected(v, c)
+  const seen = evidence ?? v.detail
+  if (!v.pass) return `Failed: ${v.detail}${evidence ? ` · ${evidence}` : ''}`
   switch (v.authority) {
     case 'deterministic': return `Verified by tests · ${seen}`
     case 'human': return `Verified by approval · ${seen}`
@@ -33,12 +34,14 @@ export function verdictLine(v: Verdict): string {
 function summaryOf(b: Block, live?: Live): Inspection['summary'] {
   const state = live?.states[b.id]
   const verdict = live?.verdicts[b.id]
-  const base = { title: b.title ?? b.id, ...(state ? { state } : {}) }
+  const why = live && failureReason(live, b.id)
+  // A gate that stops the run logs the verdict's own detail as its reason, which the line already says.
+  const base = { title: b.title ?? b.id, ...(state ? { state } : {}), ...(why && why !== verdict?.detail ? { reason: why } : {}) }
   const withLine = (kind: string, role: string) => {
     const line = state === 'claimed' ? 'Claimed, not verified'
       : state === 'verified' ? 'Verified by a passing check'
-      : verdict ? verdictLine(verdict)
-      : role
+      : verdict ? verdictLine(verdict, conditionOf(b))
+      : why ? undefined : role
     return { kind, ...base, ...(line ? { line } : {}) }
   }
   if (b.kind === 'step') {

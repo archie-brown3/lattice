@@ -96,3 +96,18 @@ test('a load failure names the file once', () => {
   assert.equal(loadFailure('a.json', 'Unexpected end of JSON input'), 'a.json: Unexpected end of JSON input')
   assert.equal(loadFailure('a.ts', 'a.ts has no default export: export default a Routine'), 'a.ts has no default export: export default a Routine')
 })
+
+test('a failed judge verdict still names what it inspected', () => {
+  const g: Gate = { kind: 'gate', id: 'check', pass: { kind: 'judge', criteria: ['good'], inspects: ['files'] } }
+  const live = { ...fresh(), states: { check: 'failed' as const }, verdicts: { check: { pass: false, authority: 'llm' as const, detail: 'scored 0.10', inspects: ['files' as const] } } }
+  assert.equal(inspect(g, live).summary.line, 'Failed: scored 0.10 · inspected files')
+  // A gate that stops the run logs the verdict's own detail as the reason: said once.
+  const stopped = { ...live, exits: { check: { state: 'failed', reason: 'scored 0.10' } } }
+  assert.equal(inspect(g, stopped).summary.reason, undefined)
+})
+
+test('a failed step shows its reason in the summary', () => {
+  const live = { ...fresh(), states: { work: 'failed' as const }, exits: { work: { state: 'failed', reason: 'Error: step work attempt 1: hit its turn budget' } } }
+  assert.equal(inspect(agent, live).summary.reason, 'hit its turn budget')
+  assert.equal(inspect(agent, live).summary.line, undefined) // not the bare role name under the reason
+})

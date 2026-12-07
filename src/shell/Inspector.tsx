@@ -30,6 +30,7 @@ export function Inspector({ block, live, issues, project, run, onClose }: {
         <section className="insp-summary" data-state={summary.state ?? 'idle'}>
           <h2>{summary.title}</h2>
           <p className="insp-state"><span className="dot" aria-hidden="true" />{WORD[summary.state ?? 'idle']}</p>
+          {summary.reason && <p className="insp-line">{summary.reason}</p>}
           {summary.line && <p className="insp-line">{summary.line}</p>}
         </section>
 

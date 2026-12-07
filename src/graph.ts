@@ -1,4 +1,7 @@
-import type { Block, Loop, MapBlock, Routine } from './core/model.ts'
+import type { Block, Condition, Loop, MapBlock, Routine, Verdict } from './core/model.ts'
+import type { Live } from './demo.ts'
+import { leaves } from './core/conditions.ts'
+import { find } from './core/walk.ts'
 
 // Turns a routine (a tree of blocks) into what the canvas draws. Order inside a
 // block is the edge, so edges are derived, never stored. Each loop gets an exit
@@ -27,7 +30,40 @@ export const pinHelp = (globs?: string[]) => ({
   always: "Always: the run's copy of the routine and its roles",
 })
 
-export const exitId =(loopId: string) => `${loopId}:exit`
+/** The condition a block is judged by, if it has one. */
+export const conditionOf = (b: Block): Condition | undefined =>
+  b.kind === 'gate' ? b.pass : b.kind === 'loop' ? b.until : b.kind === 'branch' ? (typeof b.on === 'string' ? undefined : b.on)
+  : (b.kind === 'parallel' || b.kind === 'map') && typeof b.join === 'object' ? b.join.best : undefined
+
+/** The model judges' verdicts inside a verdict: itself, or the judges of an `all` or `any`. */
+const judged = (v: Verdict): Verdict[] => (v.children ? v.children.flatMap(judged) : v.authority === 'llm' ? [v] : [])
+
+/** "inspected files"; "inspects files" when the judge had nothing to look at, from what it is set to inspect. */
+export function inspected(v: Verdict, c?: Condition): string | undefined {
+  const seen = v.inspects ?? judged(v).flatMap((j) => j.inspects ?? [])
+  if (seen.length) return `inspected ${[...new Set(seen)].join(', ')}`
+  const set = c && judged(v).length ? leaves(c).flatMap((l) => (l.kind === 'judge' ? l.inspects : [])) : []
+  return set.length ? `inspects ${[...new Set(set)].join(', ')}` : undefined
+}
+
+/** What a canvas node says about a judge's verdict. Nothing for a verdict no judge had a part in. */
+export function judgeText(v?: Verdict, c?: Condition): string | undefined {
+  const judges = v ? judged(v) : []
+  const seen = v && judges.length ? inspected(v, c) : undefined
+  return seen ? `Judge ${judges.every((j) => j.pass) ? 'passed' : 'failed'} · ${seen}` : undefined
+}
+
+/** Why a block failed or hit a limit, in the log's words without the runner's "Error: step x attempt 1:". */
+export function failureReason(live: Live, id: string): string | undefined {
+  const state = live.states[id]
+  if (state !== 'failed' && state !== 'limit') return undefined
+  return live.exits[id]?.reason.replace(/^(\w*Error: )?(step \S+ attempt \d+: )?/, '')
+}
+
+/** The block a key press on a focused canvas node opens: Enter or Space, as a click would. */
+export const keyOpens = (r: Routine, key: string, id?: string) => ((key === 'Enter' || key === ' ') && id && find(r, id) ? id : undefined)
+
+export const exitId = (loopId: string) => `${loopId}:exit`
 export const joinId = (id: string) => `${id}:join`
 
 /** Where a call node's child run opens: inside the project when the page is in one, else by run id. */

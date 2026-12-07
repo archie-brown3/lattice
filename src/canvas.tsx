@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlow, Background, BackgroundVariant, useNodesState, useReactFlow, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
 import { ExitNode, JoinNode, LoopNode, StepNode, type ExitData, type ExitRow, type JoinData, type LoopData, type StepData } from './nodes'
-import { callHref, exitId, joinId, money, pinHelp, roundLabel, toGraph } from './graph.ts'
+import { callHref, conditionOf, exitId, failureReason, inspected, joinId, judgeText, keyOpens, money, pinHelp, roundLabel, toGraph } from './graph.ts'
 import { clock } from './live.ts'
 import { edgeAxis, layout } from './layout.ts'
 import type { Live } from './demo.ts'
@@ -85,6 +85,9 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         d[b.id] = {
           id: b.id, title: b.title ?? b.id, ...info, state, expanded,
           result: state === 'running' ? undefined : [attempt && `#${attempt.n} · ${money(attempt.usd)}`, summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
+          reason: failureReason(live, b.id),
+          // A parallel's or a map's verdicts are per candidate: its join node says what the judge saw.
+          verdict: b.kind === 'gate' || b.kind === 'branch' ? judgeText(live.verdicts[b.id], conditionOf(b)) : undefined,
           link: child ? { href: callHref(location.search, child), text: `run ${child}` } : undefined,
           highlighted: !!lit?.includes(b.id), toggle: toggle(b.id, expanded), onSize,
           approve: demo.waitingOn === b.id ? demo.approve : undefined,
@@ -96,10 +99,12 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
         const b = n.block
         const j = live.joins[b.id]
         const parent = live.states[b.id]
+        const v = live.verdicts[b.id]
+        const seen = v && inspected(v, conditionOf(b))
         d[joinId(b.id)] = {
           id: joinId(b.id), title: `Join: ${joinLabel(b.join)}`, onSize,
           state: parent === 'failed' || parent === 'limit' ? 'failed' : j ? 'done' : parent === 'running' ? 'running' : 'idle',
-          detail: j ? [`${j.ok} of ${j.of} ok`, ...(j.winner !== undefined ? [`winner #${j.winner + 1}`] : [])] : [],
+          detail: j ? [`${j.ok} of ${j.of} ok`, ...(j.winner !== undefined ? [`winner #${j.winner + 1}`] : []), ...(seen ? [`judge ${seen}`] : [])] : [],
         } satisfies JoinData
       } else if (n.kind === 'exit' && n.loop) {
         const l = n.loop
@@ -152,7 +157,8 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([
     ...frames.map((l) => ({ id: l.id, type: 'loop', parentId: graph.parentOf[l.id], position: { x: 0, y: 0 }, data: {}, style: { width: 320, height: 200 }, selectable: false })),
     ...graph.nodes.map((n) => ({ id: n.id, type: n.kind === 'exit' || n.kind === 'join' ? n.kind : 'step', parentId: n.parent, position: { x: 0, y: 0 }, data: {} })),
-  ] as Node[])
+    // Only nodes that open the Inspector are tab stops.
+  ].map((n) => ({ ...n, focusable: !!find(routine, n.id) })) as Node[])
   const flowNodes = useMemo(() => nodes.map((n) => ({ ...n, data: data[n.id], ...(n.id === selected ? { domAttributes: { 'data-selected': '' } as Node['domAttributes'] } : {}) })), [nodes, data, selected])
 
   const edges: Edge[] = useMemo(() => graph.edges.map(({ source, target, label }) => {
@@ -192,7 +198,13 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
       <ReactFlow
         className={phase === 'settled' ? 'settled' : phase === 'loading' ? 'loading' : undefined}
         nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange as never}
-        nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+        nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
+        onKeyDown={(e) => {
+          // Only the node itself: Enter on its expand button or call link keeps its own meaning.
+          const el = e.target as HTMLElement
+          const id = el.classList.contains('react-flow__node') ? keyOpens(routine, e.key, el.dataset.id) : undefined
+          if (id) { e.preventDefault(); onSelect?.(id) }
+        }}
         onNodeClick={(_, n) => { if (find(routine, n.id)) onSelect?.(n.id) }} onPaneClick={() => onSelect?.(null)}
         minZoom={0.25} maxZoom={1.5}
       >

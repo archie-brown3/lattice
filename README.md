@@ -94,7 +94,7 @@ npm run lint
 npm run build
 ```
 
-A routine is a TypeScript file whose default export is a `Routine`. See `.gw/routines/smoke.ts`. An agent step names a role, a markdown file in `.gw/roles/`.
+A routine is a plain `.json` file, or a TypeScript file whose default export is a `Routine` (see `.gw/routines/smoke.ts`). Every field is in the [Routine reference](#routine-reference). An agent step names a role, a markdown file in `.gw/roles/`.
 
 ```bash
 npm run gw -- validate <routine.json|routine.ts> [--json]
@@ -131,12 +131,16 @@ npm run gw -- rm <file> <id> [--force] [--json]
 - **The project** is the folder holding the `.gw/` the file sits under, wherever `gw` runs from, so roles and runs use that project. A file outside any `.gw/` uses the current directory.
 - **Branches and maps.** `--in <map>` adds to a map's body, `--in <branch> --case <name>` to one case of a branch, and `--case else` to its else list. `show` prints each case as `[case <name>]`, the else as `[else]`, and a map's body like a loop's.
 - **Blocks go in as JSON**; pass `-` to read from stdin when shell quoting would mangle a prompt. `set` values are JSON, or plain words taken as a string; `--unset` deletes the field. `@routine` addresses the routine itself.
-- **Refused unless forced.** An edit that would add a validator error is refused and the file stays unchanged; `--force` writes it anyway, except a `shape` error (a malformed block). `show` lists block ids and issues after every edit. Run `gw` with no arguments for usage and the path to the block shapes (`src/core/model.ts`).
+- **Refused unless forced.** An edit that would add a validator error is refused and the file stays unchanged; `--force` writes it anyway, except a `shape` error (a malformed block). `show` lists block ids and issues after every edit. Block shapes are in the [Routine reference](#routine-reference).
+
+A step that writes a file, checked by a command (runs on Haiku for about a cent; keep `turns` at 6 or more, or the agent runs out before it reports):
 
 ```bash
 npm run gw -- new .gw/routines/r.json
-npm run gw -- add .gw/routines/r.json '{"kind":"step","id":"work","out":["done"],"run":{"kind":"agent","role":"example"}}'
-npm run gw -- set .gw/routines/r.json work run.budget.usd 0.1
+npm run gw -- add .gw/routines/r.json '{"kind":"step","id":"work","out":["done"],"run":{"kind":"agent","role":"example","model":"haiku","budget":{"usd":0.1,"turns":6,"minutes":3},"prompt":"Create hello.txt containing the word hello. Report outputs { \"done\": true }."}}'
+npm run gw -- add .gw/routines/r.json '{"kind":"gate","id":"check","pass":{"kind":"tests","command":"grep -q hello hello.txt"},"onFail":"stop"}'
+npm run gw -- set .gw/routines/r.json work run.budget.usd 0.2
+npm run gw -- run .gw/routines/r.json
 ```
 
 A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log is its checkpoint and the canvas's only source:
@@ -147,11 +151,149 @@ A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log
   log.jsonl           the run log: one writer, the runner; ends with an `end` line
   <step>/<n>/         one folder per attempt
     instructions.md   role, global layer, context, and the result contract
+    prompt.md         what the agent was told: an escalation's answer, the prompt, its inputs
     manifest.json     what the session was given and what loaded, spend, how it ended
     result.json       what the agent reported
     transcript.jsonl  the inner harness's stream, byte for byte
   judges/<n>/         the same, for each judge session
 ```
+
+## Routine reference
+
+A routine is `{ "name", "trigger": { "kind": "manual" }, "blocks": [...] }`, which is what `gw new` writes. Optional on the routine: `"inputs": ["topic"]` (what a `call` passes in), `"escalation": { "to": { "person": "you" } }` (who agents ask) and `"global": { "instructions": "…" }`. Every block has an `id` and may have a `title`.
+
+### Blocks
+
+The examples below build one routine: each can be added with `gw add` in this order, and later ones read earlier ones by `"<id>.<field>"`. They use the roles `builder`, `writer` and `judge`.
+
+**Step, agent.** `out` names the fields it must report; `in` reads earlier outputs. Also: `effort`, `readonly` (reports only), `session` (`fresh` or `resume`), `settings`, `context`.
+
+```json
+{ "kind": "step", "id": "plan", "out": ["kind", "files"],
+  "run": { "kind": "agent", "role": "builder", "model": "haiku",
+    "budget": { "usd": 0.1, "turns": 6, "minutes": 3 },
+    "prompt": "Read the project. Report outputs { \"kind\": \"bug\" or \"feature\", \"files\": [up to 3 paths to change] }." } }
+```
+
+**Step, command.** Its outputs are `code` and `output`. A non-zero exit does not fail the step: gate on `lint.code` if it should.
+
+```json
+{ "kind": "step", "id": "lint", "run": { "kind": "command", "command": "echo lint ok" } }
+```
+
+**Step, human.** Asks yes or no; the answer is `ok.approved`.
+
+```json
+{ "kind": "step", "id": "ok", "run": { "kind": "human", "who": "you", "ask": "Is the plan right?" } }
+```
+
+**Loop.** Repeats `body` until `until` holds, at most `limits.iterations` times (`usd` and `minutes` optional). `pin` lists files the agent must not change. `<loop>.feedback` says why the last round failed. Also: `checkAfter` (a step id), `onLimit` (`flag` or `fail`).
+
+```json
+{ "kind": "loop", "id": "fix",
+  "until": { "kind": "tests", "command": "node --test tests/" },
+  "pin": ["tests/**"],
+  "limits": { "iterations": 3, "usd": 0.3 },
+  "body": [
+    { "kind": "step", "id": "build", "in": ["plan", "fix.feedback"],
+      "run": { "kind": "agent", "role": "builder", "model": "haiku", "budget": { "usd": 0.1, "turns": 8, "minutes": 5 }, "prompt": "Make the tests pass." } }
+  ] }
+```
+
+**Gate.** `onFail` is `"stop"`, `"retry"` (the default: the enclosing loop goes round again; outside a loop the run fails) or an escalation.
+
+```json
+{ "kind": "gate", "id": "signoff",
+  "pass": { "kind": "approval", "who": "you" },
+  "onFail": { "to": { "person": "you" }, "fallback": "pause" } }
+```
+
+**Parallel with a join.** `join` is `"all"` (default), `"any"`, `"first"` or `{ "best": <condition on candidate.<field>> }`. Under `best`, every branch must end in a step with `out`.
+
+```json
+{ "kind": "parallel", "id": "drafts", "join": { "best": { "kind": "check", "ref": "candidate.words", "op": ">", "value": 0 } },
+  "branches": [
+    [ { "kind": "step", "id": "short", "out": ["words"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1, "turns": 6 }, "prompt": "Describe the project in one sentence. Report outputs { \"words\": <word count> }." } } ],
+    [ { "kind": "step", "id": "long", "out": ["words"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1, "turns": 6 }, "prompt": "Describe the project in three sentences. Report outputs { \"words\": <word count> }." } } ]
+  ] }
+```
+
+**Branch.** `on` is a ref (each case is one of its values; add `else`) or a condition (cases `pass` and `fail`).
+
+```json
+{ "kind": "branch", "id": "route", "on": "plan.kind",
+  "cases": { "bug": [ { "kind": "step", "id": "note-bug", "run": { "kind": "command", "command": "echo bug" } } ] },
+  "else": [ { "kind": "step", "id": "note-other", "run": { "kind": "command", "command": "echo other" } } ] }
+```
+
+**Map.** Runs `body` once per item of the list at `over`, each bound to `as`. `max` is required; `concurrency` defaults to 1; `join` as for a parallel. Read results as `each.results`.
+
+```json
+{ "kind": "map", "id": "each", "over": "plan.files", "as": "file", "max": 3,
+  "body": [
+    { "kind": "step", "id": "review", "in": ["file"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1, "turns": 6 }, "prompt": "Review the file." } }
+  ] }
+```
+
+**Call.** Runs another routine, which must exist. The path is from the project folder; `with` maps its `inputs` to refs; its outputs are read as `report.<step>.<field>`.
+
+```json
+{ "kind": "call", "id": "report", "routine": ".gw/routines/child.json", "with": { "topic": "plan.kind" } }
+```
+
+### Conditions
+
+Used by a loop's `until`, a gate's `pass`, a branch's `on` and a `best` join. Any of them takes a `label`.
+
+```json
+[
+  { "kind": "tests", "command": "node --test tests/" },
+  { "kind": "check", "ref": "plan.kind", "op": "==", "value": "bug" },
+  { "kind": "judge", "criteria": ["README.md says how to install"], "inspects": ["files"], "sees": ["plan"], "threshold": 0.8, "role": "judge", "model": "haiku" },
+  { "kind": "iterations", "n": 2 },
+  { "kind": "approval", "who": "you" },
+  { "kind": "all", "of": [ { "kind": "tests", "command": "node --test tests/" }, { "kind": "approval", "who": "you" } ] },
+  { "kind": "any", "of": [ { "kind": "iterations", "n": 3 }, { "kind": "approval", "who": "you" } ] }
+]
+```
+
+`op` is one of `== != < <= > >=`. A judge's `inspects` is `files`, `transcript` or both; `sees` names the steps whose outputs (and transcripts) it is shown.
+
+### Roles
+
+`.gw/roles/<name>.md`: optional front matter, then the rules the agent is given.
+
+```markdown
+---
+skills: [check-skill]
+hooks: [log-start]
+---
+You are a careful builder. Do what the prompt asks and no more.
+```
+
+Both lists are optional and written inline, as above. A skill is a folder in `.gw/skills/<name>/` or `~/.claude/skills/<name>/`; a hook is `.gw/hooks/<name>.json`, in Claude Code's hooks format. A step with `"settings": "inherit"` gets the role's rules but not its skills or hooks.
+
+### Answering from the CLI
+
+A run asks on the terminal. An approval takes `y` or `n`. An escalation takes `y`, `continue`, `n` or `stop`, then an optional note (`y use notes.md`). Piped input works (`printf 'y\n' | npm run gw -- run <file>`); with stdin closed an approval counts as no and an escalation as unanswered, which pauses the run (exit 4).
+
+For an agent or a script, `gw run <file> --yes --inbox` first prints `{"started": <id>, "dir": <run folder>}`, then writes each question to `<dir>/questions.jsonl` and waits for a line with the same `id` in `<dir>/answers.jsonl`:
+
+```bash
+echo '{"id":"q1","kind":"approve","approved":true}' >> <dir>/answers.jsonl
+echo '{"id":"q2","kind":"escalation","decision":"continue","note":"use notes.md","by":"you"}' >> <dir>/answers.jsonl
+```
+
+`decision` is `continue`, `stop` or `later` (pause).
+
+### Cost ceiling
+
+`gw validate` prints the most a run can spend:
+
+- An agent step counts its `budget.usd`; without one the ceiling is unbounded. Command and human steps count nothing.
+- Each judge condition counts $0.25, a judge session's fixed cap.
+- A loop counts (its body + its judges) × `limits.iterations`. With `limits.usd`, it is at most that limit plus one more round, because the limit is checked between rounds. So one $0.08 step and a judge, 3 rounds, `limits.usd` 0.30: $0.30 + $0.33 = $0.63.
+- A branch counts its dearest case, a parallel all branches, a map `max` × its body, a call the called routine's ceiling.
 
 ## Layout
 
