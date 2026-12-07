@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createLauncher } from './launch.ts'
@@ -125,4 +125,39 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: '
   const { argv } = JSON.parse(readFileSync(argvFile, 'utf8'))
   const brief: string = argv[argv.indexOf('-p') + 1]
   assert.match(brief, /role[^.:]*: example, writer\./)
+})
+
+test('start forwards the harness, model and effort to graph run', async () => {
+  const dir = project()
+  writeFileSync(path.join(dir, '.lattice/routines/a.json'), JSON.stringify({
+    name: 'a', trigger: { kind: 'manual' },
+    blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'example', prompt: 'hi', budget: { usd: 0.05 } }, out: ['done'] }],
+  }))
+  const pi = here('./fixtures/fake-pi-agent.mjs')
+  chmodSync(pi, 0o755)
+  const argvFile = path.join(dir, 'argv.json')
+  const old = { argv: process.env.FAKE_ARGV, scenario: process.env.FAKE_SCENARIO, path: process.env.PATH }
+  process.env.FAKE_ARGV = argvFile
+  process.env.FAKE_SCENARIO = 'success'
+  // A real `pi` must never be reachable: PATH holds only node, so a missing --pi-bin fails instead of running pi.
+  const binDir = path.join(dir, 'bin')
+  mkdirSync(binDir)
+  symlinkSync(process.execPath, path.join(binDir, 'node'))
+  process.env.PATH = binDir
+  try {
+    const { run } = await createLauncher({ piBin: pi }).start(dir, 'a.json', { harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' })
+    const log = path.join(dir, '.lattice/runs', run, 'log.jsonl')
+    for (let i = 0; i < 400 && !(existsSync(log) && readFileSync(log, 'utf8').includes('"type":"end"')); i++) await new Promise((r) => setTimeout(r, 25))
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8')) as string[]
+    assert.equal(argv[argv.indexOf('--model') + 1], 'openai/gpt-5.4')
+    assert.equal(argv[argv.indexOf('--thinking') + 1], 'high')
+    const manifest = JSON.parse(readFileSync(path.join(dir, '.lattice/runs', run, 'work/1/manifest.json'), 'utf8'))
+    assert.equal(manifest.harness, 'pi')
+    assert.equal(manifest.model, 'openai/gpt-5.4')
+    assert.equal(manifest.effort, 'high')
+  } finally {
+    if (old.argv === undefined) delete process.env.FAKE_ARGV; else process.env.FAKE_ARGV = old.argv
+    if (old.scenario === undefined) delete process.env.FAKE_SCENARIO; else process.env.FAKE_SCENARIO = old.scenario
+    process.env.PATH = old.path
+  }
 })

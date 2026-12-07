@@ -9,7 +9,8 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ceiling } from '../core/ceiling.ts'
-import type { QuestionItem, Reply } from '../api-types.ts'
+import { HARNESSES, type Harness, type QuestionItem, type Reply } from '../api-types.ts'
+import { EFFORTS, type Effort } from '../core/model.ts'
 import type { Edit, Place } from '../core/edit.ts'
 import type { Answer, Block, Escalation, Routine } from '../core/model.ts'
 import { run, type RunEvent } from '../core/run.ts'
@@ -18,6 +19,7 @@ import { editable, editFile, newFile, type EditOutcome } from './edit-file.ts'
 import { createExecutor, referencedRoles } from './executor.ts'
 import * as agyHost from './host-agy.ts'
 import * as claudeHost from './host-claude.ts'
+import * as piHost from './host-pi.ts'
 import type { Host } from './host-claude.ts'
 import { snapshotRoles } from './role-kit.ts'
 import { loadCalls, loadRoutine } from './routines.ts'
@@ -34,7 +36,7 @@ const README_FILE = fileURLToPath(new URL('../../README.md', import.meta.url))
 const SKILL_FILE = fileURLToPath(new URL('../../skills/lattice/SKILL.md', import.meta.url))
 const USAGE =
   'usage: graph validate <file> [--json]\n' +
-  '       graph run <file> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]\n' +
+  '       graph run <file> [--yes] [--json] [--inbox] [--harness claude|agy|pi] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>]\n' +
   '       graph ui [--port 4317]\n' +
   '       graph project list [--json]\n' +
   '       graph project add [dir] [--json]\n' +
@@ -172,16 +174,19 @@ function parse(argv: string[]) {
         case: { type: 'string' },
         name: { type: 'string' },
         harness: { type: 'string' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
         'claude-bin': { type: 'string' },
         'agy-bin': { type: 'string' },
+        'pi-bin': { type: 'string' },
       },
     })
   } catch (e) { warn(`graph: ${(e as Error).message}\n${USAGE}`) }
 }
 
-function pickHost(harness: 'claude' | 'agy', claudeBin?: string, agyBin?: string): Host {
-  const base = harness === 'agy' ? agyHost : claudeHost
-  const bin = harness === 'agy' ? agyBin : claudeBin
+function pickHost(harness: Harness, bins: { claude?: string; agy?: string; pi?: string }): Host {
+  const base = harness === 'agy' ? agyHost : harness === 'pi' ? piHost : claudeHost
+  const bin = bins[harness]
   return bin
     ? { start: (spec) => base.start({ ...spec, bin }), resume: (id, spec) => base.resume(id, { ...spec, bin }) }
     : base
@@ -412,11 +417,18 @@ async function main(argv: string[]): Promise<number> {
   if ((command !== 'validate' && command !== 'run') || !file) { warn(USAGE); return 1 }
 
   const rawHarness = args.values.harness ?? 'claude'
-  if (rawHarness !== 'claude' && rawHarness !== 'agy') {
-    warn(`graph: unknown harness "${rawHarness}" (expected claude or agy)\n${USAGE}`)
+  if (!(HARNESSES as readonly string[]).includes(rawHarness)) {
+    warn(`graph: unknown harness "${rawHarness}" (expected ${HARNESSES.join(', ')})\n${USAGE}`)
     return 1
   }
-  const harness: 'claude' | 'agy' = rawHarness
+  const harness = rawHarness as Harness
+  const rawEffort = args.values.effort
+  if (rawEffort !== undefined && !(EFFORTS as readonly string[]).includes(rawEffort)) {
+    warn(`graph: unknown effort "${rawEffort}" (expected ${EFFORTS.join(', ')})\n${USAGE}`)
+    return 1
+  }
+  const effort = rawEffort as Effort | undefined
+  const model = args.values.model?.trim() || undefined
 
   let routine: Routine
   try { routine = await loadRoutine(file) } catch (e) { warn(`graph: cannot load ${file}: ${(e as Error).message}`); return 1 }
@@ -441,9 +453,9 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const folder = createRun(path.join(repo, '.lattice/runs'), routine)
-  const host = pickHost(harness, args.values['claude-bin'], args.values['agy-bin'])
+  const host = pickHost(harness, { claude: args.values['claude-bin'], agy: args.values['agy-bin'], pi: args.values['pi-bin'] })
   const { ask, answer } = useInbox ? inbox(folder.dir) : terminalIo
-  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, judgeUsd: JUDGE_USD, calls })
+  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls })
   // What the run has spent so far, failed attempts and judges included, so a Stop can still say it.
   let spent = 0
   const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)

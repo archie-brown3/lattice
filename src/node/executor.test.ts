@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import type { AgentRun, Answer, Condition, Escalation, Loop, Routine, Step } from '../core/model.ts'
+import type { AgentRun, Answer, Condition, Effort, Escalation, Loop, Routine, Step } from '../core/model.ts'
+import type { Harness } from '../api-types.ts'
 import { run, type RunEvent } from '../core/run.ts'
 import { evaluate, iterations, judge } from '../core/conditions.ts'
 import { createRun } from './run-folder.ts'
@@ -26,6 +27,7 @@ function setup(opts: {
   answer?: (q: { at: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
   beforeCreate?: (repo: string) => void
   calls?: Record<string, Routine>
+  deps?: { harness?: Harness; model?: string; effort?: Effort }
 } = {}) {
   const repo = mkdtempSync(path.join(tmpdir(), 'lattice-exec-'))
   const home = mkdtempSync(path.join(tmpdir(), 'lattice-home-'))
@@ -65,7 +67,7 @@ function setup(opts: {
     }
   }
   const host = { start: (spec: SessionSpec) => play('start', spec), resume: (id: string, spec: SessionSpec) => play('resume', spec, id) }
-  const exec = createExecutor({ repo, home, run: folder, routine, host, ask: async () => true, answer: opts.answer ?? (async () => undefined), judgeUsd: opts.judgeUsd ?? 0.2, calls: opts.calls })
+  const exec = createExecutor({ repo, home, run: folder, routine, host, ask: async () => true, answer: opts.answer ?? (async () => undefined), judgeUsd: opts.judgeUsd ?? 0.2, calls: opts.calls, ...opts.deps })
   const events: RunEvent[] = []
   const go = () => run(routine, exec, (e) => { events.push(e); folder.append(e) })
   const read = (...p: string[]) => readFileSync(path.join(folder.dir, ...p), 'utf8')
@@ -579,4 +581,29 @@ test('a citation by absolute path inside the project counts, kept relative', asy
   })
   const r = await t.exec.judge(asJudge(judge(['ok'], ['files'])), {})
   assert.deepEqual(r.citations.map((c) => c.path), ['hello.txt'])
+})
+
+test('run-level model and effort overrides apply to both agent steps and judges', async () => {
+  const work: Step = { kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'work', model: 'haiku', effort: 'low', prompt: 'go' } }
+  const cond = judge(['good'], ['files'], ['work'])
+  const t = setup({
+    routine: { blocks: [work] },
+    deps: { harness: 'pi', model: 'openai/gpt-5.4', effort: 'xhigh' },
+    script: () => ({ result: ok({ done: true }), outcome: { structured: { score: 1, reason: 'ok', citations: [] } } }),
+  })
+  await t.exec.step(work, { iteration: 1, outputs: {} })
+  await t.exec.judge(asJudge(cond), {})
+
+  assert.equal(t.calls[0].spec.model, 'openai/gpt-5.4', 'the run-level model beats the step model')
+  assert.equal(t.calls[0].spec.effort, 'xhigh', 'the run-level effort beats the step effort')
+  assert.equal(t.calls[1].spec.model, 'openai/gpt-5.4', 'the run-level model also beats the judge default')
+  assert.equal(t.calls[1].spec.effort, 'xhigh')
+
+  const agentManifest = JSON.parse(t.read('work', '1', 'manifest.json'))
+  assert.equal(agentManifest.harness, 'pi')
+  assert.equal(agentManifest.model, 'openai/gpt-5.4')
+  assert.equal(agentManifest.effort, 'xhigh')
+  const judgeManifest = JSON.parse(t.read('judges', '1', 'manifest.json'))
+  assert.equal(judgeManifest.model, 'openai/gpt-5.4')
+  assert.equal(judgeManifest.effort, 'xhigh')
 })

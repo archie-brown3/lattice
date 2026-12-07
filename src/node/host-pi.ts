@@ -9,6 +9,7 @@ import { StringDecoder } from 'node:string_decoder'
 import type { SessionOutcome, SessionSpec } from './host-claude.ts'
 
 const READONLY_TOOLS = 'read,grep,find,ls'
+const CLAUDE_ALIASES = new Set(['haiku', 'sonnet', 'opus'])
 
 export function start(spec: SessionSpec): Promise<SessionOutcome> {
   return session(spec, ['--session-id', randomUUID()])
@@ -61,7 +62,8 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     args.push('--tools', READONLY_TOOLS)
     if (spec.settings !== 'safe') args.push('--exclude-tools', 'mcp__*')
   }
-  if (spec.model) args.push('--model', spec.model)
+  // A Claude alias would resolve inside pi to an Anthropic model; leaving it out lets pi use its own default.
+  if (spec.model && !CLAUDE_ALIASES.has(spec.model)) args.push('--model', spec.model)
   if (spec.effort) args.push('--thinking', spec.effort)
   args.push('--', buildPrompt(spec))
 

@@ -5,7 +5,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import type { Launcher } from '../api-types.ts'
+import type { HarnessInfo, Launcher } from '../api-types.ts'
 import type { Routine } from '../core/model.ts'
 import { createApi } from './api.ts'
 import { addProject } from './projects.ts'
@@ -303,4 +303,27 @@ test('POST and PUT /api/projects/:p/routines create, save, detect conflicts, and
   assert.equal((await call('DELETE', `/api/projects/${id}/routines/my-loop.json`)).status, 200)
   assert.equal((await call('DELETE', `/api/projects/${id}/routines/my-loop.json`)).status, 404)
   assert.equal((await call('DELETE', `/api/projects/${id}/routines/foo.ts`)).status, 400)
+})
+
+test('GET /api/harnesses returns the injected harness list', async () => {
+  const list: HarnessInfo[] = [
+    { id: 'claude', label: 'Claude', efforts: ['low', 'medium', 'high'], models: [{ id: 'sonnet', label: 'Sonnet' }] },
+    { id: 'pi', label: 'pi', efforts: ['off', 'high'], models: [{ id: 'openai/gpt-5.4', label: 'gpt-5.4', provider: 'openai' }] },
+  ]
+  const b = await listen(createApi({ configDir: cfg, harnesses: async () => list }))
+  const res = await call('GET', '/api/harnesses', undefined, b)
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.json(), list)
+})
+
+test('a run can start on pi with a model and reasoning level', async () => {
+  const { dir, id } = project('options')
+  fs.writeFileSync(path.join(dir, '.lattice/routines/tidy.json'), JSON.stringify(routine))
+  calls.length = 0
+  const res = await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' })
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.json(), { run: 'r1' })
+  assert.equal((await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', effort: 'turbo' })).status, 400)
+  assert.equal((await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', model: 7 })).status, 400)
+  assert.deepEqual(calls, [['start', dir, 'tidy.json', { harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' }]])
 })

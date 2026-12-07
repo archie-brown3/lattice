@@ -135,3 +135,13 @@ test('pi abort kills the session and aborted signal never spawns', async () => {
   const pre = await start({ ...setup('success', { bin: '/nonexistent-bin' }).spec, signal: AbortSignal.abort() })
   assert.deepEqual(pre, { session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
 })
+
+test('pi skips --model for Claude aliases so it falls back to its own default', async () => {
+  const alias = setup('success', { model: 'haiku' })
+  await start(alias.spec)
+  assert.ok(!alias.argv().includes('--model'), 'a Claude alias must not reach pi as a model id')
+
+  const real = setup('success', { model: 'openai/gpt-5.4' })
+  await start(real.spec)
+  assert.equal(real.argv()[real.argv().indexOf('--model') + 1], 'openai/gpt-5.4')
+})

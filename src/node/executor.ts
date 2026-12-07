@@ -7,9 +7,10 @@ import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSyn
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { leaves, resolve } from '../core/conditions.ts'
-import type { AgentRun, Answer, Citation, Condition, Escalation, Loop, Result, Routine, Source, Step } from '../core/model.ts'
+import type { AgentRun, Answer, Citation, Condition, Effort, Escalation, Loop, Result, Routine, Source, Step } from '../core/model.ts'
 import { run, type Attempt, type Executor } from '../core/run.ts'
 import { walk } from '../core/walk.ts'
+import type { Harness } from '../api-types.ts'
 import type { Host, SessionOutcome, SessionSpec } from './host-claude.ts'
 import { snapshotRoles, type RoleKit } from './role-kit.ts'
 import { createRun, type RunFolder } from './run-folder.ts'
@@ -21,7 +22,9 @@ export type ExecutorDeps = {
   ask: (question: string, at?: string) => Promise<boolean>
   answer?: (q: { at: string; key?: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
   home?: string
-  harness?: 'claude' | 'agy'
+  harness?: Harness
+  model?: string
+  effort?: Effort
   judgeUsd: number
   calls?: Record<string, Routine> // every routine reachable by call, keyed by path.normalize(call.routine); Task F loads it
   kits?: Record<string, RoleKit> // given: reuse these role kits instead of snapshotting (child runs)
@@ -180,11 +183,13 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const prior = a.session === 'resume' ? sessions.get(sessionKey) : undefined // a falsy id means no earlier session: start fresh
     const prompt = promptFor(a, s, ctx.outputs)
     writeFileSync(path.join(dir, 'prompt.md'), prompt)
+    const model = d.model ?? a.model
+    const effort = d.effort ?? a.effort
     const spec: SessionSpec = {
       cwd: d.repo, prompt, instructionsFile, settings,
       pluginDir: settings === 'isolated' ? kit.pluginDir : undefined,
       hooks: settings === 'isolated' && Object.keys(kit.hooksJson).length > 0 ? kit.hooksJson : undefined,
-      model: a.model, effort: a.effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'), signal: ctx.signal,
+      model, effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'), signal: ctx.signal,
     }
     const out = prior ? await d.host.resume(prior, spec) : await d.host.start(spec)
     if (out.session) sessions.set(sessionKey, out.session)
@@ -202,7 +207,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       role: kit.name, pluginDir: spec.pluginDir, skills: kit.skills, hooks: kit.hooks,
       hookEvents: out.hooks ?? [], unexpected,
       instructionsFile: rel('instructions.md'), sources, cut,
-      model: a.model, effort: a.effort, budget: a.budget, loaded: out.loaded,
+      model, effort, budget: a.budget, loaded: out.loaded,
       ended: out.ended, usd: out.usd, turns: out.turns,
     }
     // Written before the result is checked, so a failed attempt has a manifest too.
@@ -285,10 +290,11 @@ export function createExecutor(d: ExecutorDeps): Executor {
     writeFileSync(instructionsFile, `${roleRules}\n\nCriteria:\n${cond.criteria.map((c) => `- ${c}`).join('\n')}\n`)
     const prompt = `Inspect (${inspects.join(', ')}) and return JSON with score (0..1), reason, and citations (exact quotes from inspected files/transcripts).\n\nOutputs under judgment:\n${JSON.stringify(seen, null, 2)}`
 
+    const judgeModel = d.model ?? cond.model ?? JUDGE_MODEL
     const out = await d.host.start({
       // A judge needs only what it inspects: safe mode drops the personal plugins, skills and MCP servers (a
       // ~130k-token prefix, and a way round `inspects`); deny rules and the instructions file still apply.
-      cwd, prompt, instructionsFile, settings: 'safe', model: cond.model ?? JUDGE_MODEL,
+      cwd, prompt, instructionsFile, settings: 'safe', model: judgeModel, effort: d.effort,
       pluginDir: cond.role && kits[cond.role] ? kits[cond.role].pluginDir : undefined,
       hooks: cond.role && kits[cond.role] && Object.keys(kits[cond.role].hooksJson).length > 0 ? kits[cond.role].hooksJson : undefined,
       addDirs, readonly: { deny },
@@ -301,7 +307,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       judge: n, criteria: cond.criteria, inspects, cwd, addDirs, deny,
       session: out.session, settings: 'safe', harness, tools: JUDGE_TOOLS,
-      model: cond.model ?? JUDGE_MODEL, budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
+      model: judgeModel, ...(d.effort ? { effort: d.effort } : {}), budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
       ended: out.ended, usd: out.usd, turns: out.turns, citations: valid, rejected,
     }, null, 2))
     return { score: raw.score, reason: raw.reason, citations: valid, usd: out.usd, judge: { n, ...(out.session ? { session: out.session } : {}), ended: out.ended } }

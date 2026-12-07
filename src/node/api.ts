@@ -5,9 +5,10 @@ import { execFile } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
-import type { ApiError, Launcher, Reply } from '../api-types.ts'
-import type { Routine } from '../core/model.ts'
+import { HARNESSES, type Harness, type HarnessInfo, type ApiError, type Launcher, type Reply } from '../api-types.ts'
+import { EFFORTS, type Effort, type Routine } from '../core/model.ts'
 import { newFile, saveFile } from './edit-file.ts'
+import { listHarnesses } from './harnesses.ts'
 import {
   addExample, addProject, attempt, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe, seedRoles,
 } from './projects.ts'
@@ -72,8 +73,9 @@ function nativePickFolder(): Promise<{ path: string } | { cancelled: true }> {
   })
 }
 
-export function createApi(o: { launcher?: Launcher; configDir?: string; pickFolder?: FolderPicker } = {}): (req: IncomingMessage, res: ServerResponse, next?: () => void) => void {
+export function createApi(o: { launcher?: Launcher; configDir?: string; pickFolder?: FolderPicker; harnesses?: () => Promise<HarnessInfo[]> } = {}): (req: IncomingMessage, res: ServerResponse, next?: () => void) => void {
   const { launcher, configDir, pickFolder = nativePickFolder } = o
+  const getHarnesses = o.harnesses ?? (() => listHarnesses())
   const prompting = new Set<string>()
 
   const needLauncher = (): Launcher => {
@@ -88,6 +90,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
 
   // Segments are literals, or `:name` captures. Order matters only between a literal and a capture at the same place.
   const routes: Route[] = [
+    ['GET', ['harnesses'], () => getHarnesses()],
     ['GET', ['projects'], () => listProjects(configDir)],
     ['POST', ['projects'], ({ body }) => {
       const p = field(body, 'path')
@@ -163,12 +166,22 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
       const l = needLauncher()
       const file = field(body, 'file')
       const harness = field(body, 'harness') ?? 'claude'
+      const rawModel = field(body, 'model')
+      const rawEffort = field(body, 'effort')
       if (typeof file !== 'string') throw bad('file is required')
-      if (harness !== 'claude' && harness !== 'agy') throw bad('harness must be claude or agy')
+      if (typeof harness !== 'string' || !(HARNESSES as readonly string[]).includes(harness)) {
+        throw bad(`harness must be ${HARNESSES.join(', ')}`)
+      }
+      if (rawModel !== undefined && typeof rawModel !== 'string') throw bad('model must be a string')
+      if (rawEffort !== undefined && (typeof rawEffort !== 'string' || !(EFFORTS as readonly string[]).includes(rawEffort))) {
+        throw bad(`effort must be one of ${EFFORTS.join(', ')}`)
+      }
+      const model = rawModel?.trim() || undefined
+      const effort = rawEffort as Effort | undefined
       const dir = project()
       safe(file)
       if (!existsSync(path.join(dir, '.lattice', 'routines', file))) throw new HttpError(404, `no routine ${file} in ${dir}`)
-      return l.start(dir, file, { harness })
+      return l.start(dir, file, { harness: harness as Harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
     }],
     ['POST', ['projects', ':p', 'runs', ':run', 'stop'], ({ project, run, params }) => {
       const l = needLauncher()

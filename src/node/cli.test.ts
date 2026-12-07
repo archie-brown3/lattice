@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { projectOf } from './cli.ts'
@@ -187,6 +187,35 @@ test('graph run supports plain JSON routines and --harness agy', () => {
   const out = JSON.parse(r.stdout)
   assert.equal(out.state, 'done')
   assert.equal(out.harness, 'agy')
+})
+
+test('graph run supports --harness pi, --model, and --effort', () => {
+  const fakePiAgent = here('./fixtures/fake-pi-agent.mjs')
+  chmodSync(fakePiAgent, 0o755)
+  const t = repo()
+  mkdirSync(path.join(t.dir, '.lattice/routines'), { recursive: true })
+  const file = path.join(t.dir, '.lattice/routines/pi-test.json')
+  writeFileSync(file, JSON.stringify({
+    name: 'pi-test', trigger: { kind: 'manual' },
+    blocks: [{ id: 'work', kind: 'step', run: { kind: 'agent', role: 'example', prompt: 'hi', budget: { usd: 0.1 } }, out: ['done'] }],
+  }))
+  const r = t.cliRun(['run', file, '--json', '--harness', 'pi', '--pi-bin', fakePiAgent, '--model', 'openai/gpt-5.4', '--effort', 'high'])
+  assert.equal(r.code, 0, r.stderr)
+  const out = JSON.parse(r.stdout.trim())
+  assert.equal(out.harness, 'pi')
+  assert.equal(out.state, 'done')
+  const manifest = JSON.parse(readFileSync(path.join(out.dir, 'work/1/manifest.json'), 'utf8'))
+  assert.equal(manifest.harness, 'pi')
+  assert.equal(manifest.model, 'openai/gpt-5.4')
+  assert.equal(manifest.effort, 'high')
+
+  const badEffort = t.cliRun(['run', file, '--effort', 'turbo'])
+  assert.equal(badEffort.code, 1)
+  assert.match(badEffort.stderr, /unknown effort/)
+
+  const badHarness = t.cliRun(['run', file, '--harness', 'nope'])
+  assert.equal(badHarness.code, 1)
+  assert.match(badHarness.stderr, /unknown harness/)
 })
 
 // ── App Shell Task C: --inbox, the pid file, stopping ─────────────
