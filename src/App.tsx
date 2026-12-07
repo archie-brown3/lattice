@@ -44,7 +44,7 @@ function RunCanvas({ runId, routine }: { runId: string; routine: Routine }) {
   return <Legacy routine={routine} source={{ live: useRunLog(legacyBase(runId)), runId }} />
 }
 
-/** `?run=<id>` shows that run from .gw/runs/<id>/; without it the scripted demo plays. */
+/** `?run=<id>` shows that run from .lattice/runs/<id>/; without it the scripted demo plays. */
 function RunLoader({ runId }: { runId: string }) {
   const [found, setFound] = useState<{ routine: Routine } | { error: string }>()
   useEffect(() => { fetchRoutine(legacyBase(runId)).then((routine) => setFound({ routine }), (e: Error) => setFound({ error: e.message })) }, [runId])
@@ -59,7 +59,7 @@ function RunLoader({ runId }: { runId: string }) {
   )
 }
 
-/** The shell is the app. `?demo` plays the scripted demo, and `?run=<id>` (with no `project`) opens that run from .gw/runs/ as it always did. */
+/** The shell is the app. `?demo` plays the scripted demo, and `?run=<id>` (with no `project`) opens that run from .lattice/runs/ as it always did. */
 export default function App() {
   const q = new URLSearchParams(location.search)
   const runId = q.get('run')

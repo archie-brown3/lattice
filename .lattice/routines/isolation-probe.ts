@@ -3,7 +3,7 @@ import { check } from '../../src/core/conditions.ts'
 
 // A Haiku probe of the isolated setting: does the user's personal ~/.claude/CLAUDE.md reach the session?
 // Only that file names `browser_prepare`, and the prompt never does, so a correct answer proves it loaded.
-// Run it with: npm run gw -- run .gw/routines/isolation-probe.ts --yes
+// Run it with: npm run graph -- run .lattice/routines/isolation-probe.ts --yes
 const routine: Routine = {
   name: 'isolation-probe',
   trigger: { kind: 'manual' },

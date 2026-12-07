@@ -31,7 +31,7 @@ export const DEFAULT_CONTEXT_TOKENS = 20_000 // default, review
 const CHARS_PER_TOKEN = 4
 const JUDGE_TOOLS = ['Read', 'Grep', 'Glob']
 const JUDGE_MODEL = 'haiku' // default, review: a judge with no model must not fall back to the CLI default (Opus)
-const RUNS_DENY = ['Read(./.gw/runs/**)', 'Grep(./.gw/runs/**)', 'Glob(./.gw/runs/**)']
+const RUNS_DENY = ['Read(./.lattice/runs/**)', 'Grep(./.lattice/runs/**)', 'Glob(./.lattice/runs/**)']
 const JUDGE_SCHEMA = {
   type: 'object',
   properties: {
@@ -192,7 +192,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
 
     const unexpected: string[] = []
     if (settings === 'isolated' && out.loaded) {
-      const expectedPlugin = `gw-role-${kit.name}`
+      const expectedPlugin = `lattice-role-${kit.name}`
       for (const p of out.loaded.plugins ?? []) if (p.name !== expectedPlugin) unexpected.push(`plugin:${p.name}`)
       for (const m of out.loaded.mcp_servers ?? []) unexpected.push(`mcp:${m.name}`)
     }
@@ -339,7 +339,7 @@ function verifyCitations(
 ): { valid: Citation[]; rejected: { citation: Citation; reason: string }[] } {
   const valid: Citation[] = []
   const rejected: { citation: Citation; reason: string }[] = []
-  const runsRoot = path.resolve(scope.repo, '.gw/runs')
+  const runsRoot = path.resolve(scope.repo, '.lattice/runs')
   for (const c of raw) {
     if (!c || (c.source !== 'file' && c.source !== 'transcript') || typeof c.path !== 'string' || typeof c.quote !== 'string') {
       rejected.push({ citation: c, reason: 'malformed citation' }); continue
@@ -354,7 +354,7 @@ function verifyCitations(
     // An absolute path counts when it lands inside the scope (agents are told the project's absolute path); it is kept relative.
     if (!inside(root, full)) { rejected.push({ citation: c, reason: path.isAbsolute(c.path) ? 'absolute path outside scope' : 'path escapes scope' }); continue }
     if (c.source === 'file' && (full === runsRoot || inside(runsRoot, full))) {
-      rejected.push({ citation: c, reason: 'cannot cite .gw/runs as a repo file' }); continue
+      rejected.push({ citation: c, reason: 'cannot cite .lattice/runs as a repo file' }); continue
     }
     if (!existsSync(full) || !statSync(full).isFile()) { rejected.push({ citation: c, reason: 'file not found' }); continue }
     const content = collapseWs(readFileSync(full, 'utf8'))

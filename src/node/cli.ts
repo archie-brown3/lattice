@@ -1,6 +1,7 @@
-// The `gw` CLI: validate, inspect, edit or run a routine file.
+#!/usr/bin/env node
+// The `graph` CLI: validate, inspect, edit or run a routine file.
 // Exit codes: 0 done, 2 limit, 3 waiting, 4 paused, 1 failed or refused.
-import { appendFileSync, existsSync, mkdtempSync, statSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, statSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
@@ -32,15 +33,15 @@ const MODEL_FILE = fileURLToPath(new URL('../core/model.ts', import.meta.url))
 const README_FILE = fileURLToPath(new URL('../../README.md', import.meta.url))
 const SKILL_FILE = fileURLToPath(new URL('../../skills/lattice/SKILL.md', import.meta.url))
 const USAGE =
-  'usage: gw validate <file> [--json]\n' +
-  '       gw run <file> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]\n' +
-  '       gw ui [--port 4317]\n' +
-  '       gw new <file.json> [--name <name>] [--json]\n' +
-  '       gw show <file> [--json]\n' +
-  '       gw add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]\n' +
-  '       gw wrap <file> <id,id,...> <block-json | -> [--force] [--json]\n' +
-  '       gw set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]\n' +
-  '       gw rm <file> <id> [--force] [--json]\n' +
+  'usage: graph validate <file> [--json]\n' +
+  '       graph run <file> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]\n' +
+  '       graph ui [--port 4317]\n' +
+  '       graph new <file.json> [--name <name>] [--json]\n' +
+  '       graph show <file> [--json]\n' +
+  '       graph add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]\n' +
+  '       graph wrap <file> <id,id,...> <block-json | -> [--force] [--json]\n' +
+  '       graph set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]\n' +
+  '       graph rm <file> <id> [--force] [--json]\n' +
   `Block and field shapes: ${README_FILE} (Routine reference), typed in ${MODEL_FILE}\n` +
   `Designing loops (agent skill): ${SKILL_FILE}\n`
 
@@ -129,7 +130,7 @@ function inbox(dir: string) {
 export function roleIssues(repo: string, r: Routine, home = homedir()): Issue[] {
   const roles = referencedRoles(r)
   if (roles.length === 0) return []
-  const tmp = mkdtempSync(path.join(tmpdir(), 'gw-validate-'))
+  const tmp = mkdtempSync(path.join(tmpdir(), 'lattice-validate-'))
   try {
     snapshotRoles({ repo, home, runDir: tmp, roles })
     return []
@@ -140,10 +141,10 @@ export function roleIssues(repo: string, r: Routine, home = homedir()): Issue[] 
   }
 }
 
-/** The project a routine belongs to: the folder holding the .gw/ the file sits under; process.cwd() when it sits under none. */
+/** The project a routine belongs to: the folder holding the .lattice/ the file sits under; process.cwd() when it sits under none. */
 export function projectOf(file: string): string {
   for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) {
-    if (path.basename(d) === '.gw') return path.dirname(d)
+    if (path.basename(d) === '.lattice') return path.dirname(d)
     if (path.dirname(d) === d) return process.cwd()
   }
 }
@@ -170,7 +171,7 @@ function parse(argv: string[]) {
         'agy-bin': { type: 'string' },
       },
     })
-  } catch (e) { warn(`gw: ${(e as Error).message}\n${USAGE}`) }
+  } catch (e) { warn(`graph: ${(e as Error).message}\n${USAGE}`) }
 }
 
 function pickHost(harness: 'claude' | 'agy', claudeBin?: string, agyBin?: string): Host {
@@ -189,7 +190,7 @@ const MIME: Record<string, string> = {
 /** Serves the built app (dist/) and the HTTP API on this machine only. Returns once it is listening; the server keeps the process alive. */
 async function ui(port: number): Promise<number> {
   const dist = fileURLToPath(new URL('../../dist/', import.meta.url))
-  if (!existsSync(path.join(dist, 'index.html'))) { warn('gw: no built app found, run npm run build first'); return 1 }
+  if (!existsSync(path.join(dist, 'index.html'))) { warn('graph: no built app found, run npm run build first'); return 1 }
   const { createApi } = await import('./api.ts')
   const { launcher } = await import('./launch.ts')
   const api = createApi({ launcher })
@@ -202,7 +203,7 @@ async function ui(port: number): Promise<number> {
     res.end(readFileSync(file))
   }))
   return new Promise((done) => {
-    server.on('error', (e) => { warn(`gw: cannot listen on 127.0.0.1:${port}: ${e.message}`); done(1) })
+    server.on('error', (e) => { warn(`graph: cannot listen on 127.0.0.1:${port}: ${e.message}`); done(1) })
     server.listen(port, '127.0.0.1', () => { say(`http://127.0.0.1:${port}`); done(0) })
   })
 }
@@ -239,7 +240,7 @@ function showBlocks(blocks: Block[], depth = 0) {
 
 async function runShow(file: string, json?: boolean): Promise<number> {
   let routine: Routine
-  try { routine = await loadRoutine(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
+  try { routine = await loadRoutine(file) } catch (e) { warn(`graph: cannot load ${file}: ${(e as Error).message}`); return 1 }
   const { issues } = await checkRoutine(projectOf(file), routine, selfOf(projectOf(file), file))
   const ok = !issues.some((i) => i.level === 'error')
   if (json) say(JSON.stringify({ ok, editable: editable(file), issues, routine }))
@@ -279,14 +280,14 @@ function runEdit(command: string, rest: string[], v: Opts): number {
     if (a !== undefined) { warn(USAGE); return 1 }
     const out = newFile(file, v.name)
     // A new project gets roles to start from, as the app gives a folder it adds (ADR 0002).
-    if (out.written && path.basename(path.dirname(path.dirname(path.resolve(file)))) === '.gw') seedRoles(projectOf(file))
+    if (out.written && path.basename(path.dirname(path.dirname(path.resolve(file)))) === '.lattice') seedRoles(projectOf(file))
     return finishEdit(file, out, v.json)
   }
   if (command === 'add') {
     if (a === undefined || b !== undefined) { warn(USAGE); return 1 }
     if (v.branch !== undefined) {
-      if (!/^\d+$/.test(v.branch)) { warn(`gw: --branch must be a non-negative integer\n${USAGE}`); return 1 }
-      if (v.in === undefined) { warn(`gw: --branch requires --in <id>\n${USAGE}`); return 1 }
+      if (!/^\d+$/.test(v.branch)) { warn(`graph: --branch must be a non-negative integer\n${USAGE}`); return 1 }
+      if (v.in === undefined) { warn(`graph: --branch requires --in <id>\n${USAGE}`); return 1 }
     }
     const parsed = readBlock(a)
     if ('error' in parsed) return fail(parsed.error)
@@ -309,10 +310,10 @@ function runEdit(command: string, rest: string[], v: Opts): number {
   if (command === 'set') {
     if (a === undefined || b === undefined) { warn(USAGE); return 1 }
     if (v.unset) {
-      if (tail.length > 0) { warn(`gw: cannot give a value with --unset\n${USAGE}`); return 1 }
+      if (tail.length > 0) { warn(`graph: cannot give a value with --unset\n${USAGE}`); return 1 }
       return finishEdit(file, editFile(file, { op: 'set', target: a, path: b }, { force: v.force }), v.json)
     }
-    if (tail.length === 0) { warn(`gw: set requires a <value> (or - for stdin), or --unset\n${USAGE}`); return 1 }
+    if (tail.length === 0) { warn(`graph: set requires a <value> (or - for stdin), or --unset\n${USAGE}`); return 1 }
     const raw = tail.length === 1 && tail[0] === '-' ? readFileSync(0, 'utf8') : tail.join(' ')
     const edit: Edit = { op: 'set', target: a, path: b, value: parseSetValue(raw) }
     return finishEdit(file, editFile(file, edit, { force: v.force }), v.json)
@@ -332,7 +333,7 @@ async function main(argv: string[]): Promise<number> {
   const { json, yes, inbox: useInbox } = args.values
   if (command === 'ui') {
     const port = Number(args.values.port ?? 4317)
-    if (!Number.isInteger(port) || port < 0 || port > 65535) { warn(`gw: bad port "${args.values.port}"\n${USAGE}`); return 1 }
+    if (!Number.isInteger(port) || port < 0 || port > 65535) { warn(`graph: bad port "${args.values.port}"\n${USAGE}`); return 1 }
     return ui(port)
   }
   if (command === 'show') {
@@ -346,13 +347,13 @@ async function main(argv: string[]): Promise<number> {
 
   const rawHarness = args.values.harness ?? 'claude'
   if (rawHarness !== 'claude' && rawHarness !== 'agy') {
-    warn(`gw: unknown harness "${rawHarness}" (expected claude or agy)\n${USAGE}`)
+    warn(`graph: unknown harness "${rawHarness}" (expected claude or agy)\n${USAGE}`)
     return 1
   }
   const harness: 'claude' | 'agy' = rawHarness
 
   let routine: Routine
-  try { routine = await loadRoutine(file) } catch (e) { warn(`gw: cannot load ${file}: ${(e as Error).message}`); return 1 }
+  try { routine = await loadRoutine(file) } catch (e) { warn(`graph: cannot load ${file}: ${(e as Error).message}`); return 1 }
 
   const repo = projectOf(file)
   const { issues, calls } = await checkRoutine(repo, routine, selfOf(repo, file))
@@ -373,7 +374,7 @@ async function main(argv: string[]): Promise<number> {
     if (!(await terminalIo.ask(cost.usd === null ? 'Run with no spending ceiling?' : `Run with a ceiling above $${CONFIRM_ABOVE_USD}?`))) { warn('Not run.'); close(); return 1 }
   }
 
-  const folder = createRun(path.join(repo, '.gw/runs'), routine)
+  const folder = createRun(path.join(repo, '.lattice/runs'), routine)
   const host = pickHost(harness, args.values['claude-bin'], args.values['agy-bin'])
   const { ask, answer } = useInbox ? inbox(folder.dir) : terminalIo
   const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, judgeUsd: JUDGE_USD, calls })
@@ -438,12 +439,12 @@ async function main(argv: string[]): Promise<number> {
     }
     return EXIT[result.state]
   } catch (e) {
-    warn(`gw: the run crashed: ${(e as Error).message}`)
+    warn(`graph: the run crashed: ${(e as Error).message}`)
     return 1
   } finally { close() }
 }
 
-if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href) {
-  // Not a top-level await: `gw ui` imports the API, which imports `roleIssues` back from this module, and would wait on us forever.
+if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  // Not a top-level await: `graph ui` imports the API, which imports `roleIssues` back from this module, and would wait on us forever.
   void main(process.argv.slice(2)).then((code) => { process.exitCode = code })
 }

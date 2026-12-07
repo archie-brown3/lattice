@@ -102,7 +102,7 @@ export default function Shell() {
       return <RunView key={base} project={picked.id} run={route.run} summary={summary} file={summary && routineFile(routines.data, summary.routine)}
         selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onChanged={runs.reload} onDesign={(f) => nav({ routine: f })} onStarted={started} />
     }
-    if (routines.data?.length === 0) return <><Note bar>No routines yet. Describe one in the prompt bar, or run <code>gw new</code>.</Note><PromptBar {...prompt(picked.id)} onDone={changed} /></>
+    if (routines.data?.length === 0) return <><Note bar>No routines yet. Describe one in the prompt bar, or run <code>graph new</code>.</Note><PromptBar {...prompt(picked.id)} onDone={changed} /></>
     if (!file) return <Note bar>{routines.error ?? 'Loading…'}</Note>
     return <DesignView key={`${picked.id}/${file}`} file={file} bar={prompt(picked.id)} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onEdited={changed} onStarted={started} />
   })()
@@ -135,7 +135,7 @@ function DesignView({ file, bar, selected, onSelect, onStarted, onEdited }: {
     <>
       <DesignBar name={d?.routine?.name ?? d?.name ?? file} detail={d} onStart={async (harness) => onStarted((await api.start(project, file, harness)).run)} />
       {!d ? <Note mono={!!detail.error} bad={!!detail.error}>{detail.error ?? 'Loading…'}</Note>
-        // The prompt bar's agent only runs gw, which refuses a file it cannot load, so the hint does not send anyone there.
+        // The prompt bar's agent only runs graph, which refuses a file it cannot load, so the hint does not send anyone there.
         : d.loadError ? <Note mono bad>{loadFailure(file, d.loadError)}<span className="stage-hint">Fix the file in your editor; it reloads here.</span></Note>
         : badShape.length > 0 ? <Note mono bad>{d.issues.map((i) => `${i.level} [${i.rule}] ${i.message}`).join('\n')}</Note>
         : d.routine ? <div className="stage"><Boundary key={revision(d.routine)}><Canvas key={`${file}:${revision(d.routine)}`} routine={d.routine} source={{ live }} selected={selected} onSelect={onSelect} /></Boundary>

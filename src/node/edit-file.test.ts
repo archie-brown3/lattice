@@ -14,7 +14,7 @@ const routine: Routine = {
     { kind: 'gate', id: 'gate', pass: { kind: 'check', ref: 'build.ok', op: '==', value: true } },
   ],
 }
-const dir = () => mkdtempSync(join(tmpdir(), 'gw-edit-file-'))
+const dir = () => mkdtempSync(join(tmpdir(), 'lattice-edit-file-'))
 const pretty = (r: unknown) => JSON.stringify(r, null, 2) + '\n'
 /** A routine file in a fresh folder. */
 const fixture = (r: unknown = routine, name = 'r.json') => {
@@ -65,7 +65,7 @@ test('an edit apply cannot make is refused with its message', () => {
   const got = editFile(fixture(), { op: 'rm', id: 'nope' })
   assert.equal(got.written, false)
   assert.equal(got.ok, false)
-  assert.match(got.error!, /no block "nope"; run gw show <file> to list ids/)
+  assert.match(got.error!, /no block "nope"; run graph show <file> to list ids/)
 })
 
 test('a written edit is pretty JSON and leaves no temp file', () => {
@@ -81,12 +81,12 @@ test('a written edit is pretty JSON and leaves no temp file', () => {
 
 test('a .ts routine is refused untouched', () => {
   const file = join(dir(), 'smoke.ts')
-  copyFileSync(new URL('../../.gw/routines/smoke.ts', import.meta.url), file)
+  copyFileSync(new URL('../../.lattice/routines/smoke.ts', import.meta.url), file)
   const before = readFileSync(file)
   const got = editFile(file, { op: 'rm', id: 'a' })
   assert.equal(got.written, false)
   assert.match(got.error!, /not a \.json routine/)
-  assert.match(got.error!, /gw new/)
+  assert.match(got.error!, /graph new/)
   assert.deepEqual(readFileSync(file), before)
   assert.equal(editable(file), false)
 })
@@ -96,7 +96,7 @@ test('invalid JSON is refused with the parse message', () => {
   writeFileSync(file, '{ "name": ')
   const got = editFile(file, { op: 'rm', id: 'a' })
   assert.equal(got.written, false)
-  assert.match(got.error!, /is not valid JSON \(.+\); fix it by hand or start again with gw new/)
+  assert.match(got.error!, /is not valid JSON \(.+\); fix it by hand or start again with graph new/)
   assert.equal(readFileSync(file, 'utf8'), '{ "name": ')
   assert.equal(editable(file), false)
   writeFileSync(file, '[1]')
@@ -107,11 +107,11 @@ test('invalid JSON is refused with the parse message', () => {
 test('a missing file is refused with the next step', () => {
   const got = editFile(join(dir(), 'none.json'), { op: 'rm', id: 'a' })
   assert.equal(got.written, false)
-  assert.match(got.error!, /does not exist; start it with gw new/)
+  assert.match(got.error!, /does not exist; start it with graph new/)
 })
 
 test('newFile writes an editable empty routine, making folders, and refuses to overwrite or a non-.json name', () => {
-  const file = join(dir(), 'notes', '.gw', 'routines', 'a.json')
+  const file = join(dir(), 'notes', '.lattice', 'routines', 'a.json')
   const got = newFile(file)
   assert.equal(got.written, true)
   assert.equal(got.ok, true)
@@ -121,7 +121,7 @@ test('newFile writes an editable empty routine, making folders, and refuses to o
 
   const again = newFile(file, 'other')
   assert.equal(again.written, false)
-  assert.match(again.error!, /already exists; edit it with gw add, or pick another name/)
+  assert.match(again.error!, /already exists; edit it with graph add, or pick another name/)
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).name, 'a', 'the existing file is untouched')
 
   const ts = join(dir(), 'a.ts')

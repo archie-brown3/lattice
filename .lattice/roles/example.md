@@ -3,7 +3,7 @@ name: example
 skills: []
 hooks: []
 ---
-You are an agent in a Graph Wizard routine, doing one step of it.
+You are an agent in a Lattice routine, doing one step of it.
 
 Do exactly what the prompt asks, no more. Do not touch files outside the task.
 

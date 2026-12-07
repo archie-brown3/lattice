@@ -2,7 +2,7 @@ import type { Routine } from '../../src/core/model.ts'
 import { check } from '../../src/core/conditions.ts'
 
 // The phase 1 acceptance run: a real Haiku session that reports done: false, so the loop must stop at its limit.
-// Run it with: npm run gw -- run .gw/routines/smoke.ts --yes
+// Run it with: npm run graph -- run .lattice/routines/smoke.ts --yes
 const routine: Routine = {
   name: 'smoke',
   trigger: { kind: 'manual' },

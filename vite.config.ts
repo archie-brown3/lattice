@@ -8,6 +8,6 @@ export default defineConfig({
   plugins: [
     react(),
     // The app's local HTTP API (ADR 0002), with the launcher that starts and stops runs and runs the prompt agent.
-    { name: 'gw-api', configureServer: (server) => { server.middlewares.use(createApi({ launcher })) } },
+    { name: 'lattice-api', configureServer: (server) => { server.middlewares.use(createApi({ launcher })) } },
   ],
 })

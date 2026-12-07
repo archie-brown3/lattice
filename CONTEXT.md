@@ -1,15 +1,15 @@
-# Graph Wizard
+# Lattice
 
-An outer harness: users compose loops of agent sessions from a small set of blocks, and Graph Wizard steers those sessions within guardrails while inner harnesses (Claude Code, Codex) do the work.
+An outer harness: users compose loops of agent sessions from a small set of blocks, and Lattice steers those sessions within guardrails while inner harnesses (Claude Code, Codex) do the work.
 
 ## Routines
 
 **Project**:
-Any local folder (git optional) registered with Graph Wizard, holding its own `.gw/` directory (`routines/`, `roles/`, `runs/`). Listed in `~/.config/gw/projects.json`; starter templates and shared roles copy in from `~/.config/gw/`.
+Any local folder (git optional) registered with Lattice, holding its own `.lattice/` directory (`routines/`, `roles/`, `runs/`). Listed in `~/.config/lattice/projects.json`; starter templates and shared roles copy in from `~/.config/lattice/`.
 _Avoid_: repo (when a non-technical folder works too), workspace (reserve for Herdr)
 
 **Routine**:
-A loop design: a nested tree of blocks, stored as a file (`.json` for CLI- and UI-editable routines; `.ts` also runnable), that Graph Wizard runs.
+A loop design: a nested tree of blocks, stored as a file (`.json` for CLI- and UI-editable routines; `.ts` also runnable), that Lattice runs.
 _Avoid_: workflow, pipeline, graph (for the stored design)
 
 **Edit**:
@@ -25,7 +25,7 @@ An entity a loop or gate is judged against: tests, a check on an output, a judge
 _Avoid_: criterion, stop rule
 
 **Machinery**:
-The parts of Graph Wizard itself: blocks, conditions, limits, pinning, sessions, the runner, the run log, proposals, the CLI and the canvas.
+The parts of Lattice itself: blocks, conditions, limits, pinning, sessions, the runner, the run log, proposals, the CLI and the canvas.
 _Avoid_: engine, platform
 
 **Content**:
@@ -39,7 +39,7 @@ One execution of a routine, from start to finish or pause, with its own id and f
 _Avoid_: job, execution, instance
 
 **Runner**:
-The part of Graph Wizard that walks a routine during a run, starts sessions, evaluates conditions and writes the run log.
+The part of Lattice that walks a routine during a run, starts sessions, evaluates conditions and writes the run log.
 _Avoid_: engine, executor; never the inner harness
 
 **Run log**:
@@ -65,7 +65,7 @@ _Avoid_: context dump
 ## Agents
 
 **Inner harness**:
-The agent program a session runs in, such as Claude Code or Codex. Graph Wizard wraps it and never reimplements it.
+The agent program a session runs in, such as Claude Code or Codex. Lattice wraps it and never reimplements it.
 _Avoid_: runner, agent runtime
 
 **Global layer**:
@@ -74,7 +74,7 @@ _Avoid_: system prompt, preamble
 
 **Role**:
 A reusable, named set of instructions an agent takes on for its part in a routine: operating rules, skills and hooks. Steps reference roles; a role can serve several steps and routines, so it says nothing about who it may message.
-_Avoid_: persona, agent type, AGENTS.md (the repo's own file, which Graph Wizard never edits)
+_Avoid_: persona, agent type, AGENTS.md (the repo's own file, which Lattice never edits)
 
 **Session**:
 One conversation with an inner harness, with a recorded id. A step's attempt runs in a session; a resumed attempt continues one.

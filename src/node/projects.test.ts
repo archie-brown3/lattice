@@ -10,7 +10,7 @@ import {
   addExample, addProject, attempt, configDir, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject,
 } from './projects.ts'
 
-const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `gw-projects-${what}-`))
+const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `lattice-projects-${what}-`))
 const folder = (name: string) => { const d = path.join(tmp('folder'), name); fs.mkdirSync(d); return d }
 const routine: Routine = {
   name: 'tidy',
@@ -18,25 +18,25 @@ const routine: Routine = {
   blocks: [{ kind: 'step', id: 'work', run: { kind: 'command', command: 'true' } }],
 }
 const write = (project: string, rel: string, text: string) => {
-  const file = path.join(project, '.gw', rel)
+  const file = path.join(project, '.lattice', rel)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, text)
 }
 const runIn = (project: string, events: RunEvent[] = []) => {
-  const r = createRun(path.join(project, '.gw', 'runs'), routine)
+  const r = createRun(path.join(project, '.lattice', 'runs'), routine)
   for (const e of events) r.append(e)
   return r
 }
 const lines = (file: string, items: object[]) => fs.writeFileSync(file, items.map((i) => JSON.stringify(i) + '\n').join(''))
 
-test('adding a folder registers it and creates .gw', () => {
+test('adding a folder registers it and creates .lattice', () => {
   const cfg = tmp('cfg')
   const dir = folder('notes')
   const p = addProject(dir, cfg)
   assert.equal(listProjects(cfg).length, 1)
   assert.deepEqual(listProjects(cfg)[0], { id: 'notes', name: 'notes', path: dir, missing: false, git: false })
   assert.deepEqual(p, listProjects(cfg)[0])
-  for (const d of ['routines', 'roles', 'runs']) assert.ok(fs.existsSync(path.join(dir, '.gw', d)))
+  for (const d of ['routines', 'roles', 'runs']) assert.ok(fs.existsSync(path.join(dir, '.lattice', d)))
   fs.mkdirSync(path.join(dir, '.git'))
   assert.equal(listProjects(cfg)[0]!.git, true)
 })
@@ -53,22 +53,22 @@ test('shared roles copy into a new project, never over its own', () => {
   write(dir, 'roles/b.md', 'mine')
   fs.writeFileSync(path.join(cfg, 'roles', 'b.md'), 'from config')
   addProject(dir, cfg)
-  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/a.md'), 'utf8'), 'from config')
-  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/b.md'), 'utf8'), 'mine')
+  assert.equal(fs.readFileSync(path.join(dir, '.lattice/roles/a.md'), 'utf8'), 'from config')
+  assert.equal(fs.readFileSync(path.join(dir, '.lattice/roles/b.md'), 'utf8'), 'mine')
 })
 
 test('a folder with no roles is seeded with the starter roles', () => {
   const dir = folder('fresh')
   addProject(dir, tmp('cfg'))
-  assert.deepEqual(fs.readdirSync(path.join(dir, '.gw/roles')).sort(), ['builder.md', 'judge.md', 'writer.md'])
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.lattice/roles')).sort(), ['builder.md', 'judge.md', 'writer.md'])
 })
 
 test('a folder with its own roles gets no starter roles', () => {
   const dir = folder('own')
   write(dir, 'roles/builder.md', 'mine')
   addProject(dir, tmp('cfg'))
-  assert.deepEqual(fs.readdirSync(path.join(dir, '.gw/roles')), ['builder.md'])
-  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/builder.md'), 'utf8'), 'mine')
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.lattice/roles')), ['builder.md'])
+  assert.equal(fs.readFileSync(path.join(dir, '.lattice/roles/builder.md'), 'utf8'), 'mine')
 })
 
 test('a shared role wins over the starter role of the same name', () => {
@@ -77,8 +77,8 @@ test('a shared role wins over the starter role of the same name', () => {
   fs.writeFileSync(path.join(cfg, 'roles', 'builder.md'), 'from config')
   const dir = folder('shared')
   addProject(dir, cfg)
-  assert.equal(fs.readFileSync(path.join(dir, '.gw/roles/builder.md'), 'utf8'), 'from config')
-  assert.ok(fs.existsSync(path.join(dir, '.gw/roles/writer.md')))
+  assert.equal(fs.readFileSync(path.join(dir, '.lattice/roles/builder.md'), 'utf8'), 'from config')
+  assert.ok(fs.existsSync(path.join(dir, '.lattice/roles/writer.md')))
 })
 
 test('ids are unique and adding twice returns the same project', () => {
@@ -98,11 +98,11 @@ test('ids are unique and adding twice returns the same project', () => {
   assert.ok(fs.existsSync(a), 'removing unregisters only')
 })
 
-test('configDir honours GW_CONFIG_DIR', () => {
-  const was = process.env.GW_CONFIG_DIR
-  process.env.GW_CONFIG_DIR = '/somewhere'
+test('configDir honours LATTICE_CONFIG_DIR', () => {
+  const was = process.env.LATTICE_CONFIG_DIR
+  process.env.LATTICE_CONFIG_DIR = '/somewhere'
   try { assert.equal(configDir(), '/somewhere') } finally {
-    if (was === undefined) delete process.env.GW_CONFIG_DIR; else process.env.GW_CONFIG_DIR = was
+    if (was === undefined) delete process.env.LATTICE_CONFIG_DIR; else process.env.LATTICE_CONFIG_DIR = was
   }
 })
 
@@ -290,9 +290,9 @@ test('the example project copies the starter into the config folder once, and re
   const p = addExample(cfg)
   assert.equal(p.path, path.join(cfg, 'example'))
   assert.equal(p.name, 'example')
-  assert.ok(fs.existsSync(path.join(p.path, '.gw', 'routines', 'fix-the-tests.json')))
+  assert.ok(fs.existsSync(path.join(p.path, '.lattice', 'routines', 'fix-the-tests.json')))
   assert.ok(fs.existsSync(path.join(p.path, 'src', 'slugify.js')))
-  assert.ok(!fs.existsSync(path.join(p.path, '.gw', 'runs', 'x')))
+  assert.ok(!fs.existsSync(path.join(p.path, '.lattice', 'runs', 'x')))
   fs.writeFileSync(path.join(p.path, 'mine.txt'), 'kept')
   const again = addExample(cfg)
   assert.equal(again.id, p.id)
@@ -308,12 +308,12 @@ test('readRoutine counts a callee in the ceiling and reports a missing one', asy
   const dir = folder('p')
   write(dir, 'roles/example.md', '---\nname: example\nskills: []\nhooks: []\n---\nrules\n')
   write(dir, 'routines/kid.json', JSON.stringify({ ...routine, name: 'kid', inputs: ['t'], blocks: [agent('k', 0.2, { in: ['t'] })] }))
-  write(dir, 'routines/dad.json', JSON.stringify({ ...routine, name: 'dad', blocks: [agent('d', 0.1, { out: ['x'] }), { kind: 'call', id: 'c', routine: '.gw/routines/kid.json', with: { t: 'd.x' } }] }))
+  write(dir, 'routines/dad.json', JSON.stringify({ ...routine, name: 'dad', blocks: [agent('d', 0.1, { out: ['x'] }), { kind: 'call', id: 'c', routine: '.lattice/routines/kid.json', with: { t: 'd.x' } }] }))
   const ok = await readRoutine(dir, 'dad.json')
   assert.equal(ok.errors, 0, JSON.stringify(ok.issues))
   assert.ok(Math.abs(ok.ceiling!.usd! - 0.3) < 1e-9, `got ${ok.ceiling?.usd}`)
 
-  write(dir, 'routines/lost.json', JSON.stringify({ ...routine, name: 'lost', blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/ghost.json' }] }))
+  write(dir, 'routines/lost.json', JSON.stringify({ ...routine, name: 'lost', blocks: [{ kind: 'call', id: 'c', routine: '.lattice/routines/ghost.json' }] }))
   const lost = await readRoutine(dir, 'lost.json')
   assert.ok(lost.issues.some((i) => i.rule === 'call-missing'))
   assert.equal(lost.errors, lost.issues.filter((i) => i.level === 'error').length)

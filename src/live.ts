@@ -3,14 +3,14 @@ import { fresh, reduce, type Action, type Live } from './demo.ts'
 import type { Routine, RunState } from './core/model.ts'
 import type { RunEvent } from './core/run.ts'
 
-// The canvas on a real run: it only reads the run's files (.gw/runs/<id>/) and
+// The canvas on a real run: it only reads the run's files (.lattice/runs/<id>/) and
 // turns the run log into the same actions the demo drives the canvas with.
 
 /** One line of log.jsonl. Same shape as `LogLine` in node/run-folder.ts, restated here so the canvas bundle never imports the I/O shell. */
 export type LogLine = { seq: number; at: string; event: RunEvent }
 
 /** The run folder as the dev server serves it: the legacy `?run=` route. */
-export const legacyBase = (runId: string) => `/.gw/runs/${encodeURIComponent(runId)}/`
+export const legacyBase = (runId: string) => `/.lattice/runs/${encodeURIComponent(runId)}/`
 
 /** The complete lines of a log. A torn last line (the runner mid-write) and anything that isn't a log line are skipped. */
 export function parseLog(text: string): LogLine[] {

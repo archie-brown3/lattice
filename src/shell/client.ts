@@ -79,7 +79,7 @@ export function useRoute(): [Route, (next: Partial<Route>) => void] {
   return [route, set]
 }
 
-/** A routine's file name without its extension: what the prompt bar and `gw` call it. */
+/** A routine's file name without its extension: what the prompt bar and `graph` call it. */
 export const stem = (file: string) => file.replace(/\.(json|ts)$/, '')
 
 /** The routine a project opens on: the first that loads and has no errors, else the first. */
@@ -91,7 +91,7 @@ export function routineFile(list: RoutineSummary[] | undefined, name: string): s
   return (named.length === 1 ? named[0] : named.find((r) => stem(r.file) === name))?.file
 }
 
-const CONFIRM_ABOVE_USD = 5 // gw's rule: confirm when the ceiling is unbounded or above this
+const CONFIRM_ABOVE_USD = 5 // graph's rule: confirm when the ceiling is unbounded or above this
 
 /** Whether a routine can start, and what to ask first. One rule for Start run and Run again. */
 export function startRules(d?: RoutineDetail): { canStart: boolean; confirm?: string } {

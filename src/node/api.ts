@@ -1,6 +1,6 @@
 // The app's thin local HTTP JSON API (ADR 0002): one handler over `projects.ts`, serving exactly `src/api-types.ts`.
 // It never imports a launcher; start, stop and prompt go through the one passed in. Anything it reads lives under a
-// project's `.gw/`, and every path segment of a request must be a safe name before any route sees it.
+// project's `.lattice/`, and every path segment of a request must be a safe name before any route sees it.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
@@ -59,7 +59,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string } = {}): 
     return launcher
   }
   const runPath = (project: string, run: string) => {
-    const dir = path.join(project, '.gw', 'runs', run)
+    const dir = path.join(project, '.lattice', 'runs', run)
     if (!existsSync(dir)) throw new HttpError(404, `no run ${run} in ${project}`)
     return dir
   }
@@ -77,7 +77,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string } = {}): 
     ['GET', ['projects', ':p', 'routines'], ({ project }) => listRoutines(project())],
     ['GET', ['projects', ':p', 'routines', ':file'], ({ project, params }) => {
       const dir = project()
-      if (!existsSync(path.join(dir, '.gw', 'routines', params.file!))) throw new HttpError(404, `no routine ${params.file} in ${dir}`)
+      if (!existsSync(path.join(dir, '.lattice', 'routines', params.file!))) throw new HttpError(404, `no routine ${params.file} in ${dir}`)
       return readRoutine(dir, params.file!)
     }],
     ['GET', ['projects', ':p', 'runs'], ({ project }) => listRuns(project())],
@@ -107,7 +107,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string } = {}): 
       if (harness !== 'claude' && harness !== 'agy') throw bad('harness must be claude or agy')
       const dir = project()
       safe(file)
-      if (!existsSync(path.join(dir, '.gw', 'routines', file))) throw new HttpError(404, `no routine ${file} in ${dir}`)
+      if (!existsSync(path.join(dir, '.lattice', 'routines', file))) throw new HttpError(404, `no routine ${file} in ${dir}`)
       return l.start(dir, file, { harness })
     }],
     ['POST', ['projects', ':p', 'runs', ':run', 'stop'], ({ project, run, params }) => {

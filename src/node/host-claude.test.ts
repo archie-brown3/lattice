@@ -10,7 +10,7 @@ const fake = new URL('./fixtures/fake-claude.mjs', import.meta.url).pathname
 const keepOut = { claudeMdExcludes: [join(homedir(), '.claude', 'CLAUDE.md')] }
 
 function setup(scenario: string, over: Partial<SessionSpec> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-host-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-host-'))
   process.env.FAKE_SCENARIO = scenario
   process.env.FAKE_ARGV = join(dir, 'argv.json')
   const spec: SessionSpec = {
@@ -124,7 +124,7 @@ test('hook events are always requested and reported', async () => {
 })
 
 test('a read-only session never skips permissions', async () => {
-  const { spec, argv } = setup('success', { readonly: { deny: ['Read(./.gw/runs/**)'] }, tools: ['Read', 'Grep', 'Glob'] })
+  const { spec, argv } = setup('success', { readonly: { deny: ['Read(./.lattice/runs/**)'] }, tools: ['Read', 'Grep', 'Glob'] })
   await start(spec)
   const a = argv()
   assert.ok(!a.includes('--dangerously-skip-permissions'))

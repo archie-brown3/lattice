@@ -1,9 +1,9 @@
 ---
 name: lattice
-description: Design, build, dry-run, run, and explain Lattice (Graph Wizard) routines using the `gw` CLI. Use when asked to build a loop or routine to a spec, design an autonomous agent workflow, edit `.gw/routines/*.json`, or explain how Lattice works.
+description: Design, build, dry-run, run, and explain Lattice routines using the `graph` CLI. Use when asked to build a loop or routine to a spec, design an autonomous agent workflow, edit `.lattice/routines/*.json`, or explain how Lattice works.
 ---
 
-# Lattice (`gw` CLI)
+# Lattice (`graph` CLI)
 
 Lattice is an outer harness: you compose **routines** (nested trees of seven blocks) in plain `.json` files, and the **runner** steers inner-harness sessions (Claude Code, `agy`) within guardrails.
 
@@ -13,16 +13,16 @@ Use this skill and its companion [patterns.md](patterns.md) together with the re
 
 Follow this order whenever turning a spec or a vague intent into a working routine:
 
-1. **Write the contract first** (before any `gw` command). State four things in plain prose:
+1. **Write the contract first** (before any `graph` command). State four things in plain prose:
    - **Goal:** what the routine produces or maintains.
    - **Done condition:** the verifiable exit (`tests`, `check`, or `judge` with what it inspects) — never the agent's own say-so.
    - **Human checkpoint:** where a person approves (`approval` gate) or answers an escalation, if any.
    - **Budget:** per-step caps (`usd`, `turns`, `minutes`) and loop `limits` (`iterations`, `usd`).
-2. **Pick a pattern** from [patterns.md](patterns.md) (each maps spec wording to a validated starter routine in `examples/starter/.gw/routines/`).
-3. **Create the routine file** with `gw new <project>/.gw/routines/<name>.json`.
-   - Any folder works; git is optional. `gw` resolves the project from the `.gw/` directory in the file path, wherever you invoke it from.
-   - `gw new` automatically seeds starter roles (`builder`, `writer`, `judge`) into `<project>/.gw/roles/` if none exist (without overwriting existing roles).
-4. **Write custom roles if needed** in `<project>/.gw/roles/<name>.md`:
+2. **Pick a pattern** from [patterns.md](patterns.md) (each maps spec wording to a validated starter routine in `examples/starter/.lattice/routines/`).
+3. **Create the routine file** with `graph new <project>/.lattice/routines/<name>.json`.
+   - Any folder works; git is optional. `graph` resolves the project from the `.lattice/` directory in the file path, wherever you invoke it from.
+   - `graph new` automatically seeds starter roles (`builder`, `writer`, `judge`) into `<project>/.lattice/roles/` if none exist (without overwriting existing roles).
+4. **Write custom roles if needed** in `<project>/.lattice/roles/<name>.md`:
    ```markdown
    ---
    skills: []
@@ -30,19 +30,19 @@ Follow this order whenever turning a spec or a vague intent into a working routi
    ---
    You are a careful writer. Follow the prompt and keep edits minimal.
    ```
-   Front matter (`skills`, `hooks`) is optional. Skills live in `.gw/skills/<name>/` or `~/.claude/skills/<name>/`; hooks live in `.gw/hooks/<name>.json`.
-5. **Build through `gw` alone** — never hand-edit routine JSON when `gw` can do it:
-   - Use `gw add`, `gw wrap`, `gw set`, `gw rm` (pass `-` to read block JSON from stdin when prompts have quotes).
-   - Run `gw show <file>` (or `gw show <file> --json`) after edits to inspect block ids and issues.
+   Front matter (`skills`, `hooks`) is optional. Skills live in `.lattice/skills/<name>/` or `~/.claude/skills/<name>/`; hooks live in `.lattice/hooks/<name>.json`.
+5. **Build through `graph` alone** — never hand-edit routine JSON when `graph` can do it:
+   - Use `graph add`, `graph wrap`, `graph set`, `graph rm` (pass `-` to read block JSON from stdin when prompts have quotes).
+   - Run `graph show <file>` (or `graph show <file> --json`) after edits to inspect block ids and issues.
    - An edit that introduces a validator error is refused and leaves the file unchanged (`--force` writes it anyway, except malformed `shape` errors).
 6. **Validate and read the cost ceiling:**
    ```bash
-   npm run gw -- validate <file> --json
+   npm run graph -- validate <file> --json
    ```
    Confirm `ok: true`, resolve any warnings you didn't intend, and check `ceiling.usd`.
 7. **Dry-run free with the fake agent** (zero LLM spend):
    ```bash
-   npm run gw -- run <file> --yes --json --claude-bin "$(pwd)/src/node/fixtures/fake-agent.mjs"
+   npm run graph -- run <file> --yes --json --claude-bin "$(pwd)/src/node/fixtures/fake-agent.mjs"
    ```
    - Always pass an **absolute path** to `--claude-bin` (sessions spawn in the attempt directory, so a relative path fails with `ENOENT`).
    - `fake-agent.mjs` writes `{ status: "done", summary: "ok", outputs: { done: true } }` by default.
@@ -50,33 +50,34 @@ Follow this order whenever turning a spec or a vague intent into a working routi
    - If the routine has an approval gate, pipe `printf 'y\n'` on stdin (with closed stdin, approvals fail as `no` and escalations pause with exit `4`).
 8. **Run once on Haiku** (small budget, e.g. `model: "haiku"`, `turns >= 6`, `usd: 0.1`, loop `limits.usd <= 0.3`):
    ```bash
-   npm run gw -- run <file> --yes --json
+   npm run graph -- run <file> --yes --json
    ```
 9. **Read the run log and report:** inspect `<runDir>/log.jsonl` (final `end` line gives `state` and total `usd`) and `<runDir>/<step>/<n>/manifest.json` + `result.json`, then report the routine path, ceiling, dry-run result, and live run state + spend.
 
-## 2. Invoking `gw` from anywhere
+## 2. Invoking `graph` from anywhere
 
 From the Lattice repo root:
 ```bash
-npm run gw -- <command> <args...>
+npm run graph -- <command> <args...>
 ```
 Or directly from any directory:
 ```bash
-node <lattice-repo>/src/node/gw.ts <command> <args...>
+graph <command> <args...>
+# or: node <lattice-repo>/src/node/cli.ts <command> <args...>
 ```
-Run `npm run gw` with no arguments to print the full command usage, including paths to `README.md`, `model.ts`, and this skill.
+Run `graph` (or `npm run graph`) with no arguments to print the full command usage, including paths to `README.md`, `model.ts`, and this skill.
 
-**Exit codes for `gw run`:** `0` done, `2` stopped at a limit, `3` waiting, `4` paused (unanswered escalation or pin change), `1` failed or refused.
+**Exit codes for `graph run`:** `0` done, `2` stopped at a limit, `3` waiting, `4` paused (unanswered escalation or pin change), `1` failed or refused.
 
 ## 3. Question-to-docs map
 
 | Question | Answer / Where to look |
 | --- | --- |
 | **How is a loop kept from grading itself?** | Two mechanisms: (1) `until` is a condition object (`tests`, `check`, `judge`, `approval`) — never the agent's own say-so; an agent's work stays `claimed` until a test, check, or person verifies it. (2) **`pin`** fingerprints the routine snapshot, roles, and every glob listed in `pin` at loop start and before every exit. If any pinned file changes (or a new file matches a glob), the exit fails, `pin-changed` is logged, and the loop escalates and **pauses (exit code `4`)**. See `README.md` → *Guardrails* and `CONTEXT.md` → *Pinned*. |
-| **What is the cost ceiling?** | The worst-case spend of a run, computed before it starts as the sum of every cap: each agent step's `budget.usd` × iterations that can reach it, plus **$0.25** per judge condition, plus any `call`ed routines' ceilings (loops with `limits.usd` cap at `limits.usd` + one round; branches take their dearest case; maps multiply by `max`). Shown by `gw validate` and before `gw run`; **`gw run` asks for confirmation above $5 or when unbounded** (`--yes` skips the confirmation). See `README.md` → *Cost ceiling*. |
-| **How do I try a routine without spending money?** | Pass `--claude-bin <lattice-repo>/src/node/fixtures/fake-agent.mjs` to `gw run` (with `--yes`). Override step outputs via the `FAKE_RESULT` env var. For `--harness agy`, use `--agy-bin <lattice-repo>/src/node/fixtures/fake-agy-agent.mjs`. |
-| **Where is a run's evidence stored?** | In `<project>/.gw/runs/<id>/`: `routine.json` (snapshot as run), `log.jsonl` (append-only run log; the runner is its sole writer; ends with an `end` line carrying total `usd`), per-attempt `<step>/<n>/` (`instructions.md`, `prompt.md`, `manifest.json`, `result.json`, `transcript.jsonl`), and `judges/<n>/` for judge sessions. See `README.md` → *Editing a routine*. |
-| **How does a person answer a question (approval or escalation)?** | (1) **In the app:** the question strip under the toolbar (**Approve**/**Reject**, or **Continue**/**Stop run**/**Pause run** with an optional note). (2) **On the terminal:** `y`/`n` for approvals, `y|continue|n|stop [note]` for escalations (piped stdin works; closed stdin fails approvals and pauses escalations with exit `4`). (3) **Headless scripts/agents:** `gw run --yes --inbox` writes questions to `<runDir>/questions.jsonl` and reads matching replies from `<runDir>/answers.jsonl`. See `README.md` → *Answering from the CLI*. |
+| **What is the cost ceiling?** | The worst-case spend of a run, computed before it starts as the sum of every cap: each agent step's `budget.usd` × iterations that can reach it, plus **$0.25** per judge condition, plus any `call`ed routines' ceilings (loops with `limits.usd` cap at `limits.usd` + one round; branches take their dearest case; maps multiply by `max`). Shown by `graph validate` and before `graph run`; **`graph run` asks for confirmation above $5 or when unbounded** (`--yes` skips the confirmation). See `README.md` → *Cost ceiling*. |
+| **How do I try a routine without spending money?** | Pass `--claude-bin <lattice-repo>/src/node/fixtures/fake-agent.mjs` to `graph run` (with `--yes`). Override step outputs via the `FAKE_RESULT` env var. For `--harness agy`, use `--agy-bin <lattice-repo>/src/node/fixtures/fake-agy-agent.mjs`. |
+| **Where is a run's evidence stored?** | In `<project>/.lattice/runs/<id>/`: `routine.json` (snapshot as run), `log.jsonl` (append-only run log; the runner is its sole writer; ends with an `end` line carrying total `usd`), per-attempt `<step>/<n>/` (`instructions.md`, `prompt.md`, `manifest.json`, `result.json`, `transcript.jsonl`), and `judges/<n>/` for judge sessions. See `README.md` → *Editing a routine*. |
+| **How does a person answer a question (approval or escalation)?** | (1) **In the app:** the question strip under the toolbar (**Approve**/**Reject**, or **Continue**/**Stop run**/**Pause run** with an optional note). (2) **On the terminal:** `y`/`n` for approvals, `y|continue|n|stop [note]` for escalations (piped stdin works; closed stdin fails approvals and pauses escalations with exit `4`). (3) **Headless scripts/agents:** `graph run --yes --inbox` writes questions to `<runDir>/questions.jsonl` and reads matching replies from `<runDir>/answers.jsonl`. See `README.md` → *Answering from the CLI*. |
 | **What are all the block and condition shapes?** | `README.md` → *Routine reference* (*Blocks*, *Conditions*, *Roles*) and [patterns.md](patterns.md). |
 | **What do the domain terms mean?** | `CONTEXT.md` (Project, Routine, Block, Condition, Verdict, Citation, Manifest, Claimed vs Verified, Limit vs Budget, Pinned, Escalation, Question, Join, Scope). |
 | **What does `settings: "isolated"` vs `"inherit"` do?** | `isolated` (default) keeps personal `~/.claude/CLAUDE.md` out while loading your plugins/hooks/MCP plus the role's skills and hooks. `inherit` lets `~/.claude/CLAUDE.md` in (and skips role skills/hooks). Judges always run in `--safe-mode` on Haiku by default, inspecting only what `inspects` allows. |
@@ -102,6 +103,6 @@ Steps declare outputs with `"out": ["field1", "field2"]` and read earlier output
 - **Forgetting `else` on a value `branch`:** A value not listed in `cases` fails the run. Always include `"else": [...]`. (A condition `branch` uses cases `"pass"` and `"fail"`.)
 - **Concurrent writers (`parallel-writers` warning):** Two non-readonly agent steps in a `parallel` (or a `map` with `concurrency > 1`) share one working tree. Set `"readonly": true` on exploratory/review steps or set `"concurrency": 1`.
 - **Missing `out` on `best` join candidates:** Every branch of a `parallel` or body of a `map` using `"join": { "best": ... }` must end in a `step` with non-empty `"out"`.
-- **Trying to edit `.ts` routines:** `gw add/set/wrap/rm` only edit `.json` files. Start editable routines with `gw new <file.json>`.
+- **Trying to edit `.ts` routines:** `graph add/set/wrap/rm` only edit `.json` files. Start editable routines with `graph new <file.json>`.
 - **Using deferred features:** `channels`, `workers`, `inspects: ["app"]`, and escalating to `{ "step": ... }` or `{ "routine": ... }` are rejected by the validator as `not-yet`. Escalate to `{ "person": "you" }` and inspect `["files"]` or `["transcript"]`.
 - **Remembering that agents work in the project root:** Write prompts referring to project-relative paths (e.g. `README.md`, `haiku.txt`, `src/slugify.js`), and tell the agent the exact `outputs` JSON keys it must report.

@@ -150,7 +150,7 @@ export function validate(r: Routine): Issue[] {
   function callRules(c: Extract<Block, { kind: 'call' }>) {
     Object.values(c.with ?? {}).forEach((ref) => resolves(ref, c.id))
     if (!c.routine || c.routine.startsWith('/') || /^[A-Za-z]:/.test(c.routine) || callKey(c.routine).startsWith('..')) {
-      err(c.id, 'call-routine', `"${c.routine}" must be a path inside the repo, such as .gw/routines/x.ts`)
+      err(c.id, 'call-routine', `"${c.routine}" must be a path inside the repo, such as .lattice/routines/x.ts`)
     }
   }
 
@@ -178,7 +178,7 @@ export function validate(r: Routine): Issue[] {
     }
     // `tests` reads files we can't see; the author lists them, or an agent could move the bar.
     if (!l.pin?.length && [l.until, ...gates].some((c) => leaves(c).some((x) => x.kind === 'tests'))) {
-      warn(l.id, 'pin-tests', '`tests` reads files Graph Wizard can\'t see; list them in `pin` so an agent can\'t change the bar')
+      warn(l.id, 'pin-tests', '`tests` reads files Lattice can\'t see; list them in `pin` so an agent can\'t change the bar')
     }
     const human = [l.until, ...gates].some((c) => leaves(c).some((x) => x.kind === 'approval'))
       || [...walk(l.body)].some((w) => w.block.kind === 'step' && w.block.run.kind === 'human')

@@ -98,12 +98,12 @@ export function manifestView(manifest: unknown) {
   const names = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : (x as { name?: string })?.name ?? '')).filter(Boolean) : [])
   const all = names(l.plugins)
   const safe = m.settings === 'safe' // only judges run in safe mode, which lists installed plugins and loads none
-  const plugins = safe ? [] : all.filter((p) => !p.startsWith('gw-role-'))
+  const plugins = safe ? [] : all.filter((p) => !p.startsWith('lattice-role-'))
   const tools = names(l.tools)
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   return {
     ...(typeof l.model === 'string' ? { model: l.model } : {}),
-    rolePlugin: all.find((p) => p.startsWith('gw-role-')),
+    rolePlugin: all.find((p) => p.startsWith('lattice-role-')),
     plugins, servers: names(l.mcp_servers), tools,
     heading: safe ? `Judge session setup (${count(tools.length, 'tool')})` : `Your Claude Code setup (${count(plugins.length, 'plugin')}, ${count(tools.length, 'tool')})`,
     note: safe ? 'Judges run in safe mode, without your setup.'

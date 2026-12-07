@@ -23,8 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
-# Graph Wizard run folders, at any depth
-**/.gw/runs/
+# Lattice run folders, at any depth
+**/.lattice/runs/
 
 # Output the starter example's routines write
 examples/starter/notes/

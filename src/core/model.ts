@@ -36,7 +36,7 @@ export type Step = Base & {
 
 export type AgentRun = {
   kind: 'agent'
-  /** A role file in .gw/roles/: operating rules, skills, hooks. */
+  /** A role file in .lattice/roles/: operating rules, skills, hooks. */
   role: string
   prompt?: string
   model?: string

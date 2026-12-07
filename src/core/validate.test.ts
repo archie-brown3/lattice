@@ -15,7 +15,7 @@ test('branch, map and call validate; escalating to a routine is still not yet', 
     plan,
     { kind: 'branch', id: 'br', on: tests('t'), cases: { pass: [agent('a')] }, else: [agent('b')] },
     map('fan', [agent('w', { in: ['topic'], out: ['x'] })], { join: 'any' }),
-    { kind: 'call', id: 'c', routine: '.gw/routines/x.ts' },
+    { kind: 'call', id: 'c', routine: '.lattice/routines/x.ts' },
     { kind: 'parallel', id: 'p', branches: [[agent('p1')], [agent('p2')]], join: 'first' },
   ])
   assert.deepEqual(validate(r).filter((i) => i.level === 'error'), [])
@@ -110,7 +110,7 @@ test('input names are ids that no block uses', () => {
 test('call paths may not climb out of the repo', () => {
   const call = (p: string) => rules(routine([{ kind: 'call', id: 'c', routine: p }]))
   for (const bad of ['../x.ts', '/abs.ts', 'a/../../x.ts', '']) assert.ok(call(bad).includes('error:call-routine:c'), bad)
-  assert.ok(!call('.gw/routines/x.ts').includes('error:call-routine:c'))
+  assert.ok(!call('.lattice/routines/x.ts').includes('error:call-routine:c'))
 })
 
 test('two writers that can run at once warn', () => {

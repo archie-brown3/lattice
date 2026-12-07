@@ -41,7 +41,7 @@ test('add after and before place next to a sibling inside a loop', () => {
 test('add refuses a bad place with the next step', () => {
   const r = routine(step('a'), par('P', [step('c')]))
   const add = (at: object, block: unknown = step('x')) => () => apply(r, { op: 'add', block: block as Block, at })
-  refuses(add({ after: 'nope' }), /no block "nope"; run gw show <file> to list ids/)
+  refuses(add({ after: 'nope' }), /no block "nope"; run graph show <file> to list ids/)
   refuses(add({ in: 'a' }), /"a" is a step; only loop, map, parallel and branch hold blocks/)
   refuses(add({ in: 'P' }), /"P" is a parallel: add --branch <0\.\.1>, where 1 makes a new branch/)
   refuses(add({ in: 'P', branch: 5 }), /--branch <0\.\.1>/)
@@ -68,7 +68,7 @@ test('wrap refuses blocks that are not neighbours', () => {
   const wrap = (ids: string[], into: unknown = { kind: 'loop', id: 'W' }) => () => apply(r, { op: 'wrap', ids, into: into as Block })
   refuses(wrap(['a', 'c']), /"a" and "c" are not side by side in the same list; wrap only neighbours/)
   refuses(wrap(['a', 'x']), /"a" and "x" are not side by side in the same list; wrap only neighbours/)
-  refuses(wrap(['nope']), /no block "nope"; run gw show <file> to list ids/)
+  refuses(wrap(['nope']), /no block "nope"; run graph show <file> to list ids/)
   refuses(wrap(['a'], { kind: 'step', id: 'W' }), /only a loop or a parallel can wrap blocks/)
   refuses(wrap(['a'], { kind: 'loop', id: 'W', body: [] }), /leave out body and branches: wrap fills them with the blocks it wraps/)
   refuses(wrap(['a'], { kind: 'parallel', id: 'W', branches: [] }), /leave out body and branches/)
@@ -108,9 +108,9 @@ test('set on @routine changes the trigger and the name', () => {
 test('set refuses structural paths', () => {
   const r = routine(step('a'), loop('L', [step('b')]))
   const set = (target: string, path: string) => () => apply(r, { op: 'set', target, path, value: [] })
-  for (const path of ['kind', 'body', 'branches', 'cases', 'else', 'body.0.id', 'cases.x']) refuses(set('L', path), new RegExp(`"${path.replace('.', '\\.')}" changes structure; use gw add, wrap or rm`))
-  refuses(set(ROUTINE, 'blocks'), /"blocks" changes structure; use gw add, wrap or rm/)
-  refuses(set(ROUTINE, 'blocks.0.id'), /changes structure; use gw add, wrap or rm/)
+  for (const path of ['kind', 'body', 'branches', 'cases', 'else', 'body.0.id', 'cases.x']) refuses(set('L', path), new RegExp(`"${path.replace('.', '\\.')}" changes structure; use graph add, wrap or rm`))
+  refuses(set(ROUTINE, 'blocks'), /"blocks" changes structure; use graph add, wrap or rm/)
+  refuses(set(ROUTINE, 'blocks.0.id'), /changes structure; use graph add, wrap or rm/)
   assert.doesNotThrow(set('a', 'blocks'), 'blocks is only structural on the routine')
 })
 
@@ -119,7 +119,7 @@ test('set refuses a path through something that is not an object, and paths that
   const set = (path: string, target = 'a') => () => apply(r, { op: 'set', target, path, value: 1 })
   refuses(set('title.x'), /"title" in "title\.x" is not an object/)
   refuses(set('run.role.x'), /"role" in "run\.role\.x" is not an object/)
-  refuses(set('nope', 'nope'), /no block "nope"; run gw show <file> to list ids/)
+  refuses(set('nope', 'nope'), /no block "nope"; run graph show <file> to list ids/)
   refuses(set(''), /"" is not a path/)
   refuses(set('run..role'), /"run\.\.role" is not a path/)
   refuses(set('__proto__.polluted'), /is not a path/)
@@ -132,7 +132,7 @@ test('rm removes a block and everything inside it', () => {
   assert.equal(tree(apply(r, { op: 'rm', id: 'L' }).blocks), 'a')
   assert.equal(tree(apply(r, { op: 'rm', id: 'b' }).blocks), 'a L(c)')
   assert.deepEqual(apply(routine(step('a')), { op: 'rm', id: 'a' }).blocks, [])
-  refuses(() => apply(r, { op: 'rm', id: 'nope' }), /no block "nope"; run gw show <file> to list ids/)
+  refuses(() => apply(r, { op: 'rm', id: 'nope' }), /no block "nope"; run graph show <file> to list ids/)
 })
 
 test('rm drops a parallel branch it empties, and keeps the others', () => {

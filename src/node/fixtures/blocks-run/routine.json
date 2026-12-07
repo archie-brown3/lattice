@@ -338,7 +338,7 @@
       "kind": "call",
       "id": "release",
       "title": "Release",
-      "routine": ".gw/routines/release.ts",
+      "routine": ".lattice/routines/release.ts",
       "with": {
         "version": "plan.version"
       }

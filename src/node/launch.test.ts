@@ -11,11 +11,11 @@ const fakeAgent = here('./fixtures/fake-agent.mjs')
 
 /** A temp project holding the example role and a routine whose only step asks a person, so a started run waits on the inbox. */
 function project() {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'gw-launch-')))
-  mkdirSync(path.join(dir, '.gw/roles'), { recursive: true })
-  mkdirSync(path.join(dir, '.gw/routines'), { recursive: true })
-  copyFileSync(here('../../.gw/roles/example.md'), path.join(dir, '.gw/roles/example.md'))
-  writeFileSync(path.join(dir, '.gw/routines/h.json'), JSON.stringify({
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'lattice-launch-')))
+  mkdirSync(path.join(dir, '.lattice/roles'), { recursive: true })
+  mkdirSync(path.join(dir, '.lattice/routines'), { recursive: true })
+  copyFileSync(here('../../.lattice/roles/example.md'), path.join(dir, '.lattice/roles/example.md'))
+  writeFileSync(path.join(dir, '.lattice/routines/h.json'), JSON.stringify({
     name: 'h', trigger: { kind: 'manual' },
     blocks: [{ kind: 'step', id: 'ask', run: { kind: 'human', who: '@a', ask: 'ship it?' }, out: ['approved'] }],
   }))
@@ -28,7 +28,7 @@ test('start resolves with the run id and leaves the run going', async () => {
   const dir = project()
   const launcher = createLauncher({ claudeBin: fakeAgent })
   const { run } = await launcher.start(dir, 'h.json', { harness: 'claude' })
-  const runDir = path.join(dir, '.gw/runs', run)
+  const runDir = path.join(dir, '.lattice/runs', run)
   assert.ok(existsSync(path.join(runDir, 'routine.json')))
   const pid = Number(readFileSync(path.join(runDir, 'pid'), 'utf8'))
   assert.ok(alive(pid), 'the run outlives start')
@@ -45,15 +45,15 @@ test('stop on a dead pid reports not running', async () => {
   const dir = project()
   const dead = spawnSync('node', ['-e', '0'])
   const run = 'r1'
-  mkdirSync(path.join(dir, '.gw/runs', run), { recursive: true })
-  writeFileSync(path.join(dir, '.gw/runs', run, 'pid'), String(dead.pid))
+  mkdirSync(path.join(dir, '.lattice/runs', run), { recursive: true })
+  writeFileSync(path.join(dir, '.lattice/runs', run, 'pid'), String(dead.pid))
   const launcher = createLauncher()
   assert.deepEqual(launcher.stop(dir, run), { stopped: false, reason: 'not running' })
   assert.deepEqual(launcher.stop(dir, 'no-such-run'), { stopped: false, reason: 'not running' })
   assert.deepEqual(launcher.stop(dir, '../..'), { stopped: false, reason: 'not running' })
 })
 
-test('prompt passes only gw to the agent and returns its summary', async () => {
+test('prompt passes only graph to the agent and returns its summary', async () => {
   const dir = project()
   const argvFile = path.join(dir, 'argv.json')
   const bin = path.join(dir, 'fake-claude')
@@ -68,21 +68,21 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: '
   assert.equal(cwd, dir)
   const flag = (f: string) => argv[argv.indexOf(f) + 1]
   assert.ok(argv.includes('--safe-mode'))
-  assert.equal(flag('--allowedTools'), `Bash(node ${here('./gw.ts')} *)`)
+  assert.equal(flag('--allowedTools'), `Bash(node ${here('./cli.ts')} *)`)
   assert.equal(flag('--model'), 'sonnet')
   assert.equal(flag('--max-turns'), '40')
   assert.equal(flag('--max-budget-usd'), '0.50')
   assert.equal(flag('--output-format'), 'json')
   const brief = argv[argv.indexOf('-p') + 1]
   assert.match(brief, /add a gate/)
-  assert.match(brief, /\.gw\/routines\/h\.json/)
+  assert.match(brief, /\.lattice\/routines\/h\.json/)
 })
 
 test('prompt takes the file name from a path or backticks on the last line', async () => {
   const dir = project()
   const bin = path.join(dir, 'fake-claude')
   writeFileSync(bin, `#!/usr/bin/env node
-process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'Made it.\\n\`.gw/routines/tidy.json\`', total_cost_usd: 0.06 }))
+process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'Made it.\\n\`.lattice/routines/tidy.json\`', total_cost_usd: 0.06 }))
 `)
   chmodSync(bin, 0o755)
   assert.deepEqual(await createLauncher({ claudeBin: bin }).prompt(dir, 'make tidy'), { ok: true, summary: 'Made it.', file: 'tidy.json', usd: 0.06 })
@@ -112,8 +112,8 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: '
 
 test('the prompt brief names the roles the project has, so the agent uses one', async () => {
   const dir = project()
-  writeFileSync(path.join(dir, '.gw/roles/writer.md'), 'write\n')
-  writeFileSync(path.join(dir, '.gw/roles/notes.txt'), 'not a role\n')
+  writeFileSync(path.join(dir, '.lattice/roles/writer.md'), 'write\n')
+  writeFileSync(path.join(dir, '.lattice/roles/notes.txt'), 'not a role\n')
   const argvFile = path.join(dir, 'argv.json')
   const bin = path.join(dir, 'fake-claude')
   writeFileSync(bin, `#!/usr/bin/env node

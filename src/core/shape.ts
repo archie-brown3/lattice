@@ -1,6 +1,6 @@
 import type { Issue } from './validate.ts'
 
-/** The known keys per kind. Later phases that add a stored field add it here, or `gw show` warns `unknown-field`. */
+/** The known keys per kind. Later phases that add a stored field add it here, or `graph show` warns `unknown-field`. */
 export const FIELDS: Record<string, string[]> = {
   routine: ['name', 'inputs', 'trigger', 'global', 'channels', 'escalation', 'blocks'],
   step: ['id', 'title', 'kind', 'run', 'in', 'out'],

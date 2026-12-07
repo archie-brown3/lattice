@@ -43,7 +43,7 @@ export function ceiling(r: Routine, judgeUsd: number, calls: Record<string, Rout
       case 'call': {
         const key = callKey(b.routine)
         const callee = calls[key]
-        // ponytail: a missing callee, or one already on the call stack (a cycle), is unbounded; `gw validate` reports cycles and misses first.
+        // ponytail: a missing callee, or one already on the call stack (a cycle), is unbounded; `graph validate` reports cycles and misses first.
         if (!callee || stack.includes(key)) { unbounded.push(b.id); return 0 }
         const sub = ceiling(callee, judgeUsd, calls, [...stack, key])
         unbounded.push(...sub.unbounded.map((id) => `${b.id}>${id}`))

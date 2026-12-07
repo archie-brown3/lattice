@@ -5,7 +5,7 @@ import { api } from './client.ts'
 export type Done = { ok: boolean; summary: string; usd: number }
 
 /**
- * One shot, no history: describe a routine or a change, and an agent carries it out with `gw`. Sonnet, 40 turns, $0.50 a prompt.
+ * One shot, no history: describe a routine or a change, and an agent carries it out with `graph`. Sonnet, 40 turns, $0.50 a prompt.
  * The caller keeps the last result: opening the routine it named remounts this bar.
  */
 export function PromptBar({ project, file, done, setDone, onDone }: {
@@ -41,10 +41,10 @@ export function PromptBar({ project, file, done, setDone, onDone }: {
       {done && <p className="prompt-done" data-bad={!done.ok || undefined} role="status"><span>{done.summary.split('\n')[0]}</span>{done.usd > 0 && <code>{money(done.usd)}</code>}</p>}
       <div className="prompt-row">
         <input value={busy ? '' : text} onChange={(e) => setText(e.target.value)} disabled={busy} aria-label="Describe a routine, or a change to this one"
-          placeholder={busy ? `Editing with gw… ${secs}s` : 'Describe a routine, or a change to this one'} autoComplete="off" spellCheck />
+          placeholder={busy ? `Editing with graph… ${secs}s` : 'Describe a routine, or a change to this one'} autoComplete="off" spellCheck />
         <button className="btn accent" type="submit" disabled={busy || !text.trim()}>{busy ? 'Working…' : 'Send'}</button>
       </div>
-      <p className="hint">Sonnet edits your routines with gw. At most $0.50 a prompt. One request at a time, no history.</p>
+      <p className="hint">Sonnet edits your routines with graph. At most $0.50 a prompt. One request at a time, no history.</p>
     </form>
   )
 }

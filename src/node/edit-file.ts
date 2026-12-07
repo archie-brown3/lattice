@@ -14,14 +14,14 @@ const refuse = (error: string, issues: Issue[] = [], introduced: Issue[] = []): 
 
 /** The routine in an editable file, or why it can't be edited. */
 function read(file: string): { routine: Routine } | { error: string } {
-  if (!file.endsWith('.json')) return { error: `${file} is not a .json routine: gw runs and shows it, but edits only .json routines. Start one with gw new <name>.json` }
-  if (!existsSync(file)) return { error: `${file} does not exist; start it with gw new ${basename(file)}` }
+  if (!file.endsWith('.json')) return { error: `${file} is not a .json routine: graph runs and shows it, but edits only .json routines. Start one with graph new <name>.json` }
+  if (!existsSync(file)) return { error: `${file} does not exist; start it with graph new ${basename(file)}` }
   let data: unknown
   try { data = JSON.parse(readFileSync(file, 'utf8')) } catch (e) {
-    return { error: `${file} is not valid JSON (${(e as Error).message}); fix it by hand or start again with gw new` }
+    return { error: `${file} is not valid JSON (${(e as Error).message}); fix it by hand or start again with graph new` }
   }
   if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-    return { error: `${file} is not valid JSON for a routine (it must hold one object); fix it by hand or start again with gw new` }
+    return { error: `${file} is not valid JSON for a routine (it must hold one object); fix it by hand or start again with graph new` }
   }
   return { routine: data as Routine }
 }
@@ -33,7 +33,7 @@ export function editable(file: string): boolean {
 
 /** Whole file or nothing: a temp file in the same folder, renamed over the original. */
 function write(file: string, routine: Routine): void {
-  const tmp = `${file}.gw-${process.pid}.tmp`
+  const tmp = `${file}.lattice-${process.pid}.tmp`
   try {
     writeFileSync(tmp, JSON.stringify(routine, null, 2) + '\n')
     renameSync(tmp, file)
@@ -63,8 +63,8 @@ export function editFile(file: string, e: Edit, o: { force?: boolean } = {}): Ed
 
 /** Writes { name, trigger: { kind: 'manual' }, blocks: [] }. Refuses when the file exists or doesn't end in .json. name defaults to the basename without .json. */
 export function newFile(file: string, name?: string): EditOutcome {
-  if (!file.endsWith('.json')) return refuse(`${file} must end in .json: routines you edit are .json files, such as gw new <name>.json`)
-  if (existsSync(file)) return refuse(`${file} already exists; edit it with gw add, or pick another name`)
+  if (!file.endsWith('.json')) return refuse(`${file} must end in .json: routines you edit are .json files, such as graph new <name>.json`)
+  if (existsSync(file)) return refuse(`${file} already exists; edit it with graph add, or pick another name`)
   const routine: Routine = { name: name ?? basename(file, '.json'), trigger: { kind: 'manual' }, blocks: [] }
   mkdirSync(dirname(file), { recursive: true })
   write(file, routine)

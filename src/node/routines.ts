@@ -1,5 +1,5 @@
 // Loading routine files and the routines they call. A routine is `.json` or `.ts` (ADR 0002); a call's path is
-// relative to the project folder. `gw`, the app's `readRoutine` and `gw run` all load callees through here.
+// relative to the project folder. `graph`, the app's `readRoutine` and `graph run` all load callees through here.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'

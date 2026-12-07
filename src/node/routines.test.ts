@@ -6,7 +6,7 @@ import path from 'node:path'
 import type { Routine } from '../core/model.ts'
 import { loadCalls, loadRoutine } from './routines.ts'
 
-const project = () => mkdtempSync(path.join(tmpdir(), 'gw-routines-'))
+const project = () => mkdtempSync(path.join(tmpdir(), 'lattice-routines-'))
 const put = (dir: string, rel: string, r: unknown) => {
   const file = path.join(dir, rel)
   mkdirSync(path.dirname(file), { recursive: true })

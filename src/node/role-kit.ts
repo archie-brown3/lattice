@@ -18,7 +18,7 @@ function safe(name: string, kind: string) {
   if (!SAFE.test(name) || name.includes('..')) throw new Error(`unsafe ${kind} name "${name}"`)
 }
 
-/** Parses `.gw/roles/<name>.md`: optional YAML-like frontmatter with `skills: [...]` and `hooks: [...]` lines. */
+/** Parses `.lattice/roles/<name>.md`: optional YAML-like frontmatter with `skills: [...]` and `hooks: [...]` lines. */
 export function parseRole(text: string, name: string): Role {
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/)
   const role: Role = { name, rules: (m ? m[2] : text).trim() }
@@ -65,7 +65,7 @@ export function snapshotRoles(o: { repo: string; home: string; runDir: string; r
   const kits: Record<string, RoleKit> = {}
   for (const name of new Set(o.roles)) {
     safe(name, 'role')
-    const roleSrc = path.join(o.repo, '.gw/roles', `${name}.md`)
+    const roleSrc = path.join(o.repo, '.lattice/roles', `${name}.md`)
     if (!existsSync(roleSrc)) throw new Error(`role "${name}" not found at ${roleSrc}`)
 
     const raw = readFileSync(roleSrc, 'utf8')
@@ -74,12 +74,12 @@ export function snapshotRoles(o: { repo: string; home: string; runDir: string; r
     const pluginDir = path.join(dest, 'plugin')
     mkdirSync(path.join(pluginDir, '.claude-plugin'), { recursive: true })
     writeFileSync(path.join(dest, 'role.md'), raw)
-    writeFileSync(path.join(pluginDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: `gw-role-${name}` }, null, 2))
+    writeFileSync(path.join(pluginDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: `lattice-role-${name}` }, null, 2))
 
     const skills: RoleKit['skills'] = []
     for (const s of role.skills ?? []) {
       safe(s, 'skill')
-      const repoSkill = path.join(o.repo, '.gw/skills', s)
+      const repoSkill = path.join(o.repo, '.lattice/skills', s)
       const homeSkill = path.join(o.home, '.claude/skills', s)
       const from = existsSync(repoSkill) ? repoSkill : existsSync(homeSkill) ? homeSkill : undefined
       if (!from) throw new Error(`role "${name}": skill "${s}" not found (searched ${repoSkill} and ${homeSkill})`)
@@ -92,7 +92,7 @@ export function snapshotRoles(o: { repo: string; home: string; runDir: string; r
     const hooks: RoleKit['hooks'] = []
     for (const h of role.hooks ?? []) {
       safe(h, 'hook')
-      const hookSrc = path.join(o.repo, '.gw/hooks', `${h}.json`)
+      const hookSrc = path.join(o.repo, '.lattice/hooks', `${h}.json`)
       if (!existsSync(hookSrc)) throw new Error(`role "${name}": hook "${h}" not found at ${hookSrc}`)
       const parsed = unwrapHooks(JSON.parse(readFileSync(hookSrc, 'utf8')), hookSrc)
       for (const [ev, entries] of Object.entries(parsed)) merged[ev] = [...(merged[ev] ?? []), ...entries]

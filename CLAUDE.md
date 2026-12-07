@@ -1,4 +1,4 @@
-# Graph Wizard
+# Lattice
 
 An outer harness: routines of agent sessions built from seven blocks, run headless through inner harnesses (Claude Code, `agy` CLI), and managed and watched in a progressive-disclosure workspace app (simple enough for non-technical teams on the surface, full engineering controls on drill-in and CLI).
 
@@ -10,7 +10,7 @@ An outer harness: routines of agent sessions built from seven blocks, run headle
 - **Plans**: `docs/plans/`, one file per phase.
 - **Principles**: the research in the same vault folder is the source of truth for how agent loops should work. Before settling any open decision, look it up there and cite what you find:
   - `research/synthesis/Synthesis — Agent Loops and Harnesses.md` is the overview;
-  - pillar notes by area: `Pillar 1 — Interface` (canvas, live view, review surfaces), `Pillar 2 — Runtime` (blocks, stop conditions, budgets, context, orchestration), `Pillar 3 — Routines as Code and CLI` (format, storage, the `gw` CLI), `Pillar 4 — Review and Evals` (gates, judges, cost, self-improvement);
+  - pillar notes by area: `Pillar 1 — Interface` (canvas, live view, review surfaces), `Pillar 2 — Runtime` (blocks, stop conditions, budgets, context, orchestration), `Pillar 3 — Routines as Code and CLI` (format, storage, the `graph` CLI), `Pillar 4 — Review and Evals` (gates, judges, cost, self-improvement);
   - `research/aie-talks/` holds the talk transcripts every synthesis claim cites; go there when a claim needs its full context.
 - **Archie's intent**: `Discussion — architecture review.md` (his answers, verbatim) and `Vision notes — trial run and beyond.md`. Where research and intent disagree, raise it with Archie.
 - **Deferred**: `Herdr in the architecture.md`, the second session host.
@@ -20,15 +20,15 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 ## Repo shape
 
 - `src/core/`: pure. Model, validator, conditions, walk, runner. Everything outside the process reaches it through the `Executor` type in `run.ts`, the one seam; tests drive it with a fake.
-- `src/node/`: the I/O shell (CLI `gw`, executor, headless hosts `host-claude.ts` and `host-agy.ts`, role snapshot, run folder).
+- `src/node/`: the I/O shell (CLI `graph`, executor, headless hosts `host-claude.ts` and `host-agy.ts`, role snapshot, run folder).
 - `src/*.tsx`, `src/graph.ts`, `src/layout.ts`: the app/canvas UI. Talks only to run files / the thin local HTTP JSON contract (no direct disk coupling, so a future cloud/VPS daemon can implement the same API).
-- `<project>/.gw/` (any folder, git optional) holds `routines/` (`.json` for CLI/UI-editable routines, `.ts` also runnable), `roles/` and `runs/<id>/`; `log.jsonl` has one writer, the runner. `~/.config/gw/projects.json` indexes registered projects.
+- `<project>/.lattice/` (any folder, git optional) holds `routines/` (`.json` for CLI/UI-editable routines, `.ts` also runnable), `roles/` and `runs/<id>/`; `log.jsonl` has one writer, the runner. `~/.config/lattice/projects.json` indexes registered projects.
 - `.agents/skills/lead/`: the Lead role for multi-agent work in Herdr.
 
 ## Current build order (agreed 2026-12-06)
 
 1. **Phase 2 (Guardrails) + lean `agy` CLI host** (`--harness claude|agy` runtime switch; no `harness` field in `model.ts` yet).
-2. **CLI editing (`gw new/show/add/wrap/set/rm` on plain JSON) + App Shell MVP** (Projects sidebar, Routines Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar backed by `gw`).
+2. **CLI editing (`graph new/show/add/wrap/set/rm` on plain JSON) + App Shell MVP** (Projects sidebar, Routines Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar backed by `graph`).
 3. **Phase 6 (Remaining blocks: `branch`, `map`, `call`, joins)** landing directly into the app and CLI.
 4. **In-app visual editing** on top of the shared pure `edit` engine.
 5. **Deferred:** Phase 3 (Memory / `--resume`), Phase 4 (Orchestration), Phase 5 (Self-improvement / proposals), and a persistent daemon for cloud/VPS execution (respected via the HTTP API boundary).
@@ -45,3 +45,5 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 ## Working with Archie
 
 Archie decides the what: product, scope, design. Build what an approved plan covers; bring new structure, new dependencies or scope changes to him first, with a recommendation. Any library proposed needs 5,000+ stars or 1M+ weekly downloads, a recognised maintainer, a commit in the last 3 months and an OSI licence, with the numbers stated.
+
+- **UI simplicity & UX (standing rule, 2026-12-07):** The UI should focus on simplicity and effortless user experience. Eliminate manual friction like pasting raw file paths when a native system dialog or direct interaction is easier, never expose raw JSON on the surface when the graph or plain-English controls express it, and continuously spot and smooth out rough edges across the app.

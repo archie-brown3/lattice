@@ -1,7 +1,7 @@
 import type { Routine } from '../../src/core/model.ts'
 import { check } from '../../src/core/conditions.ts'
 
-// Phase 6 acceptance 1: map, join best, branch. Run it with: npm run gw -- run .gw/routines/blocks-map.ts --yes
+// Phase 6 acceptance 1: map, join best, branch. Run it with: npm run graph -- run .lattice/routines/blocks-map.ts --yes
 // Cost ceiling: 4 agent steps x $0.10 = $0.40.
 const budget = { usd: 0.10, turns: 4, minutes: 2 }
 const routine: Routine = {

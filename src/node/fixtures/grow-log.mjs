@@ -1,4 +1,4 @@
-// Grows a recorded run into .gw/runs/fixture/, one log line a second, so the
+// Grows a recorded run into .lattice/runs/fixture/, one log line a second, so the
 // canvas can be watched on ?run=fixture without a real run.
 //   node src/node/fixtures/grow-log.mjs [--interval ms] [--id fixture]
 // The recording is effect-migration: the review loop fails its checks five
@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util'
 import { effectMigration } from '../../core/examples.ts'
 
 const { values } = parseArgs({ options: { interval: { type: 'string', default: '1000' }, id: { type: 'string', default: 'fixture' } } })
-const dir = new URL(`../../../.gw/runs/${values.id}/`, import.meta.url)
+const dir = new URL(`../../../.lattice/runs/${values.id}/`, import.meta.url)
 mkdirSync(dir, { recursive: true })
 writeFileSync(new URL('routine.json', dir), JSON.stringify(effectMigration))
 writeFileSync(new URL('log.jsonl', dir), '')
@@ -41,4 +41,4 @@ const timer = setInterval(() => {
   appendFileSync(new URL('log.jsonl', dir), JSON.stringify({ seq, at: new Date().toISOString(), event }) + '\n')
   if (++seq === events.length) { clearInterval(timer); console.log(`run ${values.id}: ${seq} lines written`) }
 }, Number(values.interval))
-console.log(`growing .gw/runs/${values.id}/ at one line per ${values.interval} ms (${events.length} lines)`)
+console.log(`growing .lattice/runs/${values.id}/ at one line per ${values.interval} ms (${events.length} lines)`)

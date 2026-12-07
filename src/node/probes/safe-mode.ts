@@ -1,12 +1,12 @@
 // Manual Haiku probe for Phase 2 Task B: verifies instructions, plugin skills, hooks and deny rules under --safe-mode.
-// Run by hand: node src/node/probes/safe-mode.ts (GW_PROBE_MODEL=sonnet to switch model) (costs a few cents on Haiku; not part of npm test).
+// Run by hand: node src/node/probes/safe-mode.ts (LATTICE_PROBE_MODEL=sonnet to switch model) (costs a few cents on Haiku; not part of npm test).
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { start } from '../host-claude.ts'
 
-const dir = mkdtempSync(path.join(tmpdir(), 'gw-safe-mode-probe-'))
-const base = { cwd: dir, settings: 'isolated' as const, model: process.env.GW_PROBE_MODEL ?? 'haiku', effort: 'low' as const, budget: { usd: 0.05, turns: 3, minutes: 2 } }
+const dir = mkdtempSync(path.join(tmpdir(), 'lattice-safe-mode-probe-'))
+const base = { cwd: dir, settings: 'isolated' as const, model: process.env.LATTICE_PROBE_MODEL ?? 'haiku', effort: 'low' as const, budget: { usd: 0.05, turns: 3, minutes: 2 } }
 const schema = {
   type: 'object',
   properties: { word: { type: ['string', 'null'] }, browserTool: { type: ['string', 'null'] } },
@@ -27,18 +27,18 @@ console.log('instructions:', s1?.word === 'AMBER-17' && s1?.browserTool === null
 // 2. skill
 const pluginDir = path.join(dir, 'plugin')
 mkdirSync(path.join(pluginDir, '.claude-plugin'), { recursive: true })
-mkdirSync(path.join(pluginDir, 'skills', 'gw-probe'), { recursive: true })
-writeFileSync(path.join(pluginDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gw-role-probe' }))
-writeFileSync(path.join(pluginDir, 'skills', 'gw-probe', 'SKILL.md'), '---\nname: gw-probe\ndescription: Probe skill\n---\nThe skill word is COBALT-4.\n')
+mkdirSync(path.join(pluginDir, 'skills', 'lattice-probe'), { recursive: true })
+writeFileSync(path.join(pluginDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'lattice-role-probe' }))
+writeFileSync(path.join(pluginDir, 'skills', 'lattice-probe', 'SKILL.md'), '---\nname: lattice-probe\ndescription: Probe skill\n---\nThe skill word is COBALT-4.\n')
 const iFile2 = path.join(dir, 'instr-2.md')
-writeFileSync(iFile2, 'Use the gw-probe skill when asked.\n')
+writeFileSync(iFile2, 'Use the lattice-probe skill when asked.\n')
 const t2 = path.join(dir, 't2-skill.jsonl')
 const r2 = await start({
   ...base, instructionsFile: iFile2, pluginDir, transcript: t2, jsonSchema: schema,
-  prompt: 'Use the gw-probe skill and report its word in `word` (set `browserTool` to null).',
+  prompt: 'Use the lattice-probe skill and report its word in `word` (set `browserTool` to null).',
 })
 const s2 = r2.structured as { word?: string | null } | undefined
-const hasSkill = r2.loaded?.skills.some((x) => x === 'gw-probe' || x.endsWith(':gw-probe')) ?? false
+const hasSkill = r2.loaded?.skills.some((x) => x === 'lattice-probe' || x.endsWith(':lattice-probe')) ?? false
 console.log('skill:', hasSkill && s2?.word === 'COBALT-4' ? 'PASS' : 'FAIL', { ended: r2.ended, skills: r2.loaded?.skills, plugins: r2.loaded?.plugins, structured: s2, transcript: t2 })
 
 // 3. hook

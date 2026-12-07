@@ -12,7 +12,7 @@ const routine: Routine = {
   trigger: { kind: 'manual' },
   blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder' } }],
 }
-const root = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gw-run-folder-'))
+const root = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lattice-run-folder-'))
 const event = (n: number): RunEvent => ({ type: 'iteration', loop: 'l', n })
 
 test('routine.json is the routine', () => {

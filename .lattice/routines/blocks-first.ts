@@ -1,6 +1,6 @@
 import type { Routine } from '../../src/core/model.ts'
 
-// Phase 6 acceptance 2: join first cancels the loser. Run it with: npm run gw -- run .gw/routines/blocks-first.ts --yes
+// Phase 6 acceptance 2: join first cancels the loser. Run it with: npm run graph -- run .lattice/routines/blocks-first.ts --yes
 // `slow` sleeps 20 s; `fast` wins after 10 s, while slow's session is mid-sleep, so the run ends in about 10 s and slow's session is killed.
 const routine: Routine = {
   name: 'blocks-first',

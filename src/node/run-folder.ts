@@ -18,7 +18,7 @@ export type RunFolder = {
 
 const SAFE_ID = /^[A-Za-z0-9][\w.-]*$/
 
-/** Creates `<root>/<id>/` with `routine.json`, the snapshot a run is checked against. `root` is `<repo>/.gw/runs`. */
+/** Creates `<root>/<id>/` with `routine.json`, the snapshot a run is checked against. `root` is `<repo>/.lattice/runs`. */
 export function createRun(root: string, routine: Routine): RunFolder {
   mkdirSync(root, { recursive: true })
   let id: string

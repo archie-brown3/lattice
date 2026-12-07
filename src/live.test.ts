@@ -82,7 +82,7 @@ test('follow polls the given base', async () => {
 })
 
 test('legacyBase is the run folder served by the dev server', () => {
-  assert.equal(legacyBase('a b'), '/.gw/runs/a%20b/')
+  assert.equal(legacyBase('a b'), '/.lattice/runs/a%20b/')
 })
 
 test('follow handles a 200k-line log without overflowing the call stack', async (t) => {

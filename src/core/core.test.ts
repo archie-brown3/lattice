@@ -496,7 +496,7 @@ test('a tests exit with nothing pinned warns', () => {
   assert.ok(rules(loop(all(tests('t'), judge(['c'], ['files'])))).includes('warning:pin-tests:l'))
   assert.ok(rules(loop(check('a.n', '==', 1), {}, [agent('a'), { kind: 'gate', id: 'g', pass: tests('t') }])).includes('warning:pin-tests:l'), 'a gate in the body counts')
   assert.ok(!rules(loop(tests('t'), { pin: ['t/**'] })).includes('warning:pin-tests:l'))
-  assert.ok(!rules(loop(iterations(3))).includes('warning:pin-tests:l'), 'nothing reads files Graph Wizard cannot see')
+  assert.ok(!rules(loop(iterations(3))).includes('warning:pin-tests:l'), 'nothing reads files Lattice cannot see')
   assert.match(validate(loop(tests('t'))).find((i) => i.rule === 'pin-tests')?.message ?? '', /list them in `pin`/)
 })
 
@@ -673,7 +673,7 @@ test('a call passes its inputs and exposes the child outputs', async () => {
   const sb = sandbox(planThen('x'), {
     call: async (_c, ctx) => { got = ctx.inputs; ctx.started('child-1'); return { run: 'child-1', state: 'done', outputs: { s: { line: 'hi' } }, usd: 0.25 } },
   })
-  const r = routine([reader('plan'), { kind: 'call', id: 'c', routine: '.gw/routines/child.ts', with: { topic: 'plan.topics' } }])
+  const r = routine([reader('plan'), { kind: 'call', id: 'c', routine: '.lattice/routines/child.ts', with: { topic: 'plan.topics' } }])
   const res = await run(r, sb.exec, sb.emit)
   assert.equal(res.state, 'done')
   assert.deepEqual(got, { topic: 'x' })

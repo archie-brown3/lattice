@@ -1,6 +1,6 @@
 # Starter project
 
-A small, self-contained Graph Wizard project: add this folder in the app (any folder with `.gw/` is a project), then run its routines. Every agent step uses Haiku with a 10-cent budget, so each run costs about a cent or two (measured, December 2026).
+A small, self-contained Lattice project: add this folder in the app (any folder with `.lattice/` is a project), then run its routines. Every agent step uses Haiku with a 10-cent budget, so each run costs about a cent or two (measured, December 2026).
 
 | Routine | What it shows | Cost |
 | --- | --- | --- |
@@ -10,6 +10,6 @@ A small, self-contained Graph Wizard project: add this folder in the app (any fo
 
 `src/slugify.js` is deliberately buggy (no lowercasing, no dash collapsing) so `fix-the-tests` has something to fix.
 
-**Reset:** `git checkout examples/starter && git clean -fdx examples/starter`, or copy the folder fresh. `notes/`, `names.js` and `.gw/runs/` are git-ignored output.
+**Reset:** `git checkout examples/starter && git clean -fdx examples/starter`, or copy the folder fresh. `notes/`, `names.js` and `.lattice/runs/` are git-ignored output.
 
-Run from the repo root, e.g. `npm run gw -- run examples/starter/.gw/routines/fix-the-tests.json`. Better: copy the folder first, so the repo copy stays clean.
+Run from the repo root, e.g. `npm run graph -- run examples/starter/.lattice/routines/fix-the-tests.json`. Better: copy the folder first, so the repo copy stays clean.

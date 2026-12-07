@@ -10,7 +10,7 @@ const fake = new URL('./fixtures/fake-agy.mjs', import.meta.url).pathname
 chmodSync(fake, 0o755)
 
 function setup(scenario: string, over: Partial<SessionSpec> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'gw-agy-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-agy-'))
   process.env.FAKE_SCENARIO = scenario
   process.env.FAKE_ARGV = join(dir, 'argv.json')
   const instructionsFile = join(dir, 'instructions.md')
@@ -48,7 +48,7 @@ test('agy skips Claude-only model aliases when overriding harness', async () => 
 })
 
 test('agy readonly uses --mode plan without skipping permissions or disabling slash commands', async () => {
-  const { spec, argv } = setup('success', { readonly: { deny: ['Read(./.gw/runs/**)'] }, jsonSchema: { type: 'object' } })
+  const { spec, argv } = setup('success', { readonly: { deny: ['Read(./.lattice/runs/**)'] }, jsonSchema: { type: 'object' } })
   const out = await start(spec)
   const a = argv()
   assert.ok(!a.includes('--dangerously-skip-permissions'))

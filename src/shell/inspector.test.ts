@@ -73,10 +73,10 @@ test('a judge gate or loop lists its judge sessions in engineering under judges/
 test('a manifest keeps the role\'s plugin apart from the person\'s own setup', () => {
   const m = {
     settings: 'isolated', role: 'builder',
-    loaded: { model: 'm', tools: ['Bash', 'Read'], plugins: [{ name: 'gw-role-builder' }, { name: 'stripe' }], mcp_servers: [{ name: 'mem0', status: 'connected' }] },
+    loaded: { model: 'm', tools: ['Bash', 'Read'], plugins: [{ name: 'lattice-role-builder' }, { name: 'stripe' }], mcp_servers: [{ name: 'mem0', status: 'connected' }] },
   }
   assert.deepEqual(manifestView(m), {
-    model: 'm', rolePlugin: 'gw-role-builder', plugins: ['stripe'], servers: ['mem0'], tools: ['Bash', 'Read'],
+    model: 'm', rolePlugin: 'lattice-role-builder', plugins: ['stripe'], servers: ['mem0'], tools: ['Bash', 'Read'],
     heading: 'Your Claude Code setup (1 plugin, 2 tools)',
     note: "Sessions load your setup plus the role's skills; your personal CLAUDE.md stays out.",
   })

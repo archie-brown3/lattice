@@ -11,7 +11,7 @@ import { createApi } from './api.ts'
 import { addProject } from './projects.ts'
 import { createRun } from './run-folder.ts'
 
-const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `gw-api-${what}-`))
+const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `lattice-api-${what}-`))
 const routine: Routine = { name: 'tidy', trigger: { kind: 'manual' }, blocks: [{ kind: 'step', id: 'work', run: { kind: 'command', command: 'true' } }] }
 
 const cfg = tmp('cfg')
@@ -74,7 +74,7 @@ test('the example project is one call away', async () => {
   const r = await call('POST', '/api/projects/example')
   assert.equal(r.status, 200)
   assert.equal(r.json().name, 'example')
-  assert.ok(fs.existsSync(path.join(r.json().path, '.gw', 'routines')))
+  assert.ok(fs.existsSync(path.join(r.json().path, '.lattice', 'routines')))
 })
 
 test('routes for a missing project return 404 with the path', async () => {
@@ -91,7 +91,7 @@ test('routes for a missing project return 404 with the path', async () => {
 
 test('routines list and open, and a missing file is 404', async () => {
   const { dir, id } = project('r')
-  fs.writeFileSync(path.join(dir, '.gw/routines/tidy.json'), JSON.stringify(routine))
+  fs.writeFileSync(path.join(dir, '.lattice/routines/tidy.json'), JSON.stringify(routine))
   assert.deepEqual((await call('GET', `/api/projects/${id}/routines`)).json().map((r: { file: string }) => r.file), ['tidy.json'])
   assert.equal((await call('GET', `/api/projects/${id}/routines/tidy.json`)).json().routine.name, 'tidy')
   assert.equal((await call('GET', `/api/projects/${id}/routines/nope.json`)).status, 404)
@@ -117,7 +117,7 @@ test('ids that are not safe folder names are rejected', async () => {
 
 test('the log route serves the file byte for byte', async () => {
   const { dir, id } = project('log')
-  const run = createRun(path.join(dir, '.gw/runs'), routine)
+  const run = createRun(path.join(dir, '.lattice/runs'), routine)
   run.append({ type: 'iteration', loop: 'l', n: 1 })
   fs.appendFileSync(path.join(run.dir, 'log.jsonl'), '{"seq":1,') // a torn line stays as it is
   const res = await fetch(`${base}/api/projects/${id}/runs/${run.id}/log.jsonl`)
@@ -130,7 +130,7 @@ test('the log route serves the file byte for byte', async () => {
 
 test('answers append to the run\'s answers file', async () => {
   const { dir, id } = project('ans')
-  const run = createRun(path.join(dir, '.gw/runs'), routine)
+  const run = createRun(path.join(dir, '.lattice/runs'), routine)
   fs.writeFileSync(path.join(run.dir, 'questions.jsonl'), JSON.stringify({ id: 'q1', kind: 'approve', at: 'g', text: 'ok?' }) + '\n')
   const url = `/api/projects/${id}/runs/${run.id}`
   assert.equal((await call('GET', `${url}/questions`)).json().length, 1)
@@ -146,7 +146,7 @@ test('answers append to the run\'s answers file', async () => {
 
 test('attempts read through the API', async () => {
   const { dir, id } = project('att')
-  const run = createRun(path.join(dir, '.gw/runs'), routine)
+  const run = createRun(path.join(dir, '.lattice/runs'), routine)
   fs.writeFileSync(path.join(run.attemptDir('work', 1), 'result.json'), '{"status":"done","summary":"s"}')
   const res = await call('GET', `/api/projects/${id}/runs/${run.id}/attempts/work/1`)
   assert.equal(res.json().result.summary, 's')
@@ -155,8 +155,8 @@ test('attempts read through the API', async () => {
 
 test('start, stop and prompt go through the launcher', async () => {
   const { dir, id } = project('launch')
-  fs.writeFileSync(path.join(dir, '.gw/routines/tidy.json'), JSON.stringify(routine))
-  const run = createRun(path.join(dir, '.gw/runs'), routine)
+  fs.writeFileSync(path.join(dir, '.lattice/routines/tidy.json'), JSON.stringify(routine))
+  const run = createRun(path.join(dir, '.lattice/runs'), routine)
   calls.length = 0
   assert.deepEqual((await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json' })).json(), { run: 'r1' })
   await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', harness: 'agy' })

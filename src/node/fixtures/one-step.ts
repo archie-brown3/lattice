@@ -1,6 +1,6 @@
 import type { Routine } from '../../core/model.ts'
 
-// One agent step and no dollar cap, so its cost ceiling is unbounded and `gw run` asks first.
+// One agent step and no dollar cap, so its cost ceiling is unbounded and `graph run` asks first.
 const routine: Routine = {
   name: 'one-step',
   trigger: { kind: 'manual' },

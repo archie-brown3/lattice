@@ -27,16 +27,16 @@ function setup(opts: {
   beforeCreate?: (repo: string) => void
   calls?: Record<string, Routine>
 } = {}) {
-  const repo = mkdtempSync(path.join(tmpdir(), 'gw-exec-'))
-  const home = mkdtempSync(path.join(tmpdir(), 'gw-home-'))
-  mkdirSync(path.join(repo, '.gw/roles'), { recursive: true })
-  mkdirSync(path.join(repo, '.gw/skills/tdd'), { recursive: true })
-  mkdirSync(path.join(repo, '.gw/skills/review'), { recursive: true })
-  mkdirSync(path.join(repo, '.gw/hooks'), { recursive: true })
-  writeFileSync(path.join(repo, '.gw/skills/tdd/SKILL.md'), '# tdd\n')
-  writeFileSync(path.join(repo, '.gw/skills/review/SKILL.md'), '# review\n')
-  writeFileSync(path.join(repo, '.gw/hooks/lint.json'), JSON.stringify({ SessionStart: [{ hooks: [{ type: 'command', command: 'echo lint' }] }] }))
-  writeFileSync(path.join(repo, '.gw/roles/work.md'), '---\nname: work\nskills: [tdd, review]\nhooks: [lint]\n---\nROLE-RULES do the work well.\n')
+  const repo = mkdtempSync(path.join(tmpdir(), 'lattice-exec-'))
+  const home = mkdtempSync(path.join(tmpdir(), 'lattice-home-'))
+  mkdirSync(path.join(repo, '.lattice/roles'), { recursive: true })
+  mkdirSync(path.join(repo, '.lattice/skills/tdd'), { recursive: true })
+  mkdirSync(path.join(repo, '.lattice/skills/review'), { recursive: true })
+  mkdirSync(path.join(repo, '.lattice/hooks'), { recursive: true })
+  writeFileSync(path.join(repo, '.lattice/skills/tdd/SKILL.md'), '# tdd\n')
+  writeFileSync(path.join(repo, '.lattice/skills/review/SKILL.md'), '# review\n')
+  writeFileSync(path.join(repo, '.lattice/hooks/lint.json'), JSON.stringify({ SessionStart: [{ hooks: [{ type: 'command', command: 'echo lint' }] }] }))
+  writeFileSync(path.join(repo, '.lattice/roles/work.md'), '---\nname: work\nskills: [tdd, review]\nhooks: [lint]\n---\nROLE-RULES do the work well.\n')
   opts.beforeCreate?.(repo)
   const work: Step = {
     kind: 'step', id: 'work', out: opts.stepOut ?? ['done'],
@@ -47,7 +47,7 @@ function setup(opts: {
     blocks: [{ kind: 'loop', id: 'loop', until: iterations(2), limits: { iterations: 5 }, body: [work] }],
     ...opts.routine,
   }
-  const folder = createRun(path.join(repo, '.gw/runs'), routine)
+  const folder = createRun(path.join(repo, '.lattice/runs'), routine)
   const calls: Call[] = []
   const play = async (kind: Call['kind'], spec: SessionSpec, id?: string): Promise<SessionOutcome> => {
     const call: Call = { kind, id, spec }
@@ -60,7 +60,7 @@ function setup(opts: {
     }
     return {
       session: `S${calls.length}`, ended: 'success', usd: 0.5, turns: 2, hooks: [],
-      loaded: { model: 'claude-fake', tools: ['Read'], mcp_servers: [], skills: [], plugins: [{ name: 'gw-role-work', path: '/p' }], claude_code_version: '0', permissionMode: 'x' },
+      loaded: { model: 'claude-fake', tools: ['Read'], mcp_servers: [], skills: [], plugins: [{ name: 'lattice-role-work', path: '/p' }], claude_code_version: '0', permissionMode: 'x' },
       ...s.outcome,
     }
   }
@@ -260,7 +260,7 @@ test('a judge scores through a read-only structured session', async () => {
   assert.deepEqual(spec.tools, ['Read', 'Grep', 'Glob'])
   assert.equal(spec.budget?.usd, 0.2)
   assert.equal(spec.cwd, t.repo)
-  assert.ok(spec.readonly?.deny.includes('Read(./.gw/runs/**)'))
+  assert.ok(spec.readonly?.deny.includes('Read(./.lattice/runs/**)'))
   assert.ok(spec.jsonSchema)
   assert.equal(spec.settings, 'safe', 'a judge loads none of the personal setup: only what it inspects')
   assert.equal(spec.model, 'haiku', 'a judge with no model runs on Haiku, not the CLI default')
@@ -303,10 +303,10 @@ test('command, human and approval steps use the injected effects', async () => {
 
 // ── Phase 2 Task E: guardrails in the executor ────────────────────
 
-test('attempts read the role from the snapshot, not .gw/roles', async () => {
+test('attempts read the role from the snapshot, not .lattice/roles', async () => {
   const t = setup({
     script: (n) => {
-      if (n === 1) writeFileSync(path.join(t.repo, '.gw/roles/work.md'), 'MUTATED-MID-RUN\n')
+      if (n === 1) writeFileSync(path.join(t.repo, '.lattice/roles/work.md'), 'MUTATED-MID-RUN\n')
       return { result: ok({ done: true }) }
     },
   })
@@ -381,7 +381,7 @@ test('an unexpected plugin is recorded, not fatal', async () => {
     script: () => ({
       result: ok({ done: true }),
       outcome: {
-        loaded: { model: 'claude-fake', tools: ['Read'], mcp_servers: [{ name: 'rogue', status: 'connected' }], skills: [], plugins: [{ name: 'gw-role-work', path: '/p' }, { name: 'other', path: '/o' }], claude_code_version: '0', permissionMode: 'x' },
+        loaded: { model: 'claude-fake', tools: ['Read'], mcp_servers: [{ name: 'rogue', status: 'connected' }], skills: [], plugins: [{ name: 'lattice-role-work', path: '/p' }, { name: 'other', path: '/o' }], claude_code_version: '0', permissionMode: 'x' },
       },
     }),
   })
@@ -399,7 +399,7 @@ test('a files judge runs in the repo with transcripts denied', async () => {
   await t.exec.judge(asJudge(judge(['ok'], ['files'], ['work'])), {})
   const spec = t.calls[0].spec
   assert.equal(spec.cwd, t.repo)
-  assert.deepEqual(spec.readonly?.deny, ['Read(./.gw/runs/**)', 'Grep(./.gw/runs/**)', 'Glob(./.gw/runs/**)'])
+  assert.deepEqual(spec.readonly?.deny, ['Read(./.lattice/runs/**)', 'Grep(./.lattice/runs/**)', 'Glob(./.lattice/runs/**)'])
 })
 
 test('a transcript judge sees only copies of the transcripts it names', async () => {
@@ -427,7 +427,7 @@ test("citations outside the judge's scope are rejected", async () => {
           citations: [
             { source: 'file', path: '../outside.txt', quote: 'x' },
             { source: 'file', path: '/etc/hosts', quote: 'localhost' },
-            { source: 'file', path: '.gw/runs/secret.jsonl', quote: 'x' },
+            { source: 'file', path: '.lattice/runs/secret.jsonl', quote: 'x' },
             { source: 'transcript', path: 'work-1.jsonl', quote: 'x' },
           ],
         },
@@ -498,7 +498,7 @@ const callee = (): Routine => ({
   name: 'child', trigger: { kind: 'manual' }, inputs: ['topic'],
   blocks: [{ kind: 'step', id: 'work', in: ['topic'], out: ['line'], run: { kind: 'agent', role: 'work', prompt: 'write a line' } }],
 })
-const CALLEE = '.gw/routines/child.json'
+const CALLEE = '.lattice/routines/child.json'
 const callBlock: CallBlock = { kind: 'call', id: 'c', routine: CALLEE, with: { topic: 'pick.topic' } }
 
 test('a call runs the callee as a child run linked to its parent', async () => {
@@ -519,7 +519,7 @@ test('a call runs the callee as a child run linked to its parent', async () => {
 
 test('a child run reuses the parent role kits', async () => {
   const t = setup({ calls: { [CALLEE]: callee() }, script: () => ({ result: ok({ line: 'hi' }) }) })
-  writeFileSync(path.join(t.repo, '.gw/roles/work.md'), 'MUTATED-MID-RUN\n')
+  writeFileSync(path.join(t.repo, '.lattice/roles/work.md'), 'MUTATED-MID-RUN\n')
   const res = await t.exec.call!(callBlock, { inputs: { topic: 'x' }, started: () => {} })
   const text = readFileSync(path.join(path.dirname(t.folder.dir), res.run, 'work', '1', 'instructions.md'), 'utf8')
   assert.ok(text.includes('ROLE-RULES'))
@@ -531,7 +531,7 @@ test('calls are snapshotted and pinned, and callee roles are snapshotted too', a
   ;(other.blocks[0] as Step).run = { kind: 'agent', role: 'helper' }
   const t = setup({
     calls: { [CALLEE]: other },
-    beforeCreate: (repo) => writeFileSync(path.join(repo, '.gw/roles/helper.md'), '---\nname: helper\n---\nHELP\n'),
+    beforeCreate: (repo) => writeFileSync(path.join(repo, '.lattice/roles/helper.md'), '---\nname: helper\n---\nHELP\n'),
   })
   assert.deepEqual(JSON.parse(t.read('calls.json')), { [CALLEE]: other })
   assert.ok(existsSync(path.join(t.folder.dir, 'roles', 'helper')))
@@ -541,7 +541,7 @@ test('calls are snapshotted and pinned, and callee roles are snapshotted too', a
 
 test('a call to a routine that was not loaded fails with a named reason', async () => {
   const t = setup()
-  await assert.rejects(t.exec.call!(callBlock, { inputs: {}, started: () => {} }), /call c: routine \.gw\/routines\/child\.json was not loaded/)
+  await assert.rejects(t.exec.call!(callBlock, { inputs: {}, started: () => {} }), /call c: routine \.lattice\/routines\/child\.json was not loaded/)
 })
 
 test('referencedRoles reads judge roles on branch.on and best joins', () => {

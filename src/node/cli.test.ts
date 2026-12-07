@@ -4,36 +4,36 @@ import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { projectOf } from './gw.ts'
+import { projectOf } from './cli.ts'
 import { readLog } from './run-folder.ts'
 
 const here = (p: string) => new URL(p, import.meta.url).pathname
-const gw = here('./gw.ts')
+const cli = here('./cli.ts')
 const fakeAgent = here('./fixtures/fake-agent.mjs')
 const fixture = (name: string) => here(`./fixtures/${name}.ts`)
 
-/** A temp repo with the example role, and `gw` run inside it as a real process. */
+/** A temp repo with the example role, and `graph` run inside it as a real process. */
 function repo() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'gw-cli-'))
-  mkdirSync(path.join(dir, '.gw/roles'), { recursive: true })
-  copyFileSync(here('../../.gw/roles/example.md'), path.join(dir, '.gw/roles/example.md'))
-  const gwRun = (args: string[], over: { input?: string; env?: Record<string, string> } = {}) => {
-    const r = spawnSync('node', [gw, ...args], { cwd: dir, encoding: 'utf8', input: over.input ?? '', env: { ...process.env, FAKE_SCENARIO: 'success', ...over.env } })
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-cli-'))
+  mkdirSync(path.join(dir, '.lattice/roles'), { recursive: true })
+  copyFileSync(here('../../.lattice/roles/example.md'), path.join(dir, '.lattice/roles/example.md'))
+  const cliRun = (args: string[], over: { input?: string; env?: Record<string, string> } = {}) => {
+    const r = spawnSync('node', [cli, ...args], { cwd: dir, encoding: 'utf8', input: over.input ?? '', env: { ...process.env, FAKE_SCENARIO: 'success', ...over.env } })
     return { code: r.status, stdout: r.stdout, stderr: r.stderr }
   }
   const runDir = (stdout: string) => JSON.parse(stdout).dir as string
-  return { dir, gwRun, runDir }
+  return { dir, cliRun, runDir }
 }
 const withFake = ['--claude-bin', fakeAgent]
 
-test('gw run with the fake exits 0 and writes a run folder', () => {
+test('graph run with the fake exits 0 and writes a run folder', () => {
   const t = repo()
-  const r = t.gwRun(['run', fixture('one-step'), '--yes', '--json', ...withFake])
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', ...withFake])
   assert.equal(r.code, 0, r.stderr)
   const out = JSON.parse(r.stdout)
   assert.equal(out.state, 'done')
   assert.equal(out.ceiling.usd, null)
-  assert.ok(out.dir.startsWith(path.join(realpathSync(t.dir), '.gw/runs')))
+  assert.ok(out.dir.startsWith(path.join(realpathSync(t.dir), '.lattice/runs')))
   assert.ok(existsSync(path.join(out.dir, 'routine.json')))
   assert.ok(existsSync(path.join(out.dir, 'work/1/manifest.json')))
   const log = readLog(out.dir).map((l) => l.event)
@@ -44,7 +44,7 @@ test('gw run with the fake exits 0 and writes a run folder', () => {
 
 test('a loop that hits its limit exits 2 and logs it', () => {
   const t = repo()
-  const r = t.gwRun(['run', fixture('limit-loop'), '--json', ...withFake], { env: { FAKE_RESULT: JSON.stringify({ status: 'done', summary: 'no', outputs: { done: false } }) } })
+  const r = t.cliRun(['run', fixture('limit-loop'), '--json', ...withFake], { env: { FAKE_RESULT: JSON.stringify({ status: 'done', summary: 'no', outputs: { done: false } }) } })
   assert.equal(r.code, 2, r.stderr)
   assert.equal(JSON.parse(r.stdout).state, 'limit')
   const log = readLog(t.runDir(r.stdout)).map((l) => l.event)
@@ -56,23 +56,23 @@ test('a loop that hits its limit exits 2 and logs it', () => {
 
 test('the cost prompt shows before a run over the threshold, and declining exits 1 with no run', () => {
   const t = repo()
-  const r = t.gwRun(['run', fixture('one-step'), ...withFake], { input: 'n\n' })
+  const r = t.cliRun(['run', fixture('one-step'), ...withFake], { input: 'n\n' })
   assert.equal(r.code, 1)
   assert.match(r.stderr, /cost ceiling/i)
   assert.match(r.stderr, /unbounded/)
-  assert.ok(!existsSync(path.join(t.dir, '.gw/runs')))
+  assert.ok(!existsSync(path.join(t.dir, '.lattice/runs')))
   // Answering y runs it.
-  assert.equal(t.gwRun(['run', fixture('one-step'), ...withFake], { input: 'y\n' }).code, 0)
+  assert.equal(t.cliRun(['run', fixture('one-step'), ...withFake], { input: 'y\n' }).code, 0)
   // A closed stdin is a no.
-  assert.equal(t.gwRun(['run', fixture('one-step'), ...withFake]).code, 1)
+  assert.equal(t.cliRun(['run', fixture('one-step'), ...withFake]).code, 1)
 })
 
 test('a bounded run under the threshold does not ask', () => {
   const t = repo()
-  const r = t.gwRun(['run', fixture('limit-loop'), ...withFake])
+  const r = t.cliRun(['run', fixture('limit-loop'), ...withFake])
   assert.doesNotMatch(r.stderr, /cost ceiling/i)
   assert.match(r.stdout, /http:\/\/localhost:5173\/\?run=/)
-  assert.match(r.stdout, /\.gw\/runs\//)
+  assert.match(r.stdout, /\.lattice\/runs\//)
 })
 
 const bad = (t: ReturnType<typeof repo>) => {
@@ -84,29 +84,29 @@ const bad = (t: ReturnType<typeof repo>) => {
 test('a validation error exits 1 for validate and run, and run creates nothing', () => {
   const t = repo()
   const file = bad(t)
-  const v = t.gwRun(['validate', file])
+  const v = t.cliRun(['validate', file])
   assert.equal(v.code, 1)
   assert.match(v.stdout, /loop-limit/)
-  const r = t.gwRun(['run', file, '--yes', ...withFake])
+  const r = t.cliRun(['run', file, '--yes', ...withFake])
   assert.equal(r.code, 1)
-  assert.ok(!existsSync(path.join(t.dir, '.gw/runs')))
-  assert.equal(t.gwRun(['validate', fixture('limit-loop')]).code, 0)
+  assert.ok(!existsSync(path.join(t.dir, '.lattice/runs')))
+  assert.equal(t.cliRun(['validate', fixture('limit-loop')]).code, 0)
 })
 
 test('validate --json prints the issues as JSON', () => {
   const t = repo()
-  const r = t.gwRun(['validate', bad(t), '--json'])
+  const r = t.cliRun(['validate', bad(t), '--json'])
   assert.equal(r.code, 1)
   const out = JSON.parse(r.stdout)
   assert.equal(out.ok, false)
   assert.equal(out.issues[0].rule, 'loop-limit')
-  assert.equal(JSON.parse(t.gwRun(['validate', fixture('limit-loop'), '--json']).stdout).ok, true)
+  assert.equal(JSON.parse(t.cliRun(['validate', fixture('limit-loop'), '--json']).stdout).ok, true)
 })
 
 test('bad usage and an unloadable routine exit 1 without a stack trace', () => {
   const t = repo()
   for (const args of [[], ['frobnicate'], ['run'], ['validate', '/no/such/file.ts'], ['run', fixture('one-step'), '--nope']]) {
-    const r = t.gwRun(args)
+    const r = t.cliRun(args)
     assert.equal(r.code, 1, args.join(' '))
     assert.doesNotMatch(r.stderr, /\n\s+at /)
   }
@@ -116,7 +116,7 @@ test('a human step asks through stdin', () => {
   const t = repo()
   const file = path.join(t.dir, 'human.ts')
   writeFileSync(file, `export default { name: 'h', trigger: { kind: 'manual' }, blocks: [{ kind: 'step', id: 'ask', run: { kind: 'human', who: '@a', ask: 'ship it?' }, out: ['approved'] }] }\n`)
-  const r = t.gwRun(['run', file, '--json'], { input: 'y\n' })
+  const r = t.cliRun(['run', file, '--json'], { input: 'y\n' })
   assert.equal(r.code, 0, r.stderr)
   assert.match(r.stderr, /ship it\?/)
   assert.equal(JSON.parse(r.stdout).state, 'done')
@@ -127,7 +127,7 @@ test('a human step asks through stdin', () => {
 test('an unanswered escalation ends the run paused with exit 4', () => {
   const t = repo()
   const esc = JSON.stringify({ status: 'escalate', summary: 'need answer', escalate: { reason: 'which db?' } })
-  const r = t.gwRun(['run', fixture('guardrails-escalate'), '--json', ...withFake], { env: { FAKE_RESULT: esc } })
+  const r = t.cliRun(['run', fixture('guardrails-escalate'), '--json', ...withFake], { env: { FAKE_RESULT: esc } })
   assert.equal(r.code, 4, r.stderr)
   const out = JSON.parse(r.stdout)
   assert.equal(out.state, 'paused')
@@ -139,7 +139,7 @@ test('an unanswered escalation ends the run paused with exit 4', () => {
 test('answering y with a note continues and logs the answer', () => {
   const t = repo()
   const esc = JSON.stringify({ status: 'escalate', summary: 'need answer', escalate: { reason: 'which db?' } })
-  const r = t.gwRun(['run', fixture('guardrails-escalate'), '--json', ...withFake], { input: 'y use sqlite\n', env: { FAKE_RESULT: esc } })
+  const r = t.cliRun(['run', fixture('guardrails-escalate'), '--json', ...withFake], { input: 'y use sqlite\n', env: { FAKE_RESULT: esc } })
   assert.equal(r.code, 0, r.stderr)
   const log = readLog(t.runDir(r.stdout)).map((l) => l.event)
   const ans = log.find((e) => e.type === 'answer')
@@ -152,29 +152,29 @@ test('a pinned change with answer n stops the run', () => {
   mkdirSync(path.join(t.dir, 'pinned'), { recursive: true })
   const pinnedFile = path.join(t.dir, 'pinned/check.txt')
   writeFileSync(pinnedFile, 'original\n')
-  const r = t.gwRun(['run', fixture('guardrails-pin'), '--json', ...withFake], { input: 'n\n', env: { FAKE_TOUCH: pinnedFile } })
+  const r = t.cliRun(['run', fixture('guardrails-pin'), '--json', ...withFake], { input: 'n\n', env: { FAKE_TOUCH: pinnedFile } })
   assert.equal(r.code, 1, r.stderr)
   const log = readLog(t.runDir(r.stdout)).map((l) => l.event)
   assert.ok(log.some((e) => e.type === 'pin-changed'))
   assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'failed' })
 })
 
-test('gw validate reports a missing role skill', () => {
+test('graph validate reports a missing role skill', () => {
   const t = repo()
-  writeFileSync(path.join(t.dir, '.gw/roles/broken.md'), '---\nskills: [nope]\n---\nRules.\n')
+  writeFileSync(path.join(t.dir, '.lattice/roles/broken.md'), '---\nskills: [nope]\n---\nRules.\n')
   const file = path.join(t.dir, 'broken.json')
   writeFileSync(file, JSON.stringify({
     name: 'broken', trigger: { kind: 'manual' },
     blocks: [{ kind: 'step', id: 's', run: { kind: 'agent', role: 'broken', budget: { usd: 0.1 } } }],
   }))
-  const r = t.gwRun(['validate', file, '--json'])
+  const r = t.cliRun(['validate', file, '--json'])
   assert.equal(r.code, 1)
   const out = JSON.parse(r.stdout)
   assert.equal(out.ok, false)
   assert.ok(out.issues.some((i: { rule: string }) => i.rule === 'role-missing'))
 })
 
-test('gw run supports plain JSON routines and --harness agy', () => {
+test('graph run supports plain JSON routines and --harness agy', () => {
   const t = repo()
   const fakeAgyAgent = here('./fixtures/fake-agy-agent.mjs')
   const file = path.join(t.dir, 'plain.json')
@@ -182,7 +182,7 @@ test('gw run supports plain JSON routines and --harness agy', () => {
     name: 'plain', trigger: { kind: 'manual' },
     blocks: [{ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'example', prompt: 'hi', budget: { usd: 0.1 } } }],
   }))
-  const r = t.gwRun(['run', file, '--json', '--harness', 'agy', '--agy-bin', fakeAgyAgent])
+  const r = t.cliRun(['run', file, '--json', '--harness', 'agy', '--agy-bin', fakeAgyAgent])
   assert.equal(r.code, 0, r.stderr)
   const out = JSON.parse(r.stdout)
   assert.equal(out.state, 'done')
@@ -197,9 +197,9 @@ async function until<T>(fn: () => T | undefined | false, ms = 15_000): Promise<T
   throw new Error('timed out waiting')
 }
 
-/** `gw run --inbox` as a live process the test can talk to through the run folder. `detached` makes it a process group leader, as the app's launcher does. */
+/** `graph run --inbox` as a live process the test can talk to through the run folder. `detached` makes it a process group leader, as the app's launcher does. */
 function inboxRun(t: ReturnType<typeof repo>, file: string, env: Record<string, string> = {}, detached = false) {
-  const child = spawn('node', [gw, 'run', file, '--yes', '--json', '--inbox', ...withFake], {
+  const child = spawn('node', [cli, 'run', file, '--yes', '--json', '--inbox', ...withFake], {
     cwd: t.dir, detached, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FAKE_SCENARIO: 'success', ...env },
   })
   let out = ''
@@ -314,7 +314,7 @@ test('SIGTERM logs a stop and ends failed', async () => {
 
 test('without --inbox nothing changes', () => {
   const t = repo()
-  const r = t.gwRun(['run', fixture('limit-loop'), '--json', ...withFake])
+  const r = t.cliRun(['run', fixture('limit-loop'), '--json', ...withFake])
   assert.equal(r.stdout.trim().split('\n').length, 1)
   const dir = t.runDir(r.stdout)
   assert.ok(!existsSync(path.join(dir, 'pid')) && !existsSync(path.join(dir, 'questions.jsonl')))
@@ -324,7 +324,7 @@ test('without --inbox nothing changes', () => {
 
 test('an agent can build a runnable loop with new, add and set', () => {
   const t = repo()
-  const file = '.gw/routines/r.json'
+  const file = '.lattice/routines/r.json'
   const loop = JSON.stringify({
     kind: 'loop', id: 'loop', body: [],
     until: { kind: 'check', ref: 'work.done', op: '==', value: true },
@@ -332,31 +332,31 @@ test('an agent can build a runnable loop with new, add and set', () => {
   })
   const step = JSON.stringify({ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'example' } })
 
-  const c1 = t.gwRun(['new', file, '--json'])
+  const c1 = t.cliRun(['new', file, '--json'])
   assert.equal(c1.code, 0, c1.stderr)
   assert.equal(JSON.parse(c1.stdout).written, true)
 
   // Empty loop checks work.done before `work` exists: refused without --force, written with --force.
-  const refused = t.gwRun(['add', file, loop, '--json'])
+  const refused = t.cliRun(['add', file, loop, '--json'])
   assert.equal(refused.code, 1)
   assert.equal(JSON.parse(refused.stdout).written, false)
 
-  const c2 = t.gwRun(['add', file, loop, '--force', '--json'])
+  const c2 = t.cliRun(['add', file, loop, '--force', '--json'])
   assert.equal(c2.code, 0, c2.stderr)
   assert.equal(JSON.parse(c2.stdout).written, true)
 
-  const c3 = t.gwRun(['add', file, step, '--in', 'loop', '--json'])
+  const c3 = t.cliRun(['add', file, step, '--in', 'loop', '--json'])
   assert.equal(c3.code, 0, c3.stderr)
   assert.equal(JSON.parse(c3.stdout).written, true)
   assert.equal(JSON.parse(c3.stdout).ok, true)
 
-  const c4 = t.gwRun(['set', file, 'work', 'run.budget.usd', '0.1', '--json'])
+  const c4 = t.cliRun(['set', file, 'work', 'run.budget.usd', '0.1', '--json'])
   assert.equal(c4.code, 0, c4.stderr)
   assert.equal(JSON.parse(c4.stdout).written, true)
 
-  assert.equal(t.gwRun(['validate', file]).code, 0)
+  assert.equal(t.cliRun(['validate', file]).code, 0)
 
-  const r = t.gwRun(['run', file, '--json', ...withFake], {
+  const r = t.cliRun(['run', file, '--json', ...withFake], {
     env: { FAKE_RESULT: JSON.stringify({ status: 'done', summary: 'no', outputs: { done: false } }) },
   })
   assert.equal(r.code, 2, r.stderr)
@@ -365,24 +365,24 @@ test('an agent can build a runnable loop with new, add and set', () => {
 
 test('show lists every block id and says the file is editable', () => {
   const t = repo()
-  const file = '.gw/routines/r.json'
-  t.gwRun(['new', file])
-  t.gwRun(['add', file, JSON.stringify({
+  const file = '.lattice/routines/r.json'
+  t.cliRun(['new', file])
+  t.cliRun(['add', file, JSON.stringify({
     kind: 'loop', id: 'loop',
     body: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'example' } }],
     until: { kind: 'iterations', n: 2 }, limits: { iterations: 2 },
   })])
-  t.gwRun(['add', file, JSON.stringify({
+  t.cliRun(['add', file, JSON.stringify({
     kind: 'gate', id: 'review', title: 'Final approval', pass: { kind: 'approval', who: '@archie' },
   })])
 
-  const j = t.gwRun(['show', file, '--json'])
+  const j = t.cliRun(['show', file, '--json'])
   assert.equal(j.code, 0, j.stderr)
   const out = JSON.parse(j.stdout)
   assert.equal(out.editable, true)
   assert.equal(out.routine.blocks[0].body[0].id, 'work')
 
-  const txt = t.gwRun(['show', file])
+  const txt = t.cliRun(['show', file])
   assert.equal(txt.code, 0, txt.stderr)
   assert.match(txt.stdout, /^loop loop$/m)
   assert.match(txt.stdout, /^  step work$/m)
@@ -391,11 +391,11 @@ test('show lists every block id and says the file is editable', () => {
 
 test('a malformed block is refused and the file is unchanged', () => {
   const t = repo()
-  const file = path.join(t.dir, '.gw/routines/r.json')
-  assert.equal(t.gwRun(['new', file]).code, 0)
+  const file = path.join(t.dir, '.lattice/routines/r.json')
+  assert.equal(t.cliRun(['new', file]).code, 0)
   const before = readFileSync(file)
 
-  const r = t.gwRun(['add', file, '{"kind":"step","id":"x"}', '--json'])
+  const r = t.cliRun(['add', file, '{"kind":"step","id":"x"}', '--json'])
   assert.equal(r.code, 1)
   const out = JSON.parse(r.stdout)
   assert.equal(out.written, false)
@@ -406,19 +406,19 @@ test('a malformed block is refused and the file is unchanged', () => {
 
 test('edits refuse a .ts routine and show still reads it', () => {
   const t = repo()
-  mkdirSync(path.join(t.dir, '.gw/routines'), { recursive: true })
+  mkdirSync(path.join(t.dir, '.lattice/routines'), { recursive: true })
   symlinkSync(here('..'), path.join(t.dir, 'src'))
-  const file = path.join(t.dir, '.gw/routines/smoke.ts')
-  copyFileSync(here('../../.gw/routines/smoke.ts'), file)
+  const file = path.join(t.dir, '.lattice/routines/smoke.ts')
+  copyFileSync(here('../../.lattice/routines/smoke.ts'), file)
   const before = readFileSync(file)
 
-  const add = t.gwRun(['add', file, '{"kind":"step","id":"x","run":{"kind":"command","command":"true"}}'])
+  const add = t.cliRun(['add', file, '{"kind":"step","id":"x","run":{"kind":"command","command":"true"}}'])
   assert.equal(add.code, 1)
   assert.match(add.stdout, /not a \.json routine/)
-  assert.match(add.stdout, /gw new/)
+  assert.match(add.stdout, /graph new/)
   assert.deepEqual(readFileSync(file), before)
 
-  const show = t.gwRun(['show', file, '--json'])
+  const show = t.cliRun(['show', file, '--json'])
   assert.equal(show.code, 0, show.stderr)
   const out = JSON.parse(show.stdout)
   assert.equal(out.editable, false)
@@ -427,28 +427,28 @@ test('edits refuse a .ts routine and show still reads it', () => {
 
 test('a block read from stdin keeps quotes and newlines', () => {
   const t = repo()
-  const file = '.gw/routines/r.json'
-  t.gwRun(['new', file])
+  const file = '.lattice/routines/r.json'
+  t.cliRun(['new', file])
   const prompt = 'it\'s "x"\nnext'
   const block = JSON.stringify({ kind: 'step', id: 's', run: { kind: 'agent', role: 'example', prompt } })
 
-  const add = t.gwRun(['add', file, '-'], { input: block })
+  const add = t.cliRun(['add', file, '-'], { input: block })
   assert.equal(add.code, 0, add.stderr)
 
-  const show = t.gwRun(['show', file, '--json'])
+  const show = t.cliRun(['show', file, '--json'])
   assert.equal(show.code, 0, show.stderr)
   assert.deepEqual(JSON.parse(show.stdout).routine.blocks[0].run.prompt, prompt)
 })
 
 test('a routine in another project uses that project, not the cwd', () => {
-  const proj = mkdtempSync(path.join(tmpdir(), 'gw-proj-'))
-  mkdirSync(path.join(proj, '.gw/roles'), { recursive: true })
-  copyFileSync(here('../../.gw/roles/example.md'), path.join(proj, '.gw/roles/example.md'))
-  const otherCwd = mkdtempSync(path.join(tmpdir(), 'gw-other-cwd-'))
-  const file = path.join(proj, '.gw/routines/r.json')
+  const proj = mkdtempSync(path.join(tmpdir(), 'lattice-proj-'))
+  mkdirSync(path.join(proj, '.lattice/roles'), { recursive: true })
+  copyFileSync(here('../../.lattice/roles/example.md'), path.join(proj, '.lattice/roles/example.md'))
+  const otherCwd = mkdtempSync(path.join(tmpdir(), 'lattice-other-cwd-'))
+  const file = path.join(proj, '.lattice/routines/r.json')
 
   const runFromOther = (args: string[]) =>
-    spawnSync('node', [gw, ...args], { cwd: otherCwd, encoding: 'utf8', input: '', env: { ...process.env, FAKE_SCENARIO: 'success' } })
+    spawnSync('node', [cli, ...args], { cwd: otherCwd, encoding: 'utf8', input: '', env: { ...process.env, FAKE_SCENARIO: 'success' } })
 
   assert.equal(runFromOther(['new', file]).status, 0)
   const step = JSON.stringify({ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'example', budget: { usd: 0.1 } } })
@@ -460,66 +460,66 @@ test('a routine in another project uses that project, not the cwd', () => {
   const r = runFromOther(['run', file, '--json', ...withFake])
   assert.equal(r.status, 0, r.stderr)
   const out = JSON.parse(r.stdout)
-  assert.ok(out.dir.startsWith(path.join(proj, '.gw/runs')) || out.dir.startsWith(path.join(realpathSync(proj), '.gw/runs')))
+  assert.ok(out.dir.startsWith(path.join(proj, '.lattice/runs')) || out.dir.startsWith(path.join(realpathSync(proj), '.lattice/runs')))
   assert.ok(existsSync(path.join(out.dir, 'log.jsonl')))
-  assert.ok(!existsSync(path.join(otherCwd, '.gw/runs')))
+  assert.ok(!existsSync(path.join(otherCwd, '.lattice/runs')))
 })
 
-test('projectOf finds the folder above .gw, else the cwd', () => {
-  assert.equal(projectOf('/a/b/.gw/routines/x.json'), '/a/b')
+test('projectOf finds the folder above .lattice, else the cwd', () => {
+  assert.equal(projectOf('/a/b/.lattice/routines/x.json'), '/a/b')
   assert.equal(projectOf('src/node/fixtures/one-step.ts'), process.cwd())
 })
 
 test('wrap and rm through the CLI', () => {
   const t = repo()
-  const file = '.gw/routines/r.json'
-  t.gwRun(['new', file])
-  t.gwRun(['add', file, '{"kind":"step","id":"a","run":{"kind":"command","command":"true"}}'])
-  t.gwRun(['add', file, '{"kind":"step","id":"b","run":{"kind":"command","command":"true"}}'])
+  const file = '.lattice/routines/r.json'
+  t.cliRun(['new', file])
+  t.cliRun(['add', file, '{"kind":"step","id":"a","run":{"kind":"command","command":"true"}}'])
+  t.cliRun(['add', file, '{"kind":"step","id":"b","run":{"kind":"command","command":"true"}}'])
 
-  const w = t.gwRun(['wrap', file, 'a,b', '{"kind":"loop","id":"L","until":{"kind":"iterations","n":2},"limits":{"iterations":2}}'])
+  const w = t.cliRun(['wrap', file, 'a,b', '{"kind":"loop","id":"L","until":{"kind":"iterations","n":2},"limits":{"iterations":2}}'])
   assert.equal(w.code, 0, w.stderr)
 
-  const shown = t.gwRun(['show', file])
+  const shown = t.cliRun(['show', file])
   assert.equal(shown.code, 0)
   assert.match(shown.stdout, /^loop L\n  step a\n  step b/m)
 
-  const rm = t.gwRun(['rm', file, 'L'])
+  const rm = t.cliRun(['rm', file, 'L'])
   assert.equal(rm.code, 0, rm.stderr)
-  assert.deepEqual(JSON.parse(t.gwRun(['show', file, '--json']).stdout).routine.blocks, [])
+  assert.deepEqual(JSON.parse(t.cliRun(['show', file, '--json']).stdout).routine.blocks, [])
 })
 
 test('set takes plain words as a string and --unset deletes', () => {
   const t = repo()
-  const file = '.gw/routines/r.json'
-  t.gwRun(['new', file])
-  t.gwRun(['add', file, '{"kind":"step","id":"build","run":{"kind":"agent","role":"example"}}'])
+  const file = '.lattice/routines/r.json'
+  t.cliRun(['new', file])
+  t.cliRun(['add', file, '{"kind":"step","id":"build","run":{"kind":"agent","role":"example"}}'])
 
-  assert.equal(t.gwRun(['set', file, 'build', 'run.prompt', 'Fix', 'the', 'tests']).code, 0)
-  assert.equal(t.gwRun(['set', file, 'build', 'title', 'Build', 'step']).code, 0)
-  let shown = JSON.parse(t.gwRun(['show', file, '--json']).stdout)
+  assert.equal(t.cliRun(['set', file, 'build', 'run.prompt', 'Fix', 'the', 'tests']).code, 0)
+  assert.equal(t.cliRun(['set', file, 'build', 'title', 'Build', 'step']).code, 0)
+  let shown = JSON.parse(t.cliRun(['show', file, '--json']).stdout)
   assert.equal(shown.routine.blocks[0].run.prompt, 'Fix the tests')
   assert.equal(shown.routine.blocks[0].title, 'Build step')
 
-  assert.equal(t.gwRun(['set', file, 'build', 'title', '--unset']).code, 0)
-  shown = JSON.parse(t.gwRun(['show', file, '--json']).stdout)
+  assert.equal(t.cliRun(['set', file, 'build', 'title', '--unset']).code, 0)
+  shown = JSON.parse(t.cliRun(['show', file, '--json']).stdout)
   assert.equal('title' in shown.routine.blocks[0], false)
 
   // Giving both a value and --unset is an error.
-  assert.equal(t.gwRun(['set', file, 'build', 'title', 'nope', '--unset']).code, 1)
+  assert.equal(t.cliRun(['set', file, 'build', 'title', 'nope', '--unset']).code, 1)
 })
 
 // ── Phase 6 Task F: calls, branch cases, and Stop through the signal ──
 
 const root = path.resolve(here('../..'))
-/** `gw` from the worktree root, where the fixtures' call paths (src/node/fixtures/...) resolve. */
+/** `graph` from the worktree root, where the fixtures' call paths (src/node/fixtures/...) resolve. */
 const fromRoot = (args: string[]) => {
-  const r = spawnSync('node', [gw, ...args], { cwd: root, encoding: 'utf8', input: '' })
+  const r = spawnSync('node', [cli, ...args], { cwd: root, encoding: 'utf8', input: '' })
   return { code: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 const issuesOf = (stdout: string) => JSON.parse(stdout).issues as { level: string; rule: string; at: string; message: string }[]
 const jsonRoutine = (t: ReturnType<typeof repo>, name: string, r: object) => {
-  const file = path.join(t.dir, '.gw/routines', name)
+  const file = path.join(t.dir, '.lattice/routines', name)
   mkdirSync(path.dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify(r))
   return file
@@ -535,7 +535,7 @@ function callRepo() {
 }
 const topicAndLine = JSON.stringify({ status: 'done', summary: 'ok', outputs: { topic: 'cats', line: 'cats purr' } })
 
-test('gw validate reports a call cycle', () => {
+test('graph validate reports a call cycle', () => {
   const r = fromRoot(['validate', fixture('blocks-cycle-a'), '--json'])
   assert.equal(r.code, 1, r.stdout)
   const cycle = issuesOf(r.stdout).find((i) => i.rule === 'call-cycle')
@@ -543,10 +543,10 @@ test('gw validate reports a call cycle', () => {
   assert.match(cycle.message, /blocks-cycle-a\.ts → .*blocks-cycle-b\.ts → .*blocks-cycle-a\.ts/)
 })
 
-test('gw validate reports a missing callee', () => {
+test('graph validate reports a missing callee', () => {
   const t = repo()
-  const file = jsonRoutine(t, 'm.json', { name: 'm', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/ghost.json' }] })
-  const r = t.gwRun(['validate', file, '--json'])
+  const file = jsonRoutine(t, 'm.json', { name: 'm', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.lattice/routines/ghost.json' }] })
+  const r = t.cliRun(['validate', file, '--json'])
   assert.equal(r.code, 1)
   assert.ok(issuesOf(r.stdout).some((i) => i.rule === 'call-missing' && i.at === 'c'))
 })
@@ -554,13 +554,13 @@ test('gw validate reports a missing callee', () => {
 test('with keys must match the callee inputs', () => {
   const t = repo()
   jsonRoutine(t, 'kid.json', { name: 'kid', ...manual, inputs: ['topic'], blocks: [agentStep('s', { in: ['topic'] })] })
-  const file = jsonRoutine(t, 'p.json', { name: 'p', ...manual, blocks: [agentStep('pick', { out: ['x'] }), { kind: 'call', id: 'c', routine: '.gw/routines/kid.json', with: { wrong: 'pick.x' } }] })
-  const r = t.gwRun(['validate', file, '--json'])
+  const file = jsonRoutine(t, 'p.json', { name: 'p', ...manual, blocks: [agentStep('pick', { out: ['x'] }), { kind: 'call', id: 'c', routine: '.lattice/routines/kid.json', with: { wrong: 'pick.x' } }] })
+  const r = t.cliRun(['validate', file, '--json'])
   assert.equal(r.code, 1)
   assert.equal(issuesOf(r.stdout).filter((i) => i.rule === 'call-inputs').length, 2) // "wrong" is not taken; "topic" is not passed
 })
 
-test('gw validate --json reports the ceiling with callees', () => {
+test('graph validate --json reports the ceiling with callees', () => {
   const r = fromRoot(['validate', fixture('blocks-parent'), '--json'])
   assert.equal(r.code, 0, r.stdout + r.stderr)
   const out = JSON.parse(r.stdout)
@@ -570,18 +570,18 @@ test('gw validate --json reports the ceiling with callees', () => {
   assert.match(fromRoot(['validate', fixture('blocks-parent')]).stdout, /Cost ceiling: \$0\.3\d*\s*$/)
 })
 
-test('gw run refuses a call error before the cost prompt and creates nothing', () => {
+test('graph run refuses a call error before the cost prompt and creates nothing', () => {
   const t = repo()
-  const file = jsonRoutine(t, 'm.json', { name: 'm', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/ghost.json' }] })
-  const r = t.gwRun(['run', file, '--yes', ...withFake])
+  const file = jsonRoutine(t, 'm.json', { name: 'm', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.lattice/routines/ghost.json' }] })
+  const r = t.cliRun(['run', file, '--yes', ...withFake])
   assert.equal(r.code, 1)
   assert.match(r.stdout, /call-missing/)
-  assert.ok(!existsSync(path.join(t.dir, '.gw/runs')))
+  assert.ok(!existsSync(path.join(t.dir, '.lattice/runs')))
 })
 
-test('gw run runs a call as a linked child run', () => {
+test('graph run runs a call as a linked child run', () => {
   const t = callRepo()
-  const r = t.gwRun(['run', t.parent, '--yes', '--json', ...withFake], { env: { FAKE_RESULT: topicAndLine } })
+  const r = t.cliRun(['run', t.parent, '--yes', '--json', ...withFake], { env: { FAKE_RESULT: topicAndLine } })
   assert.equal(r.code, 0, r.stderr + r.stdout)
   const out = JSON.parse(r.stdout)
   assert.equal(out.state, 'done')
@@ -593,29 +593,29 @@ test('gw run runs a call as a linked child run', () => {
   assert.ok(existsSync(path.join(out.dir, 'calls.json')), 'the callee is part of the parent snapshot')
 })
 
-test('gw add --case puts a block in a branch case, and --case else in its else list', () => {
+test('graph add --case puts a block in a branch case, and --case else in its else list', () => {
   const t = repo()
-  const file = '.gw/routines/r.json'
-  t.gwRun(['new', file])
-  assert.equal(t.gwRun(['add', file, JSON.stringify({ kind: 'branch', id: 'b', on: { kind: 'check', ref: 'x.ok', op: '==', value: true }, cases: {} }), '--force']).code, 0) // an empty branch is invalid until it has a case
+  const file = '.lattice/routines/r.json'
+  t.cliRun(['new', file])
+  assert.equal(t.cliRun(['add', file, JSON.stringify({ kind: 'branch', id: 'b', on: { kind: 'check', ref: 'x.ok', op: '==', value: true }, cases: {} }), '--force']).code, 0) // an empty branch is invalid until it has a case
   const cmd = (id: string) => JSON.stringify({ kind: 'step', id, run: { kind: 'command', command: 'true' } })
-  const a = t.gwRun(['add', file, cmd('yes'), '--in', 'b', '--case', 'pass', '--force', '--json'])
+  const a = t.cliRun(['add', file, cmd('yes'), '--in', 'b', '--case', 'pass', '--force', '--json'])
   assert.equal(a.code, 0, a.stdout + a.stderr)
-  assert.equal(t.gwRun(['add', file, cmd('no'), '--in', 'b', '--case', 'else', '--force']).code, 0)
-  const b = JSON.parse(t.gwRun(['show', file, '--json']).stdout).routine.blocks[0]
+  assert.equal(t.cliRun(['add', file, cmd('no'), '--in', 'b', '--case', 'else', '--force']).code, 0)
+  const b = JSON.parse(t.cliRun(['show', file, '--json']).stdout).routine.blocks[0]
   assert.deepEqual(b.cases.pass.map((x: { id: string }) => x.id), ['yes'])
   assert.deepEqual(b.else.map((x: { id: string }) => x.id), ['no'])
-  assert.equal(t.gwRun(['add', file, cmd('z'), '--case', 'pass']).code, 1) // --case needs --in
+  assert.equal(t.cliRun(['add', file, cmd('z'), '--case', 'pass']).code, 1) // --case needs --in
 })
 
-test('gw show prints branch cases, else and map bodies', () => {
+test('graph show prints branch cases, else and map bodies', () => {
   const t = repo()
   const file = jsonRoutine(t, 's.json', { name: 's', ...manual, blocks: [
     agentStep('plan', { out: ['list', 'kind'] }),
     { kind: 'branch', id: 'b', on: 'plan.kind', cases: { fix: [{ kind: 'step', id: 'f', run: { kind: 'command', command: 'true' } }] }, else: [{ kind: 'step', id: 'e', run: { kind: 'command', command: 'true' } }] },
     { kind: 'map', id: 'm', over: 'plan.list', as: 'item', max: 2, body: [{ kind: 'step', id: 'w', run: { kind: 'command', command: 'true' } }] },
   ] })
-  const out = t.gwRun(['show', file]).stdout
+  const out = t.cliRun(['show', file]).stdout
   assert.match(out, /^branch b$\n^  \[case fix\]$\n^    step f$\n^  \[else\]$\n^    step e$/m)
   assert.match(out, /^map m$\n^  step w$/m)
 })
@@ -624,7 +624,7 @@ test('gw show prints branch cases, else and map bodies', () => {
 function sleepingChild() {
   const t = repo()
   jsonRoutine(t, 'kid.json', { name: 'kid', ...manual, blocks: [agentStep('nap')] })
-  const file = jsonRoutine(t, 'dad.json', { name: 'dad', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.gw/routines/kid.json' }] })
+  const file = jsonRoutine(t, 'dad.json', { name: 'dad', ...manual, blocks: [{ kind: 'call', id: 'c', routine: '.lattice/routines/kid.json' }] })
   const pidFile = path.join(t.dir, 'agent.pid')
   const r = inboxRun(t, file, { FAKE_SCENARIO: 'sleep', FAKE_PID: pidFile }, true)
   const childDir = async () => {
@@ -659,27 +659,27 @@ test('SIGTERM cancels the child run through the signal, then logs the parent sto
 })
 
 test('validate reports a loop with no until as an error, without crashing', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'gw-noexit-'))
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-noexit-'))
   const file = path.join(dir, 'r.json')
   writeFileSync(file, JSON.stringify({ name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', limits: { iterations: 2 }, body: [{ kind: 'step', id: 's', run: { kind: 'command', command: 'true' } }] }] }))
-  const r = spawnSync('node', [gw, 'validate', file, '--json'], { cwd: dir, encoding: 'utf8' })
+  const r = spawnSync('node', [cli, 'validate', file, '--json'], { cwd: dir, encoding: 'utf8' })
   assert.equal(r.status, 1, r.stderr)
   assert.ok(JSON.parse(r.stdout).issues.some((i: { rule: string }) => i.rule === 'loop-exit'))
 })
 
-test('gw new in a folder with no roles seeds the starter roles, never overwriting', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'gw-newroles-'))
-  const cfg = mkdtempSync(path.join(tmpdir(), 'gw-newroles-cfg-'))
-  const file = path.join(dir, '.gw', 'routines', 'r.json')
-  const r = spawnSync('node', [gw, 'new', file], { cwd: dir, encoding: 'utf8', env: { ...process.env, GW_CONFIG_DIR: cfg } })
+test('graph new in a folder with no roles seeds the starter roles, never overwriting', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-newroles-'))
+  const cfg = mkdtempSync(path.join(tmpdir(), 'lattice-newroles-cfg-'))
+  const file = path.join(dir, '.lattice', 'routines', 'r.json')
+  const r = spawnSync('node', [cli, 'new', file], { cwd: dir, encoding: 'utf8', env: { ...process.env, LATTICE_CONFIG_DIR: cfg } })
   assert.equal(r.status, 0, r.stderr)
-  for (const role of ['builder', 'writer', 'judge']) assert.ok(existsSync(path.join(dir, '.gw', 'roles', `${role}.md`)), role)
-  writeFileSync(path.join(dir, '.gw', 'roles', 'builder.md'), 'mine\n')
-  spawnSync('node', [gw, 'new', path.join(dir, '.gw', 'routines', 's.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, GW_CONFIG_DIR: cfg } })
-  assert.equal(readFileSync(path.join(dir, '.gw', 'roles', 'builder.md'), 'utf8'), 'mine\n')
+  for (const role of ['builder', 'writer', 'judge']) assert.ok(existsSync(path.join(dir, '.lattice', 'roles', `${role}.md`)), role)
+  writeFileSync(path.join(dir, '.lattice', 'roles', 'builder.md'), 'mine\n')
+  spawnSync('node', [cli, 'new', path.join(dir, '.lattice', 'routines', 's.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, LATTICE_CONFIG_DIR: cfg } })
+  assert.equal(readFileSync(path.join(dir, '.lattice', 'roles', 'builder.md'), 'utf8'), 'mine\n')
 })
 
-test('gw usage points at the lattice skill, and every routine the skill names validates', () => {
+test('graph usage points at the lattice skill, and every routine the skill names validates', () => {
   const root = here('../..')
   const skillFile = path.join(root, 'skills/lattice/SKILL.md')
   const patternsFile = path.join(root, 'skills/lattice/patterns.md')
@@ -688,17 +688,17 @@ test('gw usage points at the lattice skill, and every routine the skill names va
   assert.ok(existsSync(path.join(root, '.claude/skills/lattice/SKILL.md')), '.claude symlink resolves')
   assert.ok(existsSync(path.join(root, '.agents/skills/lattice/SKILL.md')), '.agents symlink resolves')
 
-  const usage = spawnSync('node', [gw], { cwd: root, encoding: 'utf8' })
+  const usage = spawnSync('node', [cli], { cwd: root, encoding: 'utf8' })
   assert.equal(usage.status, 1)
   assert.ok(usage.stderr.includes(skillFile), `usage must name ${skillFile}`)
 
   const text = readFileSync(skillFile, 'utf8') + '\n' + readFileSync(patternsFile, 'utf8')
-  const refs = [...new Set([...text.matchAll(/examples\/starter\/\.gw\/routines\/[a-z0-9-]+\.json/g)].map((m) => m[0]))]
+  const refs = [...new Set([...text.matchAll(/examples\/starter\/\.lattice\/routines\/[a-z0-9-]+\.json/g)].map((m) => m[0]))]
   assert.ok(refs.length >= 6, `expected starter routine refs in skill, found ${refs.length}`)
   for (const rel of refs) {
     const file = path.join(root, rel)
     assert.ok(existsSync(file), `${rel} exists`)
-    const r = spawnSync('node', [gw, 'validate', file, '--json'], { cwd: root, encoding: 'utf8' })
+    const r = spawnSync('node', [cli, 'validate', file, '--json'], { cwd: root, encoding: 'utf8' })
     assert.equal(r.status, 0, `${rel} failed validate: ${r.stdout} ${r.stderr}`)
     assert.equal(JSON.parse(r.stdout).ok, true, `${rel} ok`)
   }

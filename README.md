@@ -21,10 +21,10 @@ npm install
 npm run dev            # open http://localhost:5173
 ```
 
-1. Click **Add the example project**. It copies `examples/starter` into your gw config folder, so runs never touch this repo.
+1. Click **Add the example project**. It copies `examples/starter` into your lattice config folder, so runs never touch this repo.
 2. Open **fix-the-tests** and press **Start run**. A Haiku agent fixes `src/slugify.js` until `node --test` passes (the tests are pinned, so it can't edit the bar), then the run asks you to approve. About a cent.
 3. Click a block to open the Node Inspector: what it is, its settings, and each attempt's cost, manifest and `claude --resume` command.
-4. Build your own: describe a routine in the prompt bar at the bottom ("a loop that…"), or use the CLI (`npm run gw -- new|add|set|show`, see "Editing a routine"). Then add your own folder in the sidebar: any folder works, git optional.
+4. Build your own: describe a routine in the prompt bar at the bottom ("a loop that…"), or use the CLI (`npm run graph -- new|add|set|show`, see "Editing a routine"). Then add your own folder in the sidebar: any folder works, git optional.
 
 Real runs spend money: every routine shows its cost ceiling, and each step has its own budget.
 
@@ -36,10 +36,10 @@ Early prototype, December 2026. Nothing here is stable.
 | --- | --- |
 | Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate, parallel, branch, map and call, with the joins all, any, first and best by, pinning, escalation (pause default) and citation-checked judge verdicts. |
 | Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code and `agy` CLI hosts, the guardrailed executor, the project registry and the local HTTP API (`api.ts`). |
-| CLI (`gw`) | `gw validate` (including role/skill/hook checks) and `gw run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine editing on plain JSON: `new`, `show`, `add`, `wrap`, `set`, `rm` (see "Editing a routine"). `gw run --inbox` and `gw ui` serve the app. |
-| App (`src/shell`, `src/canvas.tsx`) | Working. Projects, routines and runs; Design and Runs views; start, stop, approve and answer escalations; the Node Inspector; a prompt bar that edits routines through `gw`. The canvas draws every block live. |
-| Routine files | Plain JSON (`.gw/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
-| Real agents | Proven on Haiku: loops that stop at their limit, pinned files that pause a run, escalations answered in the app, judges that must cite, and an agent building a routine through `gw` alone. |
+| CLI (`graph`) | `graph validate` (including role/skill/hook checks) and `graph run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine editing on plain JSON: `new`, `show`, `add`, `wrap`, `set`, `rm` (see "Editing a routine"). `graph run --inbox` and `graph ui` serve the app. |
+| App (`src/shell`, `src/canvas.tsx`) | Working. Projects, routines and runs; Design and Runs views; start, stop, approve and answer escalations; the Node Inspector; a prompt bar that edits routines through `graph`. The canvas draws every block live. |
+| Routine files | Plain JSON (`.lattice/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
+| Real agents | Proven on Haiku: loops that stop at their limit, pinned files that pause a run, escalations answered in the app, judges that must cite, and an agent building a routine through `graph` alone. |
 
 ### The model
 
@@ -54,7 +54,7 @@ A routine is a structured program, not a free-form graph. Seven block types nest
 - `call` runs another routine as a child run. The path is relative to the project folder, `with` maps the callee's `inputs` to refs, and the callee's cost ceiling is added to the caller's.
 - **Joins** settle a `parallel` or `map` once its candidates finish. `all` needs every candidate, `any` at least one, `first` takes the first to succeed and cancels the rest, and `best` ranks the candidates that pass a condition reading `candidate.<field>` by its score. Each candidate must end in a step with `out`.
 - **Writers.** `parallel-writers` warns when two writer steps can run at once, because they share one working tree and can collide: make all but one readonly, or set concurrency 1.
-- **Child runs.** A called routine runs in its own folder under `.gw/runs/` with its own log and a `parent.json`. The parent's call node links to it, and it opens as its own `?run=`. The runs list shows parents only. Stop on the parent cancels the child too.
+- **Child runs.** A called routine runs in its own folder under `.lattice/runs/` with its own log and a `parent.json`. The parent's call node links to it, and it opens as its own `?run=`. The runs list shows parents only. Stop on the parent cancels the child too.
 
 A loop's `until` is a condition object it is judged against, never the agent's own say-so:
 
@@ -73,7 +73,7 @@ The runner enforces the loop's contract:
 - **Limits.** A loop is capped by iterations, minutes and dollars. All spend counts toward the dollar limit: agent steps, judges and failed attempts.
 - **Feedback.** A failing exit's reason is handed to the next round as `<loop>.feedback`.
 - **Claimed versus verified.** An agent's work stays claimed until a test, a check or a person verifies it.
-- **Cost ceiling.** Before a run starts, `gw run` adds up every cap (each step's budget times the iterations that can reach it) and asks first if it is above $5 or unbounded.
+- **Cost ceiling.** Before a run starts, `graph run` adds up every cap (each step's budget times the iterations that can reach it) and asks first if it is above $5 or unbounded.
 
 ### Guardrails
 
@@ -94,11 +94,11 @@ npm run lint
 npm run build
 ```
 
-A routine is a plain `.json` file, or a TypeScript file whose default export is a `Routine` (see `.gw/routines/smoke.ts`). Every field is in the [Routine reference](#routine-reference). An agent step names a role, a markdown file in `.gw/roles/`.
+A routine is a plain `.json` file, or a TypeScript file whose default export is a `Routine` (see `.lattice/routines/smoke.ts`). Every field is in the [Routine reference](#routine-reference). An agent step names a role, a markdown file in `.lattice/roles/`.
 
 ```bash
-npm run gw -- validate <routine.json|routine.ts> [--json]
-npm run gw -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]
+npm run graph -- validate <routine.json|routine.ts> [--json]
+npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]
 ```
 
 - `validate` prints the validator's issues (including missing roles, skills, or hooks, and a `call`'s callees: `call-missing`, `call-cycle`, `call-inputs`, `call-invalid`) and exits 1 on any error. It ends with `Cost ceiling: …`, callees included. `--json` prints `{ ok, issues, ceiling }` as one object, for agents.
@@ -108,27 +108,27 @@ npm run gw -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harnes
 
 ## The app
 
-Run it with `npm run dev`, or `npm run build && npm run gw -- ui` (serves on 127.0.0.1:4317).
+Run it with `npm run dev`, or `npm run build && npm run graph -- ui` (serves on 127.0.0.1:4317).
 
 - **Projects.** Any folder works; git is optional. Add one in the sidebar by pasting its path (⌥⌘C in Finder copies it). A folder that has moved shows as "missing" with a Remove button, and Remove never touches the folder.
 - **Design** shows a routine's blocks on the canvas, with its validity and cost ceiling. Select a block to open the Node Inspector: a summary, the block's definition and issues, and an Engineering level with each attempt's cost, manifest, result and a copyable `claude --resume` command. **Start run** asks first when the ceiling is above $5 or unbounded.
 - **Runs** lists past and live runs, newest first. A live run's canvas follows its log, and **Stop** ends it. When a run asks a question (an approval or an escalation), a strip under the toolbar shows it. Approve or Reject, or Continue, Stop run or Pause run with an optional note. Answers are written to the run folder, so they survive a server restart.
-- **Prompt bar.** Describe a routine, or a change to the open one, in plain words. One Sonnet agent carries it out with the `gw` editing commands, at most 40 turns and $0.50 a prompt, with no conversation history.
-- **Legacy routes.** `?demo` plays the scripted demo, and `?run=<id>` opens the old single-run view of `/.gw/runs/<id>/`. The bare URL opens the app.
+- **Prompt bar.** Describe a routine, or a change to the open one, in plain words. One Sonnet agent carries it out with the `graph` editing commands, at most 40 turns and $0.50 a prompt, with no conversation history.
+- **Legacy routes.** `?demo` plays the scripted demo, and `?run=<id>` opens the old single-run view of `/.lattice/runs/<id>/`. The bare URL opens the app.
 
 ## Editing a routine
 
 ```bash
-npm run gw -- new <file.json> [--name <name>] [--json]
-npm run gw -- show <file> [--json]
-npm run gw -- add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]
-npm run gw -- wrap <file> <id,id,...> <block-json | -> [--force] [--json]
-npm run gw -- set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]
-npm run gw -- rm <file> <id> [--force] [--json]
+npm run graph -- new <file.json> [--name <name>] [--json]
+npm run graph -- show <file> [--json]
+npm run graph -- add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]
+npm run graph -- wrap <file> <id,id,...> <block-json | -> [--force] [--json]
+npm run graph -- set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]
+npm run graph -- rm <file> <id> [--force] [--json]
 ```
 
-- **The file.** An editable routine is a plain `.json` `Routine` under `<project>/.gw/routines/`. `.ts` routines run and show (`editable: false`) but edits refuse them; start a `.json` with `gw new`.
-- **The project** is the folder holding the `.gw/` the file sits under, wherever `gw` runs from, so roles and runs use that project. A file outside any `.gw/` uses the current directory.
+- **The file.** An editable routine is a plain `.json` `Routine` under `<project>/.lattice/routines/`. `.ts` routines run and show (`editable: false`) but edits refuse them; start a `.json` with `graph new`.
+- **The project** is the folder holding the `.lattice/` the file sits under, wherever `graph` runs from, so roles and runs use that project. A file outside any `.lattice/` uses the current directory.
 - **Branches and maps.** `--in <map>` adds to a map's body, `--in <branch> --case <name>` to one case of a branch, and `--case else` to its else list. `show` prints each case as `[case <name>]`, the else as `[else]`, and a map's body like a loop's.
 - **Blocks go in as JSON**; pass `-` to read from stdin when shell quoting would mangle a prompt. `set` values are JSON, or plain words taken as a string; `--unset` deletes the field. `@routine` addresses the routine itself.
 - **Refused unless forced.** An edit that would add a validator error is refused and the file stays unchanged; `--force` writes it anyway, except a `shape` error (a malformed block). `show` lists block ids and issues after every edit. Block shapes are in the [Routine reference](#routine-reference).
@@ -136,17 +136,17 @@ npm run gw -- rm <file> <id> [--force] [--json]
 A step that writes a file, checked by a command (runs on Haiku for about a cent; keep `turns` at 6 or more, or the agent runs out before it reports):
 
 ```bash
-npm run gw -- new .gw/routines/r.json
-npm run gw -- add .gw/routines/r.json '{"kind":"step","id":"work","out":["done"],"run":{"kind":"agent","role":"example","model":"haiku","budget":{"usd":0.1,"turns":6,"minutes":3},"prompt":"Create hello.txt containing the word hello. Report outputs { \"done\": true }."}}'
-npm run gw -- add .gw/routines/r.json '{"kind":"gate","id":"check","pass":{"kind":"tests","command":"grep -q hello hello.txt"},"onFail":"stop"}'
-npm run gw -- set .gw/routines/r.json work run.budget.usd 0.2
-npm run gw -- run .gw/routines/r.json
+npm run graph -- new .lattice/routines/r.json
+npm run graph -- add .lattice/routines/r.json '{"kind":"step","id":"work","out":["done"],"run":{"kind":"agent","role":"example","model":"haiku","budget":{"usd":0.1,"turns":6,"minutes":3},"prompt":"Create hello.txt containing the word hello. Report outputs { \"done\": true }."}}'
+npm run graph -- add .lattice/routines/r.json '{"kind":"gate","id":"check","pass":{"kind":"tests","command":"grep -q hello hello.txt"},"onFail":"stop"}'
+npm run graph -- set .lattice/routines/r.json work run.budget.usd 0.2
+npm run graph -- run .lattice/routines/r.json
 ```
 
-A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log is its checkpoint and the canvas's only source:
+A run lives in `.lattice/runs/<id>/` of the repo it ran in (git-ignored). The run log is its checkpoint and the canvas's only source:
 
 ```
-.gw/runs/<id>/
+.lattice/runs/<id>/
   routine.json        the routine as it ran
   log.jsonl           the run log: one writer, the runner; ends with an `end` line
   <step>/<n>/         one folder per attempt
@@ -160,11 +160,11 @@ A run lives in `.gw/runs/<id>/` of the repo it ran in (git-ignored). The run log
 
 ## Routine reference
 
-A routine is `{ "name", "trigger": { "kind": "manual" }, "blocks": [...] }`, which is what `gw new` writes. Optional on the routine: `"inputs": ["topic"]` (what a `call` passes in), `"escalation": { "to": { "person": "you" } }` (who agents ask) and `"global": { "instructions": "…" }`. Every block has an `id` and may have a `title`.
+A routine is `{ "name", "trigger": { "kind": "manual" }, "blocks": [...] }`, which is what `graph new` writes. Optional on the routine: `"inputs": ["topic"]` (what a `call` passes in), `"escalation": { "to": { "person": "you" } }` (who agents ask) and `"global": { "instructions": "…" }`. Every block has an `id` and may have a `title`.
 
 ### Blocks
 
-The examples below build one routine: each can be added with `gw add` in this order, and later ones read earlier ones by `"<id>.<field>"`. They use the roles `builder`, `writer` and `judge`.
+The examples below build one routine: each can be added with `graph add` in this order, and later ones read earlier ones by `"<id>.<field>"`. They use the roles `builder`, `writer` and `judge`.
 
 **Step, agent.** `out` names the fields it must report; `in` reads earlier outputs. Also: `effort`, `readonly` (reports only), `session` (`fresh` or `resume`), `settings`, `context`.
 
@@ -238,7 +238,7 @@ The examples below build one routine: each can be added with `gw add` in this or
 **Call.** Runs another routine, which must exist. The path is from the project folder; `with` maps its `inputs` to refs; its outputs are read as `report.<step>.<field>`.
 
 ```json
-{ "kind": "call", "id": "report", "routine": ".gw/routines/child.json", "with": { "topic": "plan.kind" } }
+{ "kind": "call", "id": "report", "routine": ".lattice/routines/child.json", "with": { "topic": "plan.kind" } }
 ```
 
 ### Conditions
@@ -261,7 +261,7 @@ Used by a loop's `until`, a gate's `pass`, a branch's `on` and a `best` join. An
 
 ### Roles
 
-`.gw/roles/<name>.md`: optional front matter, then the rules the agent is given. A project with no roles gets the starter ones (`builder`, `writer`, `judge`) when you add it in the app or start a routine in it with `gw new`; roles in your gw config folder's `roles/` are copied in too. Nothing already there is overwritten.
+`.lattice/roles/<name>.md`: optional front matter, then the rules the agent is given. A project with no roles gets the starter ones (`builder`, `writer`, `judge`) when you add it in the app or start a routine in it with `graph new`; roles in your lattice config folder's `roles/` are copied in too. Nothing already there is overwritten.
 
 ```markdown
 ---
@@ -271,13 +271,13 @@ hooks: [log-start]
 You are a careful builder. Do what the prompt asks and no more.
 ```
 
-Both lists are optional and written inline, as above. A skill is a folder in `.gw/skills/<name>/` or `~/.claude/skills/<name>/`; a hook is `.gw/hooks/<name>.json`, in Claude Code's hooks format. A step with `"settings": "inherit"` gets the role's rules but not its skills or hooks.
+Both lists are optional and written inline, as above. A skill is a folder in `.lattice/skills/<name>/` or `~/.claude/skills/<name>/`; a hook is `.lattice/hooks/<name>.json`, in Claude Code's hooks format. A step with `"settings": "inherit"` gets the role's rules but not its skills or hooks.
 
 ### Answering from the CLI
 
-A run asks on the terminal. An approval takes `y` or `n`. An escalation takes `y`, `continue`, `n` or `stop`, then an optional note (`y use notes.md`). Piped input works (`printf 'y\n' | npm run gw -- run <file>`); with stdin closed an approval counts as no and an escalation as unanswered, which pauses the run (exit 4).
+A run asks on the terminal. An approval takes `y` or `n`. An escalation takes `y`, `continue`, `n` or `stop`, then an optional note (`y use notes.md`). Piped input works (`printf 'y\n' | npm run graph -- run <file>`); with stdin closed an approval counts as no and an escalation as unanswered, which pauses the run (exit 4).
 
-For an agent or a script, `gw run <file> --yes --inbox` first prints `{"started": <id>, "dir": <run folder>}`, then writes each question to `<dir>/questions.jsonl` and waits for a line with the same `id` in `<dir>/answers.jsonl`:
+For an agent or a script, `graph run <file> --yes --inbox` first prints `{"started": <id>, "dir": <run folder>}`, then writes each question to `<dir>/questions.jsonl` and waits for a line with the same `id` in `<dir>/answers.jsonl`:
 
 ```bash
 echo '{"id":"q1","kind":"approve","approved":true}' >> <dir>/answers.jsonl
@@ -288,7 +288,7 @@ echo '{"id":"q2","kind":"escalation","decision":"continue","note":"use notes.md"
 
 ### Cost ceiling
 
-`gw validate` prints the most a run can spend:
+`graph validate` prints the most a run can spend:
 
 - An agent step counts its `budget.usd`; without one the ceiling is unbounded. Command and human steps count nothing.
 - Each judge condition counts $0.25, a judge session's fixed cap.
@@ -299,7 +299,7 @@ echo '{"id":"q2","kind":"escalation","decision":"continue","note":"use notes.md"
 
 ```
 src/core/      pure: model, conditions, validator, runner, cost ceiling, factory template, examples, tests
-src/node/      the I/O shell: gw CLI, executor, Claude Code and agy hosts, run folder, projects, HTTP API, launcher
+src/node/      the I/O shell: graph CLI, executor, Claude Code and agy hosts, run folder, projects, HTTP API, launcher
 src/shell/     the app: sidebar, Design and Runs views, Node Inspector, questions, prompt bar
 src/canvas.tsx the canvas the app and the legacy routes share
 src/graph.ts   routine tree → canvas nodes and edges (edges are derived, never stored)
@@ -309,8 +309,8 @@ src/live.ts    the run log → canvas actions, for ?run=<id>
 src/nodes.tsx  step, loop, exit and join nodes
 examples/      the starter project the app offers on first run
 skills/        agent skills shipped with Lattice (start with skills/lattice/SKILL.md)
-.gw/roles/     roles: markdown instructions an agent step takes on
-.gw/routines/  routine files
+.lattice/roles/     roles: markdown instructions an agent step takes on
+.lattice/routines/  routine files
 ```
 
 ## Research and planning docs

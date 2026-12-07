@@ -11,13 +11,13 @@ import { validate, type Issue } from '../core/validate.ts'
 import type {
   AttemptDetail, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunStatus, RunSummary,
 } from '../api-types.ts'
-import { checkRoutine, roleIssues } from './gw.ts'
+import { checkRoutine, roleIssues } from './cli.ts'
 import { readLog } from './run-folder.ts'
 
-const JUDGE_USD = 0.25 // default, review: matches `gw`'s cap on one judge session
+const JUDGE_USD = 0.25 // default, review: matches `graph`'s cap on one judge session
 const SAFE_ID = /^[A-Za-z0-9][\w.-]*$/
 
-/** Ids and file names that reach the disk must be one safe path segment, so a URL can never climb out of `.gw/`. */
+/** Ids and file names that reach the disk must be one safe path segment, so a URL can never climb out of `.lattice/`. */
 export function safe(id: string): string {
   if (!SAFE_ID.test(id) || id.includes('..')) throw new Error(`"${id}" is not a safe name`)
   return id
@@ -28,7 +28,7 @@ export function safe(id: string): string {
 type Entry = { id: string; path: string; name: string }
 
 export function configDir(): string {
-  return process.env.GW_CONFIG_DIR || path.join(homedir(), '.config', 'gw')
+  return process.env.LATTICE_CONFIG_DIR || path.join(homedir(), '.config', 'lattice')
 }
 
 function readRegistry(dir: string): Entry[] {
@@ -60,7 +60,7 @@ export function projectPath(id: string, dir = configDir()): string | undefined {
 
 const STARTER = fileURLToPath(new URL('../../examples/starter', import.meta.url))
 
-/** Registers a folder and creates its `.gw/`. Shared roles in `<dir>/roles` copy in without overwriting the project's own;
+/** Registers a folder and creates its `.lattice/`. Shared roles in `<dir>/roles` copy in without overwriting the project's own;
  *  a folder that had no roles also gets the starter ones, so a routine can start in it. */
 export function addProject(folder: string, dir = configDir()): ProjectSummary {
   const full = path.resolve(folder)
@@ -74,7 +74,7 @@ export function addProject(folder: string, dir = configDir()): ProjectSummary {
   let id = slug
   for (let n = 2; projects.some((e) => e.id === id); n++) id = `${slug}-${n}`
 
-  for (const d of ['routines', 'roles', 'runs']) mkdirSync(path.join(full, '.gw', d), { recursive: true })
+  for (const d of ['routines', 'roles', 'runs']) mkdirSync(path.join(full, '.lattice', d), { recursive: true })
   seedRoles(full, dir)
 
   const entry = { id, path: full, name }
@@ -85,10 +85,10 @@ export function addProject(folder: string, dir = configDir()): ProjectSummary {
 /** Gives a project roles to start from (ADR 0002): the shared roles in the config folder, then, if it has none of its
  *  own, the starter roles. Nothing is overwritten, so a shared role wins over a starter of the same name. */
 export function seedRoles(project: string, dir = configDir()) {
-  const roles = path.join(project, '.gw', 'roles')
+  const roles = path.join(project, '.lattice', 'roles')
   mkdirSync(roles, { recursive: true })
   const bare = !readdirSync(roles).some((f) => f.endsWith('.md'))
-  for (const from of [path.join(dir, 'roles'), ...(bare ? [path.join(STARTER, '.gw', 'roles')] : [])]) {
+  for (const from of [path.join(dir, 'roles'), ...(bare ? [path.join(STARTER, '.lattice', 'roles')] : [])]) {
     if (existsSync(from)) cpSync(from, roles, { recursive: true, force: false })
   }
 }
@@ -97,7 +97,7 @@ export function seedRoles(project: string, dir = configDir()) {
  *  A copy, so running its routines never touches this repo. */
 export function addExample(dir = configDir()): ProjectSummary {
   const dest = path.join(dir, 'example')
-  if (!existsSync(dest)) cpSync(STARTER, dest, { recursive: true, filter: (src) => !src.includes(`${path.sep}.gw${path.sep}runs`) })
+  if (!existsSync(dest)) cpSync(STARTER, dest, { recursive: true, filter: (src) => !src.includes(`${path.sep}.lattice${path.sep}runs`) })
   return addProject(dest, dir)
 }
 
@@ -108,11 +108,11 @@ export function removeProject(id: string, dir = configDir()) {
 
 // ── routines ──────────────────────────────────────────────────────
 
-const routinesDir = (project: string) => path.join(project, '.gw', 'routines')
+const routinesDir = (project: string) => path.join(project, '.lattice', 'routines')
 const errorsOf = (issues: Issue[]) => issues.filter((i) => i.level === 'error').length
 const warningsOf = (issues: Issue[]) => issues.length - errorsOf(issues)
 
-/** What `gw validate` reports: the validator (shape pass included), then, when that holds, the roles the routine names. */
+/** What `graph validate` reports: the validator (shape pass included), then, when that holds, the roles the routine names. */
 function issuesOf(project: string, r: Routine): Issue[] {
   const issues = validate(r)
   return errorsOf(issues) > 0 ? issues : [...issues, ...roleIssues(project, r)]
@@ -163,8 +163,8 @@ export async function readRoutine(project: string, file: string): Promise<Routin
   if (!file.endsWith('.json') && !file.endsWith('.ts')) throw new Error(`"${file}" is not a routine file`)
   const editable = file.endsWith('.json')
   const loaded = editable ? parseJson(full) : await loadTs(full)
-  // The callees are loaded so a `call` shows its callee's issues and cost, as `gw validate` does.
-  const { issues, calls } = loaded.routine ? await checkRoutine(project, loaded.routine, path.join('.gw', 'routines', file)) : { issues: [], calls: {} }
+  // The callees are loaded so a `call` shows its callee's issues and cost, as `graph validate` does.
+  const { issues, calls } = loaded.routine ? await checkRoutine(project, loaded.routine, path.join('.lattice', 'routines', file)) : { issues: [], calls: {} }
   const detail = summarise(file, editable, loaded, issues)
   if (!loaded.routine) return { ...detail, issues }
   // A routine that fails its checks has no meaningful ceiling.
@@ -174,7 +174,7 @@ export async function readRoutine(project: string, file: string): Promise<Routin
 
 // ── runs ──────────────────────────────────────────────────────────
 
-const runDir = (project: string, run: string) => path.join(project, '.gw', 'runs', safe(run))
+const runDir = (project: string, run: string) => path.join(project, '.lattice', 'runs', safe(run))
 
 function jsonl<T>(file: string): T[] {
   if (!existsSync(file)) return []
@@ -229,7 +229,7 @@ function summariseRun(project: string, id: string): RunSummary {
 
 /** Newest first, without child runs: a parent's `call` node links to its own. Run ids start with their timestamp, so the id sorts by start. */
 export function listRuns(project: string): RunSummary[] {
-  const root = path.join(project, '.gw', 'runs')
+  const root = path.join(project, '.lattice', 'runs')
   if (!existsSync(root)) return []
   return readdirSync(root).filter((d) => SAFE_ID.test(d) && !existsSync(path.join(root, d, 'parent.json'))).sort().reverse().map((id) => summariseRun(project, id))
 }

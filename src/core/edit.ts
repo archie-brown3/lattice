@@ -55,7 +55,7 @@ function locate(r: Routine, id: string): { list: Block[]; index: number; owner?:
     }
   }
   const hit = search(r.blocks)
-  if (!hit) throw new Error(`no block "${id}"; run gw show <file> to list ids`)
+  if (!hit) throw new Error(`no block "${id}"; run graph show <file> to list ids`)
   return hit
 }
 
@@ -112,7 +112,7 @@ function wrap(r: Routine, ids: string[], into: Block): void {
   if (into.kind !== 'loop' && into.kind !== 'parallel') throw new Error('only a loop or a parallel can wrap blocks')
   if ('body' in (into as object) || 'branches' in (into as object)) throw new Error('leave out body and branches: wrap fills them with the blocks it wraps')
   const hits = [...new Set(ids)].map((id) => ({ id, ...locate(r, id) }))
-  if (hits.length === 0) throw new Error('name at least one block to wrap: gw wrap <file> <id,id,...> <block-json>')
+  if (hits.length === 0) throw new Error('name at least one block to wrap: graph wrap <file> <id,id,...> <block-json>')
   const { list } = hits[0]
   const apart = (a: string, b: string) => new Error(`"${a}" and "${b}" are not side by side in the same list; wrap only neighbours`)
   const other = hits.find((h) => h.list !== list)
@@ -134,7 +134,7 @@ const UNSAFE = ['__proto__', 'constructor', 'prototype']
 function set(r: Routine, target: string, path: string, value: unknown): void {
   const keys = path.split('.')
   if (keys.some((k) => k === '' || UNSAFE.includes(k))) throw new Error(`"${path}" is not a path; give dotted field names such as run.budget.usd`)
-  if ((target === ROUTINE ? ['blocks'] : STRUCTURE).includes(keys[0])) throw new Error(`"${path}" changes structure; use gw add, wrap or rm`)
+  if ((target === ROUTINE ? ['blocks'] : STRUCTURE).includes(keys[0])) throw new Error(`"${path}" changes structure; use graph add, wrap or rm`)
   const found = target === ROUTINE ? undefined : locate(r, target)
   let cur: Record<string, unknown> | unknown[] = found ? found.list[found.index] : r
   const next = (o: Record<string, unknown> | unknown[], key: string): unknown => {
