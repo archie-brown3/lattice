@@ -25,7 +25,7 @@ export function Sidebar(p: Props) {
   const inRuns = p.route.view === 'runs'
   return (
     <aside className="side">
-      <div className="side-top"><span className="brand"><span className="mark" aria-hidden="true" />Graph Wizard</span></div>
+      <div className="side-top"><span className="brand"><span className="mark" aria-hidden="true" />Lattice</span></div>
       <div className="side-scroll">
         <section>
           <h2>Projects</h2>
@@ -37,7 +37,7 @@ export function Sidebar(p: Props) {
                     <span className="row-name">{pr.name}</span>
                     {pr.missing && <span className="tag">missing</span>}
                   </button>
-                  <button className="row-act" onClick={() => p.onRemove(pr.id)} title="Remove from Graph Wizard. The folder stays." aria-label={`Remove ${pr.name}`}>Remove</button>
+                  <button className="row-act" onClick={() => p.onRemove(pr.id)} title="Remove from Lattice. The folder stays." aria-label={`Remove ${pr.name}`}>Remove</button>
                 </li>
               ))}
             </ul>

@@ -20,7 +20,7 @@ function Legacy({ routine, source }: { routine: Routine; source: Source }) {
   return (
     <div className="app">
       <header className="bar">
-        <span className="brand"><span className="mark" aria-hidden="true" />Graph Wizard</span>
+        <span className="brand"><span className="mark" aria-hidden="true" />Lattice</span>
         <span className="crumb">Routines <span>/</span> <b>{routine.name}</b>{source.runId && <> <span>/</span> {source.runId}</>}</span>
         <span className="status" data-state={state}><span className="dot" aria-hidden="true" />{text}</span>
         <span className="grow" />
@@ -52,7 +52,7 @@ function RunLoader({ runId }: { runId: string }) {
   return (
     <div className="app">
       <header className="bar">
-        <span className="brand"><span className="mark" aria-hidden="true" />Graph Wizard</span>
+        <span className="brand"><span className="mark" aria-hidden="true" />Lattice</span>
         <span className="status" data-state={found ? 'failed' : 'running'}><span className="dot" aria-hidden="true" />{found ? found.error : `Loading run ${runId}`}</span>
       </header>
     </div>
