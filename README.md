@@ -1,6 +1,6 @@
 <div align="center">
 
-# LATTICE
+
 
 <p align="center">
   <img src="docs/lattice-logo.png" width="360" height="189" alt="Lattice" />
