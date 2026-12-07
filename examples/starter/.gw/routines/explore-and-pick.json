@@ -1,0 +1,95 @@
+{
+  "name": "explore-and-pick",
+  "trigger": {
+    "kind": "manual"
+  },
+  "blocks": [
+    {
+      "kind": "parallel",
+      "id": "explore",
+      "title": "Draft two descriptions and pick the best",
+      "join": {
+        "best": {
+          "kind": "check",
+          "ref": "candidate.words",
+          "op": ">",
+          "value": 0,
+          "label": "most descriptive"
+        }
+      },
+      "branches": [
+        [
+          {
+            "kind": "step",
+            "id": "brief",
+            "title": "One-sentence draft",
+            "out": [
+              "draft",
+              "words"
+            ],
+            "run": {
+              "kind": "agent",
+              "role": "writer",
+              "model": "haiku",
+              "effort": "low",
+              "readonly": true,
+              "budget": {
+                "usd": 0.1,
+                "turns": 6,
+                "minutes": 3
+              },
+              "prompt": "Read src/slugify.js without editing any files. Write a one-sentence description of it and count its words. Report outputs { draft: \"<sentence>\", words: <number> }."
+            }
+          }
+        ],
+        [
+          {
+            "kind": "step",
+            "id": "detailed",
+            "title": "Two-sentence draft",
+            "out": [
+              "draft",
+              "words"
+            ],
+            "run": {
+              "kind": "agent",
+              "role": "writer",
+              "model": "haiku",
+              "effort": "low",
+              "readonly": true,
+              "budget": {
+                "usd": 0.1,
+                "turns": 6,
+                "minutes": 3
+              },
+              "prompt": "Read src/slugify.js without editing any files. Write a two-sentence description covering inputs and edge cases, and count its words. Report outputs { draft: \"<text>\", words: <number> }."
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "kind": "step",
+      "id": "save",
+      "title": "Save winning description",
+      "in": [
+        "explore.result"
+      ],
+      "out": [
+        "file"
+      ],
+      "run": {
+        "kind": "agent",
+        "role": "writer",
+        "model": "haiku",
+        "effort": "low",
+        "budget": {
+          "usd": 0.1,
+          "turns": 6,
+          "minutes": 3
+        },
+        "prompt": "Write the winning draft from explore.result into notes/description.md. Report outputs { file: \"notes/description.md\" }."
+      }
+    }
+  ]
+}

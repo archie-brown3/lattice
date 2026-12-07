@@ -1,0 +1,99 @@
+{
+  "name": "triage-and-route",
+  "trigger": {
+    "kind": "manual"
+  },
+  "blocks": [
+    {
+      "kind": "step",
+      "id": "triage",
+      "title": "Classify what needs attention",
+      "out": [
+        "kind",
+        "reason"
+      ],
+      "run": {
+        "kind": "agent",
+        "role": "builder",
+        "model": "haiku",
+        "effort": "low",
+        "readonly": true,
+        "budget": {
+          "usd": 0.1,
+          "turns": 6,
+          "minutes": 3
+        },
+        "prompt": "Inspect src/slugify.js and tests/ without editing any files. Decide whether the highest-priority need is \"bug\" (failing code or tests) or \"docs\" (missing or stale documentation). Report outputs { kind: \"bug\" | \"docs\", reason: \"<one sentence>\" }."
+      }
+    },
+    {
+      "kind": "branch",
+      "id": "route",
+      "title": "Handle by category",
+      "on": "triage.kind",
+      "cases": {
+        "bug": [
+          {
+            "kind": "step",
+            "id": "handle-bug",
+            "title": "Note bug fix plan",
+            "in": [
+              "triage.reason"
+            ],
+            "out": [
+              "file"
+            ],
+            "run": {
+              "kind": "agent",
+              "role": "builder",
+              "model": "haiku",
+              "effort": "low",
+              "budget": {
+                "usd": 0.1,
+                "turns": 6,
+                "minutes": 3
+              },
+              "prompt": "Write notes/bug-plan.md explaining how to fix the bug described in triage.reason. Report outputs { file: \"notes/bug-plan.md\" }."
+            }
+          }
+        ],
+        "docs": [
+          {
+            "kind": "step",
+            "id": "handle-docs",
+            "title": "Write docs note",
+            "in": [
+              "triage.reason"
+            ],
+            "out": [
+              "file"
+            ],
+            "run": {
+              "kind": "agent",
+              "role": "writer",
+              "model": "haiku",
+              "effort": "low",
+              "budget": {
+                "usd": 0.1,
+                "turns": 6,
+                "minutes": 3
+              },
+              "prompt": "Write notes/docs-update.md addressing triage.reason. Report outputs { file: \"notes/docs-update.md\" }."
+            }
+          }
+        ]
+      },
+      "else": [
+        {
+          "kind": "step",
+          "id": "handle-other",
+          "title": "Log unknown category",
+          "run": {
+            "kind": "command",
+            "command": "echo 'triage returned an unexpected category'"
+          }
+        }
+      ]
+    }
+  ]
+}

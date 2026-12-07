@@ -678,3 +678,26 @@ test('gw new in a folder with no roles seeds the starter roles, never overwritin
   spawnSync('node', [gw, 'new', path.join(dir, '.gw', 'routines', 's.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, GW_CONFIG_DIR: cfg } })
   assert.equal(readFileSync(path.join(dir, '.gw', 'roles', 'builder.md'), 'utf8'), 'mine\n')
 })
+
+test('gw usage points at the lattice skill, and every routine the skill names validates', () => {
+  const root = here('../..')
+  const skillFile = path.join(root, '.agents/skills/lattice/SKILL.md')
+  const patternsFile = path.join(root, '.agents/skills/lattice/patterns.md')
+  assert.ok(existsSync(skillFile), 'SKILL.md exists')
+  assert.ok(existsSync(patternsFile), 'patterns.md exists')
+
+  const usage = spawnSync('node', [gw], { cwd: root, encoding: 'utf8' })
+  assert.equal(usage.status, 1)
+  assert.ok(usage.stderr.includes(skillFile), `usage must name ${skillFile}`)
+
+  const text = readFileSync(skillFile, 'utf8') + '\n' + readFileSync(patternsFile, 'utf8')
+  const refs = [...new Set([...text.matchAll(/examples\/starter\/\.gw\/routines\/[a-z0-9-]+\.json/g)].map((m) => m[0]))]
+  assert.ok(refs.length >= 6, `expected starter routine refs in skill, found ${refs.length}`)
+  for (const rel of refs) {
+    const file = path.join(root, rel)
+    assert.ok(existsSync(file), `${rel} exists`)
+    const r = spawnSync('node', [gw, 'validate', file, '--json'], { cwd: root, encoding: 'utf8' })
+    assert.equal(r.status, 0, `${rel} failed validate: ${r.stdout} ${r.stderr}`)
+    assert.equal(JSON.parse(r.stdout).ok, true, `${rel} ok`)
+  }
+})

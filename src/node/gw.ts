@@ -30,6 +30,7 @@ const STOP_GRACE_MS = 2000 // default, review: how long Stop waits for the runne
 const EXIT = { done: 0, limit: 2, waiting: 3, paused: 4, failed: 1 } as const
 const MODEL_FILE = fileURLToPath(new URL('../core/model.ts', import.meta.url))
 const README_FILE = fileURLToPath(new URL('../../README.md', import.meta.url))
+const SKILL_FILE = fileURLToPath(new URL('../../.agents/skills/lattice/SKILL.md', import.meta.url))
 const USAGE =
   'usage: gw validate <file> [--json]\n' +
   '       gw run <file> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]\n' +
@@ -40,7 +41,8 @@ const USAGE =
   '       gw wrap <file> <id,id,...> <block-json | -> [--force] [--json]\n' +
   '       gw set <file> <id | @routine> <path> [<value> | -] [--unset] [--force] [--json]\n' +
   '       gw rm <file> <id> [--force] [--json]\n' +
-  `Block and field shapes: ${README_FILE} (Routine reference), typed in ${MODEL_FILE}\n`
+  `Block and field shapes: ${README_FILE} (Routine reference), typed in ${MODEL_FILE}\n` +
+  `Designing loops (agent skill): ${SKILL_FILE}\n`
 
 const say = (s: string) => process.stdout.write(s + '\n')
 const warn = (s: string) => process.stderr.write(s + '\n')
