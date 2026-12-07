@@ -308,6 +308,7 @@ src/demo.ts    scripted world that drives the real runner for the canvas
 src/live.ts    the run log → canvas actions, for ?run=<id>
 src/nodes.tsx  step, loop, exit and join nodes
 examples/      the starter project the app offers on first run
+skills/        agent skills shipped with Lattice (start with skills/lattice/SKILL.md)
 .gw/roles/     roles: markdown instructions an agent step takes on
 .gw/routines/  routine files
 ```

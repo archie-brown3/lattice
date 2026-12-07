@@ -681,10 +681,12 @@ test('gw new in a folder with no roles seeds the starter roles, never overwritin
 
 test('gw usage points at the lattice skill, and every routine the skill names validates', () => {
   const root = here('../..')
-  const skillFile = path.join(root, '.agents/skills/lattice/SKILL.md')
-  const patternsFile = path.join(root, '.agents/skills/lattice/patterns.md')
+  const skillFile = path.join(root, 'skills/lattice/SKILL.md')
+  const patternsFile = path.join(root, 'skills/lattice/patterns.md')
   assert.ok(existsSync(skillFile), 'SKILL.md exists')
   assert.ok(existsSync(patternsFile), 'patterns.md exists')
+  assert.ok(existsSync(path.join(root, '.claude/skills/lattice/SKILL.md')), '.claude symlink resolves')
+  assert.ok(existsSync(path.join(root, '.agents/skills/lattice/SKILL.md')), '.agents symlink resolves')
 
   const usage = spawnSync('node', [gw], { cwd: root, encoding: 'utf8' })
   assert.equal(usage.status, 1)

@@ -4,12 +4,12 @@ Map spec wording to a validated starter routine in `examples/starter/.gw/routine
 
 | When the spec says… | Pattern | Starter routine |
 | --- | --- | --- |
-| "Keep fixing until tests pass, don't let it edit the tests, then ask me to approve" | **Loop until pinned tests + approval gate** | [fix-the-tests.json](../../../examples/starter/.gw/routines/fix-the-tests.json) |
-| "Write something once, then have a judge check the files" | **Step + judge gate** | [write-and-check.json](../../../examples/starter/.gw/routines/write-and-check.json) |
-| "Keep revising until a judge reading the files says it meets the bar, then ask me" | **Loop until judge + approval gate** | [judge-review.json](../../../examples/starter/.gw/routines/judge-review.json) |
-| "If you aren't sure, ask me instead of guessing, then apply my answer" | **Escalation + follow-up step** | [ask-when-unsure.json](../../../examples/starter/.gw/routines/ask-when-unsure.json) |
-| "Try two approaches in parallel and pick the best one" | **Parallel explore + best join** | [explore-and-pick.json](../../../examples/starter/.gw/routines/explore-and-pick.json) |
-| "Classify the task first, then take different paths for each kind" | **Triage step + value branch** | [triage-and-route.json](../../../examples/starter/.gw/routines/triage-and-route.json) |
+| "Keep fixing until tests pass, don't let it edit the tests, then ask me to approve" | **Loop until pinned tests + approval gate** | [fix-the-tests.json](../../examples/starter/.gw/routines/fix-the-tests.json) |
+| "Write something once, then have a judge check the files" | **Step + judge gate** | [write-and-check.json](../../examples/starter/.gw/routines/write-and-check.json) |
+| "Keep revising until a judge reading the files says it meets the bar, then ask me" | **Loop until judge + approval gate** | [judge-review.json](../../examples/starter/.gw/routines/judge-review.json) |
+| "If you aren't sure, ask me instead of guessing, then apply my answer" | **Escalation + follow-up step** | [ask-when-unsure.json](../../examples/starter/.gw/routines/ask-when-unsure.json) |
+| "Try two approaches in parallel and pick the best one" | **Parallel explore + best join** | [explore-and-pick.json](../../examples/starter/.gw/routines/explore-and-pick.json) |
+| "Classify the task first, then take different paths for each kind" | **Triage step + value branch** | [triage-and-route.json](../../examples/starter/.gw/routines/triage-and-route.json) |
 
 ## Pattern recipes (CLI commands)
 

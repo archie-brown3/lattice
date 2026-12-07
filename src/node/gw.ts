@@ -30,7 +30,7 @@ const STOP_GRACE_MS = 2000 // default, review: how long Stop waits for the runne
 const EXIT = { done: 0, limit: 2, waiting: 3, paused: 4, failed: 1 } as const
 const MODEL_FILE = fileURLToPath(new URL('../core/model.ts', import.meta.url))
 const README_FILE = fileURLToPath(new URL('../../README.md', import.meta.url))
-const SKILL_FILE = fileURLToPath(new URL('../../.agents/skills/lattice/SKILL.md', import.meta.url))
+const SKILL_FILE = fileURLToPath(new URL('../../skills/lattice/SKILL.md', import.meta.url))
 const USAGE =
   'usage: gw validate <file> [--json]\n' +
   '       gw run <file> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]\n' +

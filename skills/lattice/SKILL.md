@@ -7,7 +7,7 @@ description: Design, build, dry-run, run, and explain Lattice (Graph Wizard) rou
 
 Lattice is an outer harness: you compose **routines** (nested trees of seven blocks) in plain `.json` files, and the **runner** steers inner-harness sessions (Claude Code, `agy`) within guardrails.
 
-Use this skill and its companion [patterns.md](patterns.md) together with the repo's [README.md](../../../README.md) (`## Routine reference`) and [CONTEXT.md](../../../CONTEXT.md) (domain terms). You do not need to read `src/` to design, build, run, or explain routines.
+Use this skill and its companion [patterns.md](patterns.md) together with the repo's [README.md](../../README.md) (`## Routine reference`) and [CONTEXT.md](../../CONTEXT.md) (domain terms). You do not need to read `src/` to design, build, run, or explain routines.
 
 ## 1. Design workflow
 
