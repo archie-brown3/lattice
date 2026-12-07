@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, api, duration, firstOpenable, parseRoute, routeSearch, routineFile, runBase, startRules, stem } from './client.ts'
+import { ago, api, duration, firstOpenable, parseRoute, reconcileStart, routeSearch, routineFile, runBase, startRules, stem } from './client.ts'
 
 test('useRoute reads and writes the search params', () => {
   assert.deepEqual(parseRoute(''), { view: 'design' })
@@ -39,6 +39,33 @@ test('writes always send application/json, even without a body', async () => {
     assert.equal(f.sent[0]!.url, '/api/projects/p/runs/r/stop')
     assert.deepEqual(JSON.parse(f.sent[2]!.init.body as string), { file: 'a.json', harness: 'agy' })
   } finally { f.restore() }
+})
+
+test('api.harnesses fetches /api/harnesses and api.start sends model and effort when set', async () => {
+  const f = stubFetch({ body: [] })
+  try {
+    await api.harnesses()
+    await api.start('p', 'a.json', { harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' })
+    await api.start('p', 'a.json', { harness: 'pi' })
+    assert.equal(f.sent[0]!.url, '/api/harnesses')
+    assert.deepEqual(JSON.parse(f.sent[1]!.init.body as string), { file: 'a.json', harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' })
+    assert.deepEqual(JSON.parse(f.sent[2]!.init.body as string), { file: 'a.json', harness: 'pi' })
+  } finally { f.restore() }
+})
+
+test('reconcileStart resets model on harness switch and drops unsupported effort', () => {
+  const harnesses = [
+    { id: 'claude' as const, label: 'Claude', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] as const, models: [{ id: 'sonnet', label: 'Sonnet' }] },
+    { id: 'pi' as const, label: 'pi', efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const, models: [{ id: 'openai/gpt-5.4', label: 'gpt-5.4', provider: 'openai' }] },
+  ]
+  assert.deepEqual(
+    reconcileStart({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'off' }, 'claude', harnesses as any),
+    { harness: 'claude' },
+  )
+  assert.deepEqual(
+    reconcileStart({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' }, 'claude', harnesses as any),
+    { harness: 'claude', effort: 'high' },
+  )
 })
 
 test('a failed call throws the server\'s message', async () => {

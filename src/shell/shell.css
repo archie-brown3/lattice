@@ -63,6 +63,7 @@
 .note { font-size: 12px; color: var(--t2); }
 .note[data-bad] { color: var(--bad); max-width: 42ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 select.btn { padding-right: 8px; }
+select.btn.model-pick { max-width: 170px; }
 .btn.accent { background: var(--accent); border-color: var(--accent); color: #1b1c1e; font-weight: 500; }
 .btn.accent:hover:not(:disabled) { background: #ff7a45; }
 .btn.danger { color: var(--bad); border-color: var(--bad); background: none; }

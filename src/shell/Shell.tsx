@@ -1,5 +1,5 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { QuestionItem, RoutineDetail, RunSummary } from '../api-types.ts'
+import type { HarnessInfo, QuestionItem, RoutineDetail, RunSummary, StartOptions } from '../api-types.ts'
 import { Canvas } from '../canvas.tsx'
 import type { Place } from '../core/edit.ts'
 import { find } from '../core/walk.ts'
@@ -70,6 +70,9 @@ function Note({ children, mono, bad, bar }: { children: ReactNode; mono?: boolea
 
 export default function Shell() {
   const [route, go] = useRoute()
+  // What each harness offers, fetched once: the pickers fall back to a plain default until it arrives.
+  const [harnesses, setHarnesses] = useState<HarnessInfo[]>()
+  useEffect(() => { api.harnesses().then(setHarnesses).catch(() => {}) }, [])
   const projects = usePoll('projects', api.projects, SLOW_MS)
   const list = projects.data
   const picked = list?.find((p) => p.id === route.project) ?? (route.project ? undefined : list?.find((p) => !p.missing))
@@ -100,7 +103,7 @@ export default function Shell() {
       if (!route.run) return <Note bar>Pick a run from the list.</Note>
       const base = runBase(picked.id, route.run)
       const summary = runs.data?.find((r) => r.id === route.run)
-      return <RunView key={base} project={picked.id} run={route.run} summary={summary} file={summary && routineFile(routines.data, summary.routine)}
+      return <RunView key={base} project={picked.id} run={route.run} summary={summary} file={summary && routineFile(routines.data, summary.routine)} harnesses={harnesses}
         selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onChanged={runs.reload} onDesign={(f) => nav({ routine: f })} onStarted={started} />
     }
     if (routines.data?.length === 0) return (
@@ -120,7 +123,7 @@ export default function Shell() {
       </>
     )
     if (!file) return <Note bar>{routines.error ?? 'Loading…'}</Note>
-    return <DesignView key={`${picked.id}/${file}`} file={file} bar={prompt(picked.id)} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onEdited={changed} onStarted={started} />
+    return <DesignView key={`${picked.id}/${file}`} file={file} bar={prompt(picked.id)} harnesses={harnesses} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onEdited={changed} onStarted={started} />
   })()
 
   return (
@@ -154,8 +157,8 @@ export default function Shell() {
   )
 }
 
-function DesignView({ file, bar, selected, onSelect, onStarted, onEdited }: {
-  file: string; bar: { project: string; done?: Done; setDone: (done?: Done) => void }
+function DesignView({ file, bar, harnesses, selected, onSelect, onStarted, onEdited }: {
+  file: string; bar: { project: string; done?: Done; setDone: (done?: Done) => void }; harnesses?: HarnessInfo[]
   selected?: string; onSelect: (id: string | null) => void; onStarted: (run: string) => void; onEdited: (file?: string) => void
 }) {
   const { project } = bar
@@ -198,10 +201,11 @@ function DesignView({ file, bar, selected, onSelect, onStarted, onEdited }: {
       <DesignBar
         name={d?.routine?.name ?? d?.name ?? file}
         detail={d}
+        harnesses={harnesses}
         canUndo={editor.canUndo}
         onUndo={() => void editor.undo()}
         note={!selected ? editor.error : undefined}
-        onStart={async (harness) => onStarted((await api.start(project, file, harness)).run)}
+        onStart={async (o: StartOptions) => onStarted((await api.start(project, file, o)).run)}
       />
       {!d ? <Note mono={!!detail.error} bad={!!detail.error}>{detail.error ?? 'Loading…'}</Note>
         // The prompt bar's agent only runs graph, which refuses a file it cannot load, so the hint does not send anyone there.
@@ -236,8 +240,8 @@ function DesignView({ file, bar, selected, onSelect, onStarted, onEdited }: {
   )
 }
 
-function RunView({ project, run, summary, file, selected, onSelect, onChanged, onDesign, onStarted }: {
-  project: string; run: string; summary?: RunSummary; file?: string; selected?: string; onSelect: (id: string | null) => void
+function RunView({ project, run, summary, file, harnesses, selected, onSelect, onChanged, onDesign, onStarted }: {
+  project: string; run: string; summary?: RunSummary; file?: string; harnesses?: HarnessInfo[]; selected?: string; onSelect: (id: string | null) => void
   onChanged: () => void; onDesign: (file: string) => void; onStarted: (run: string) => void
 }) {
   const base = runBase(project, run)
@@ -266,7 +270,8 @@ function RunView({ project, run, summary, file, selected, onSelect, onChanged, o
   return (
     <>
       <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
-        again={file ? { detail: current.data, onOpen: () => onDesign(file), onStart: async (harness) => onStarted((await api.start(project, file, harness)).run) } : undefined}
+        harnesses={harnesses}
+        again={file ? { detail: current.data, onOpen: () => onDesign(file), onStart: async (o: StartOptions) => onStarted((await api.start(project, file, o)).run) } : undefined}
         onStop={open.kind === 'escalation' ? undefined : async () => {
           try { const r = await api.stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
         }} />

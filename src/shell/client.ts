@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // The shell's one door to the server: the HTTP contract in src/api-types.ts, and the URL as the app's state.
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import type { ApiError, AttemptDetail, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary } from '../api-types.ts'
+import type { ApiError, AttemptDetail, Harness, HarnessInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, StartOptions } from '../api-types.ts'
 import type { Routine } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { clock } from '../live.ts'
@@ -23,6 +23,7 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, b
 }
 
 export const api = {
+  harnesses: () => call<HarnessInfo[]>('GET', '/api/harnesses'),
   projects: () => call<ProjectSummary[]>('GET', '/api/projects'),
   addProject: (path: string) => call<ProjectSummary>('POST', '/api/projects', { path }),
   pickFolder: () => call<{ path?: string; cancelled?: boolean }>('POST', '/api/pick-folder'),
@@ -34,7 +35,14 @@ export const api = {
   saveRoutine: (p: string, file: string, body: { base: string; routine: Routine; undo?: boolean }) => call<RoutineDetail>('PUT', `${root(p)}/routines/${seg(file)}`, body),
   deleteRoutine: (p: string, file: string) => call<void>('DELETE', `${root(p)}/routines/${seg(file)}`),
   runs: (p: string) => call<RunSummary[]>('GET', `${root(p)}/runs`),
-  start: (p: string, file: string, harness: 'claude' | 'agy' = 'claude') => call<{ run: string }>('POST', `${root(p)}/runs`, { file, harness }),
+  start: (p: string, file: string, o: StartOptions | Harness = { harness: 'claude' }) => {
+    const opts = typeof o === 'string' ? { harness: o } : o
+    return call<{ run: string }>('POST', `${root(p)}/runs`, {
+      file, harness: opts.harness,
+      ...(opts.model ? { model: opts.model } : {}),
+      ...(opts.effort ? { effort: opts.effort } : {}),
+    })
+  },
   stop: (p: string, run: string) => call<{ stopped: boolean; reason?: string }>('POST', `${runBase(p, run)}stop`),
   questions: (p: string, run: string) => call<QuestionItem[]>('GET', `${runBase(p, run)}questions`),
   answer: (p: string, run: string, r: Reply) => call<void>('POST', `${runBase(p, run)}answers`, r),
@@ -82,6 +90,14 @@ export function useRoute(): [Route, (next: Partial<Route>) => void] {
     listeners.forEach((fn) => fn())
   }, [])
   return [route, set]
+}
+
+/** Switching harness clears the previous harness's model and drops any reasoning level the new harness does not support. */
+export function reconcileStart(prev: StartOptions, nextHarness: Harness, harnesses?: HarnessInfo[]): StartOptions {
+  if (prev.harness === nextHarness) return prev
+  const info = harnesses?.find((h) => h.id === nextHarness)
+  const keepEffort = prev.effort && (!info || info.efforts.includes(prev.effort)) ? prev.effort : undefined
+  return { harness: nextHarness, ...(keepEffort ? { effort: keepEffort } : {}) }
 }
 
 /** A routine's file name without its extension: what the prompt bar and `graph` call it. */
