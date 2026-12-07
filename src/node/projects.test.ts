@@ -321,3 +321,13 @@ test('an ended run asks nothing, even with a question left unanswered', () => {
   assert.equal(s.status, 'stopped')
   assert.equal(s.questions, 0)
 })
+
+test('a run stopped by answering stop to an escalation lists as stopped', () => {
+  const dir = folder('p')
+  const r = runIn(dir, [
+    { type: 'answer', at: 'ask', answer: { decision: 'stop', by: 'you' } },
+    { type: 'exit', at: 'ask', state: 'failed', reason: 'you stopped the run' },
+    { type: 'end', state: 'failed', usd: 0.01 },
+  ])
+  assert.equal(listRuns(dir).find((x) => x.id === r.id)!.status, 'stopped')
+})

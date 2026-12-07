@@ -201,8 +201,8 @@ function summariseRun(project: string, id: string): RunSummary {
   const events = log.map((l) => l.event)
   const end = events.findLast((e): e is Extract<RunEvent, { type: 'end' }> => e.type === 'end')
   const open = questions(project, id).length
-  // A Stop from the app ends the log `failed`, with its own exit reason; it reads as stopped, not as a failure.
-  const stoppedByApp = end?.state === 'failed' && events.some((e) => e.type === 'exit' && e.reason === 'stopped from the app')
+  // A Stop from the app (the toolbar, or answering stop to an escalation) ends the log `failed`; it reads as stopped, not as a failure.
+  const stoppedByApp = end?.state === 'failed' && events.some((e) => (e.type === 'exit' && e.reason === 'stopped from the app') || (e.type === 'answer' && e.answer?.decision === 'stop'))
   const status: RunStatus = stoppedByApp ? 'stopped' : end ? end.state : alive(dir) ? (open > 0 ? 'waiting-on-you' : 'running') : 'stopped'
   const routine = (() => {
     try { return (JSON.parse(readFileSync(path.join(dir, 'routine.json'), 'utf8')) as Routine).name } catch { return id }

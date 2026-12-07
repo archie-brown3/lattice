@@ -167,7 +167,7 @@ function RunView({ project, run, summary, file, selected, onSelect, onChanged, o
 
   const running = summary ? LIVE.has(summary.status) : !live.finished
   const source = { live, runId: run, waitingOn: running ? waitingOn : undefined }
-  const stopped = summary?.status === 'stopped' && !live.finished // its process died without ending the log
+  const stopped = summary?.status === 'stopped' // the server's word: a Stop from the app (either control), or a process that died without ending the log
   const status: { text: string; state: RunState } = stopped ? { text: 'Stopped', state: 'idle' } : runStatus(live, source, Math.max(0, ((summary?.ended ? Date.parse(summary.ended) : now) - (summary ? Date.parse(summary.started) : live.started)) / 1000))
   const name = summary?.routine ?? (found && 'routine' in found ? found.routine.name : run)
   // The routine as it is now, which is what Run again starts: not the run's snapshot.
