@@ -261,7 +261,7 @@ Used by a loop's `until`, a gate's `pass`, a branch's `on` and a `best` join. An
 
 ### Roles
 
-`.gw/roles/<name>.md`: optional front matter, then the rules the agent is given.
+`.gw/roles/<name>.md`: optional front matter, then the rules the agent is given. A project with no roles gets the starter ones (`builder`, `writer`, `judge`) when you add it in the app or start a routine in it with `gw new`; roles in your gw config folder's `roles/` are copied in too. Nothing already there is overwritten.
 
 ```markdown
 ---

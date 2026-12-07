@@ -14,7 +14,7 @@ export default {
           run: {
             kind: 'agent', role: 'builder', model: 'haiku', effort: 'low',
             budget: { usd: 0.1, turns: 4, minutes: 2 },
-            prompt: 'If your escalation has not been answered yet, report status "escalate" with escalate.reason "which file should I write?". Once answered, report status "done" with outputs { done: true }.',
+            prompt: 'This step tests escalation. If the Escalation section of your instructions has no answer yet, you must report status "escalate" with escalate.reason "which file should I write?", whatever else you know: do not decide for yourself. Once it is answered, report status "done" with outputs { done: true }.',
           },
         },
       ],

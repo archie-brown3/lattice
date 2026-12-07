@@ -21,6 +21,7 @@ import type { Host } from './host-claude.ts'
 import { snapshotRoles } from './role-kit.ts'
 import { loadCalls, loadRoutine } from './routines.ts'
 import { createRun } from './run-folder.ts'
+import { seedRoles } from './projects.ts'
 
 const CONFIRM_ABOVE_USD = 5 // default, review
 const JUDGE_USD = 0.25 // default, review: the cap on one judge session
@@ -274,7 +275,10 @@ function runEdit(command: string, rest: string[], v: Opts): number {
 
   if (command === 'new') {
     if (a !== undefined) { warn(USAGE); return 1 }
-    return finishEdit(file, newFile(file, v.name), v.json)
+    const out = newFile(file, v.name)
+    // A new project gets roles to start from, as the app gives a folder it adds (ADR 0002).
+    if (out.written && path.basename(path.dirname(path.dirname(path.resolve(file)))) === '.gw') seedRoles(projectOf(file))
+    return finishEdit(file, out, v.json)
   }
   if (command === 'add') {
     if (a === undefined || b !== undefined) { warn(USAGE); return 1 }

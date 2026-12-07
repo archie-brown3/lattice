@@ -75,16 +75,22 @@ export function addProject(folder: string, dir = configDir()): ProjectSummary {
   for (let n = 2; projects.some((e) => e.id === id); n++) id = `${slug}-${n}`
 
   for (const d of ['routines', 'roles', 'runs']) mkdirSync(path.join(full, '.gw', d), { recursive: true })
-  const roles = path.join(full, '.gw', 'roles')
-  const bare = !readdirSync(roles).some((f) => f.endsWith('.md'))
-  // Shared first: neither copy overwrites, so a shared role wins over a starter of the same name.
-  for (const from of [path.join(dir, 'roles'), ...(bare ? [path.join(STARTER, '.gw', 'roles')] : [])]) {
-    if (existsSync(from)) cpSync(from, roles, { recursive: true, force: false })
-  }
+  seedRoles(full, dir)
 
   const entry = { id, path: full, name }
   writeRegistry(dir, [...projects, entry])
   return summary(entry)
+}
+
+/** Gives a project roles to start from (ADR 0002): the shared roles in the config folder, then, if it has none of its
+ *  own, the starter roles. Nothing is overwritten, so a shared role wins over a starter of the same name. */
+export function seedRoles(project: string, dir = configDir()) {
+  const roles = path.join(project, '.gw', 'roles')
+  mkdirSync(roles, { recursive: true })
+  const bare = !readdirSync(roles).some((f) => f.endsWith('.md'))
+  for (const from of [path.join(dir, 'roles'), ...(bare ? [path.join(STARTER, '.gw', 'roles')] : [])]) {
+    if (existsSync(from)) cpSync(from, roles, { recursive: true, force: false })
+  }
 }
 
 /** Copies the starter example into the config folder (once; a copy that exists is never overwritten) and registers it.

@@ -666,3 +666,15 @@ test('validate reports a loop with no until as an error, without crashing', () =
   assert.equal(r.status, 1, r.stderr)
   assert.ok(JSON.parse(r.stdout).issues.some((i: { rule: string }) => i.rule === 'loop-exit'))
 })
+
+test('gw new in a folder with no roles seeds the starter roles, never overwriting', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'gw-newroles-'))
+  const cfg = mkdtempSync(path.join(tmpdir(), 'gw-newroles-cfg-'))
+  const file = path.join(dir, '.gw', 'routines', 'r.json')
+  const r = spawnSync('node', [gw, 'new', file], { cwd: dir, encoding: 'utf8', env: { ...process.env, GW_CONFIG_DIR: cfg } })
+  assert.equal(r.status, 0, r.stderr)
+  for (const role of ['builder', 'writer', 'judge']) assert.ok(existsSync(path.join(dir, '.gw', 'roles', `${role}.md`)), role)
+  writeFileSync(path.join(dir, '.gw', 'roles', 'builder.md'), 'mine\n')
+  spawnSync('node', [gw, 'new', path.join(dir, '.gw', 'routines', 's.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, GW_CONFIG_DIR: cfg } })
+  assert.equal(readFileSync(path.join(dir, '.gw', 'roles', 'builder.md'), 'utf8'), 'mine\n')
+})
