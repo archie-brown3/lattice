@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, api, firstOpenable, parseRoute, routeSearch, runBase, stem } from './client.ts'
+import { ago, api, duration, firstOpenable, parseRoute, routeSearch, routineFile, runBase, startRules, stem } from './client.ts'
 
 test('useRoute reads and writes the search params', () => {
   assert.deepEqual(parseRoute(''), { view: 'design' })
@@ -66,4 +66,33 @@ test('a project opens on the first routine that loads and has no errors, else th
   assert.equal(firstOpenable([r('a.json', 0, 'bad json'), r('b.json', 2), r('c.json')])?.file, 'c.json')
   assert.equal(firstOpenable([r('a.json', 1), r('b.json', 2)])?.file, 'a.json')
   assert.equal(firstOpenable([]), undefined)
+})
+
+test('a run finds the routine file it came from by name, and says nothing when it cannot tell', () => {
+  const r = (file: string, name: string) => ({ file, name, editable: true, errors: 0, warnings: 0 })
+  assert.equal(routineFile([r('a.json', 'alpha'), r('b.json', 'beta')], 'beta'), 'b.json')
+  assert.equal(routineFile([r('copy.json', 'alpha'), r('alpha.json', 'alpha')], 'alpha'), 'alpha.json')
+  assert.equal(routineFile([r('x.json', 'alpha'), r('y.json', 'alpha')], 'alpha'), undefined)
+  assert.equal(routineFile([r('a.json', 'alpha')], 'gone'), undefined)
+  assert.equal(routineFile(undefined, 'alpha'), undefined)
+})
+
+test('starting confirms when the ceiling is unknown, unbounded or above $5, and not below', () => {
+  const d = (usd: number | null | undefined, errors = 0) => ({
+    file: 'a.json', name: 'a', editable: true, errors, warnings: 0, routine: { name: 'a', trigger: { kind: 'manual' as const }, blocks: [] },
+    issues: errors ? [{ level: 'error' as const, at: 'x', rule: 'r', message: 'm' }] : [],
+    ...(usd === undefined ? {} : { ceiling: { usd, unbounded: [] } }),
+  })
+  assert.deepEqual(startRules(d(0.3)), { canStart: true })
+  assert.deepEqual(startRules(d(5)), { canStart: true })
+  assert.deepEqual(startRules(d(7)), { canStart: true, confirm: 'This run could spend up to $7.00. Start?' })
+  assert.deepEqual(startRules(d(null)), { canStart: true, confirm: 'This run has no spending ceiling. Start?' })
+  assert.equal(startRules(d(undefined)).confirm, 'This run has no spending ceiling. Start?')
+  assert.equal(startRules(d(0.3, 1)).canStart, false)
+  assert.equal(startRules(undefined).canStart, false)
+})
+
+test('a run\'s duration is known only once it has ended', () => {
+  assert.equal(duration('2026-12-06T12:00:00Z', '2026-12-06T12:01:05Z'), '1:05')
+  assert.equal(duration('2026-12-06T12:00:00Z', undefined), undefined)
 })

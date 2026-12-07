@@ -20,7 +20,14 @@ export function roundLabel(n: number | undefined, of: number, outcome?: string):
   return `${word ? word + ' · ' : ''}round ${n} of ${of}`
 }
 
-export const exitId = (loopId: string) => `${loopId}:exit`
+/** What a loop's "N pinned" means. The count includes the run's snapshot, which no glob names. */
+export const pinHelp = (globs?: string[]) => ({
+  text: "Files the agent can't change without stopping the loop",
+  globs: globs ?? [],
+  always: "Always: the run's copy of the routine and its roles",
+})
+
+export const exitId =(loopId: string) => `${loopId}:exit`
 export const joinId = (id: string) => `${id}:join`
 
 /** Where a call node's child run opens: inside the project when the page is in one, else by run id. */

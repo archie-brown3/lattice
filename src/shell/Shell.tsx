@@ -1,15 +1,15 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { RunSummary } from '../api-types.ts'
+import type { QuestionItem, RunSummary } from '../api-types.ts'
 import { Canvas } from '../canvas.tsx'
 import { find } from '../core/walk.ts'
 import { fresh, type Live } from '../demo.ts'
 import { fetchRoutine, markWaiting, runStatus, useRunLog } from '../live.ts'
 import type { Routine, RunState } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
-import { api, firstOpenable, runBase, useRoute, type Route } from './client.ts'
-import { shapeErrors } from './inspect.ts'
+import { api, duration, firstOpenable, routineFile, runBase, useRoute, type Route } from './client.ts'
+import { loadFailure, shapeErrors } from './inspect.ts'
 import { Inspector } from './Inspector.tsx'
-import { PromptBar } from './PromptBar.tsx'
+import { PromptBar, type Done } from './PromptBar.tsx'
 import { Questions } from './Questions.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { DesignBar, RunBar } from './Toolbar.tsx'
@@ -80,8 +80,14 @@ export default function Shell() {
   const file = route.routine ?? firstOpenable(routines.data)?.file
   const nav = (next: Partial<Route>) => go({ project, routine: undefined, run: undefined, node: undefined, view: 'design', ...next })
 
+  // Each project's last prompt result, shown until its next prompt.
+  const [results, setResults] = useState<Record<string, Done | undefined>>({})
+  const prompt = (id: string) => ({ project: id, done: results[id], setDone: (done?: Done) => setResults((r) => ({ ...r, [id]: done })) })
+
   /** The prompt bar finished: reload the list, and open the routine it named. */
   const changed = (f?: string) => { routines.reload(); if (f) go({ project, routine: f, run: undefined, node: undefined, view: 'design' }) }
+
+  const started = (run: string) => { runs.reload(); go({ view: 'runs', run, routine: undefined, node: undefined }) }
 
   const stage = (() => {
     if (!list) return <Note bar>{projects.error ?? 'Loading…'}</Note>
@@ -92,12 +98,13 @@ export default function Shell() {
     if (route.view === 'runs') {
       if (!route.run) return <Note bar>Pick a run from the list.</Note>
       const base = runBase(picked.id, route.run)
-      return <RunView key={base} project={picked.id} run={route.run} summary={runs.data?.find((r) => r.id === route.run)} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onChanged={runs.reload} />
+      const summary = runs.data?.find((r) => r.id === route.run)
+      return <RunView key={base} project={picked.id} run={route.run} summary={summary} file={summary && routineFile(routines.data, summary.routine)}
+        selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onChanged={runs.reload} onDesign={(f) => nav({ routine: f })} onStarted={started} />
     }
-    if (routines.data?.length === 0) return <><Note bar>No routines yet. Describe one in the prompt bar, or run <code>gw new</code>.</Note><PromptBar project={picked.id} onDone={changed} /></>
+    if (routines.data?.length === 0) return <><Note bar>No routines yet. Describe one in the prompt bar, or run <code>gw new</code>.</Note><PromptBar {...prompt(picked.id)} onDone={changed} /></>
     if (!file) return <Note bar>{routines.error ?? 'Loading…'}</Note>
-    return <DesignView key={`${picked.id}/${file}`} project={picked.id} file={file} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onEdited={changed}
-      onStarted={(run) => { runs.reload(); go({ view: 'runs', run, routine: undefined, node: undefined }) }} />
+    return <DesignView key={`${picked.id}/${file}`} file={file} bar={prompt(picked.id)} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onEdited={changed} onStarted={started} />
   })()
 
   return (
@@ -115,9 +122,11 @@ export default function Shell() {
   )
 }
 
-function DesignView({ project, file, selected, onSelect, onStarted, onEdited }: {
-  project: string; file: string; selected?: string; onSelect: (id: string | null) => void; onStarted: (run: string) => void; onEdited: (file?: string) => void
+function DesignView({ file, bar, selected, onSelect, onStarted, onEdited }: {
+  file: string; bar: { project: string; done?: Done; setDone: (done?: Done) => void }
+  selected?: string; onSelect: (id: string | null) => void; onStarted: (run: string) => void; onEdited: (file?: string) => void
 }) {
+  const { project } = bar
   const detail = usePoll(`${project}/${file}`, () => api.routine(project, file), 5000)
   const d = detail.data
   const [live] = useState(fresh) // a routine at rest: every block idle
@@ -126,22 +135,25 @@ function DesignView({ project, file, selected, onSelect, onStarted, onEdited }: 
     <>
       <DesignBar name={d?.routine?.name ?? d?.name ?? file} detail={d} onStart={async (harness) => onStarted((await api.start(project, file, harness)).run)} />
       {!d ? <Note mono={!!detail.error} bad={!!detail.error}>{detail.error ?? 'Loading…'}</Note>
-        : d.loadError ? <Note mono bad>{d.loadError}</Note>
+        // The prompt bar's agent only runs gw, which refuses a file it cannot load, so the hint does not send anyone there.
+        : d.loadError ? <Note mono bad>{loadFailure(file, d.loadError)}<span className="stage-hint">Fix the file in your editor; it reloads here.</span></Note>
         : badShape.length > 0 ? <Note mono bad>{d.issues.map((i) => `${i.level} [${i.rule}] ${i.message}`).join('\n')}</Note>
         : d.routine ? <div className="stage"><Boundary key={revision(d.routine)}><Canvas key={`${file}:${revision(d.routine)}`} routine={d.routine} source={{ live }} selected={selected} onSelect={onSelect} /></Boundary>
           <Panel routine={d.routine} id={selected} live={live} issues={d.issues} project={project} onClose={() => onSelect(null)} /></div>
         : null}
-      <PromptBar project={project} file={d?.editable ? file : undefined} onDone={(f) => { detail.reload(); onEdited(f) }} />
+      <PromptBar {...bar} file={d?.editable ? file : undefined} onDone={(f) => { detail.reload(); onEdited(f) }} />
     </>
   )
 }
 
-function RunView({ project, run, summary, selected, onSelect, onChanged }: {
-  project: string; run: string; summary?: RunSummary; selected?: string; onSelect: (id: string | null) => void; onChanged: () => void
+function RunView({ project, run, summary, file, selected, onSelect, onChanged, onDesign, onStarted }: {
+  project: string; run: string; summary?: RunSummary; file?: string; selected?: string; onSelect: (id: string | null) => void
+  onChanged: () => void; onDesign: (file: string) => void; onStarted: (run: string) => void
 }) {
   const base = runBase(project, run)
   const rawLive = useRunLog(base)
-  const [waitingOn, setWaitingOn] = useState<string>()
+  const [open, setOpen] = useState<{ at?: string; kind?: QuestionItem['kind'] }>({})
+  const waitingOn = open.at
   const live = markWaiting(rawLive, waitingOn)
   const [found, setFound] = useState<{ routine: Routine } | { error: string }>()
   useEffect(() => {
@@ -158,13 +170,17 @@ function RunView({ project, run, summary, selected, onSelect, onChanged }: {
   const stopped = summary?.status === 'stopped' && !live.finished // its process died without ending the log
   const status: { text: string; state: RunState } = stopped ? { text: 'Stopped', state: 'idle' } : runStatus(live, source, Math.max(0, ((summary?.ended ? Date.parse(summary.ended) : now) - (summary ? Date.parse(summary.started) : live.started)) / 1000))
   const name = summary?.routine ?? (found && 'routine' in found ? found.routine.name : run)
+  // The routine as it is now, which is what Run again starts: not the run's snapshot.
+  const current = usePoll(!running && file ? `${project}/${file}` : undefined, () => api.routine(project, file!), SLOW_MS)
 
   return (
     <>
-      <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} onStop={async () => {
-        try { const r = await api.stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
-      }} />
-      <Questions project={project} run={run} live={running} moved={JSON.stringify([rawLive.states, rawLive.finished, Object.keys(rawLive.verdicts), rawLive.usd])} onChange={onChanged} onOpen={setWaitingOn} />
+      <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
+        again={file ? { detail: current.data, onOpen: () => onDesign(file), onStart: async (harness) => onStarted((await api.start(project, file, harness)).run) } : undefined}
+        onStop={open.kind === 'escalation' ? undefined : async () => {
+          try { const r = await api.stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
+        }} />
+      <Questions project={project} run={run} live={running} moved={JSON.stringify([rawLive.states, rawLive.finished, Object.keys(rawLive.verdicts), rawLive.usd])} onChange={onChanged} onOpen={(at, kind) => setOpen({ at, kind })} />
       {!found ? <Note>Loading run…</Note>
         : 'error' in found ? <Note mono bad>{found.error}</Note>
         : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>

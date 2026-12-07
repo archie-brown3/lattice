@@ -5,6 +5,7 @@
 .stage-note { margin: auto; max-width: 52ch; padding: 0 24px; text-align: center; color: var(--t2); text-wrap: balance; }
 .stage-note[data-mono] { font-family: var(--mono); font-size: 12px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--t2); }
 .stage-note[data-bad] { color: var(--bad); }
+.stage-hint { display: block; margin-top: 10px; font: 13px var(--sans); color: var(--t2); }
 .stage-note code { font-size: 12px; background: var(--s3); padding: 1px 5px; border-radius: 4px; color: var(--t1); }
 
 /* Sidebar */
@@ -108,7 +109,10 @@ select.btn { padding-right: 8px; }
 .attempt .mono { font: 12px var(--mono); font-variant-numeric: tabular-nums; }
 .attempt-detail { padding: 8px 8px 12px; }
 .attempt-detail dl { padding: 0 8px 4px; }
-.attempt-detail h3 { margin: 12px 8px 4px; font-size: 11px; font-weight: 500; color: var(--t3); }
+.setup > summary { margin: 0 8px; padding: 4px 0; font-size: 12px; color: var(--t2); cursor: pointer; }
+.setup > summary:hover { color: var(--t1); }
+.setup > p { margin: 2px 8px 8px; font-size: 12px; color: var(--t3); text-wrap: pretty; }
+.attempt-detail h3 {margin: 12px 8px 4px; font-size: 11px; font-weight: 500; color: var(--t3); }
 .attempt-detail pre { margin: 0 8px; padding: 8px; max-height: 220px; overflow: auto; background: var(--s0); border: 1px solid var(--line); border-radius: var(--r-input); font: 11.5px/1.5 var(--mono); color: var(--t2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .attempt-detail .path { margin: 0 8px 10px; font: 11.5px var(--mono); color: var(--t2); overflow-wrap: anywhere; }
 .attempt-detail .btn { margin: 0 8px; }

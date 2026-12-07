@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, type MouseEvent } from 'react'
-import { Handle, Position, useViewport, type NodeProps, type Node } from '@xyflow/react'
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { Handle, NodeToolbar, Position, useViewport,type NodeProps, type Node } from '@xyflow/react'
 import type { Answer, Authority, Evidence, RunState } from './core/model.ts'
 
 type Sized = { onSize: (id: string, width: number, height: number) => void }
@@ -44,6 +44,7 @@ export type LoopData = {
   round: string
   meters: { label: string; value: string; fill: number }[]
   pinned?: { files: number; missing: string[]; changed: string[] }
+  pinHelp?: { text: string; globs: string[]; always: string }
   outcome?: string
 }
 
@@ -85,7 +86,7 @@ const Chevron = ({ open }: { open: boolean }) => (
   </svg>
 )
 
-// Clicks anywhere on a card toggle it, except on controls and inside the open body, where people edit.
+// Clicks anywhere on a card toggle it, except on controls and inside the open body, where people read and select text.
 const fromCard = (e: MouseEvent) => !(e.target as HTMLElement).closest('input, button, a, textarea, select, .step-body')
 
 export function StepNode({ data }: NodeProps<Node<StepData>>) {
@@ -212,6 +213,26 @@ export function JoinNode({ data }: NodeProps<Node<JoinData>>) {
   )
 }
 
+/** "N pinned", explained on hover and on keyboard focus. NodeToolbar draws above the nodes inside the loop, which a plain tooltip would not. */
+function Pins({ count, help }: { count: number; help: NonNullable<LoopData['pinHelp']> }) {
+  const [shown, setShown] = useState(false)
+  const id = useId()
+  return (
+    <>
+      <span className="loop-label pins" tabIndex={0} aria-describedby={shown ? id : undefined}
+        onMouseEnter={() => setShown(true)} onMouseLeave={() => setShown(false)} onFocus={() => setShown(true)} onBlur={() => setShown(false)}>
+        {count} pinned
+      </span>
+      <NodeToolbar isVisible={shown} position={Position.Top} align="start">
+        <div className="pin-help" role="tooltip" id={id}>
+          <p>{help.text}{help.globs.map((g) => <code key={g}>{g}</code>)}</p>
+          <p>{help.always}</p>
+        </div>
+      </NodeToolbar>
+    </>
+  )
+}
+
 export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
   const compact = useZoomedOut()
   const pinChanged = (data.pinned?.changed.length ?? 0) > 0
@@ -230,7 +251,7 @@ export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
           </svg>
           <span>{data.title}</span>
           <span className="loop-label">{data.round}</span>
-          {data.pinned && <span className="loop-label">{data.pinned.files} pinned</span>}
+          {data.pinned && data.pinHelp && <Pins count={data.pinned.files} help={data.pinHelp} />}
         </div>
         {!compact && (data.meters.length > 0 || pinChanged || (data.pinned?.missing.length ?? 0) > 0) && (
           <div className="loop-sub">

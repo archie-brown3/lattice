@@ -81,10 +81,30 @@ export function inspect(block: Block, live?: Live, issues: Issue[] = []): Inspec
   return { summary: summaryOf(block, live), details: detailsOf(block), engineering: { attempts: [...attempts, ...judged], issues: issues.filter((i) => i.at === block.id) } }
 }
 
-/** The manifest's `loaded` block (what the session really had), read defensively: it is JSON from disk. */
-export function loadedOf(manifest: unknown): { model?: string; tools: string[]; plugins: string[] } | undefined {
-  const l = (manifest as { loaded?: { model?: unknown; tools?: unknown; plugins?: unknown } } | null | undefined)?.loaded
+/** "<file>: <message>", without naming the file twice when the message already does. */
+export const loadFailure = (file: string, message: string) => (message.startsWith(file) ? message : `${file}: ${message}`)
+
+/**
+ * The manifest's `loaded` block (what the session really had), read defensively: it is JSON from disk.
+ * The role's plugin is the routine's; everything else is the person's own setup, which `settings` says whether it was loaded.
+ */
+export function manifestView(manifest: unknown) {
+  const m = manifest as { settings?: unknown; loaded?: { model?: unknown; tools?: unknown; plugins?: unknown; mcp_servers?: unknown } } | null | undefined
+  const l = m?.loaded
   if (!l || typeof l !== 'object') return undefined
   const names = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : (x as { name?: string })?.name ?? '')).filter(Boolean) : [])
-  return { ...(typeof l.model === 'string' ? { model: l.model } : {}), tools: names(l.tools), plugins: names(l.plugins) }
+  const all = names(l.plugins)
+  const safe = m.settings === 'safe' // only judges run in safe mode, which lists installed plugins and loads none
+  const plugins = safe ? [] : all.filter((p) => !p.startsWith('gw-role-'))
+  const tools = names(l.tools)
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  return {
+    ...(typeof l.model === 'string' ? { model: l.model } : {}),
+    rolePlugin: all.find((p) => p.startsWith('gw-role-')),
+    plugins, servers: names(l.mcp_servers), tools,
+    heading: safe ? `Judge session setup (${count(tools.length, 'tool')})` : `Your Claude Code setup (${count(plugins.length, 'plugin')}, ${count(tools.length, 'tool')})`,
+    note: safe ? 'Judges run in safe mode, without your setup.'
+      : m.settings === 'inherit' ? 'This session inherited your whole setup, your personal CLAUDE.md included.'
+      : "Sessions load your setup plus the role's skills; your personal CLAUDE.md stays out.",
+  }
 }

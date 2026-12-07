@@ -2,6 +2,8 @@
 // The shell's one door to the server: the HTTP contract in src/api-types.ts, and the URL as the app's state.
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { ApiError, AttemptDetail, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary } from '../api-types.ts'
+import { money } from '../graph.ts'
+import { clock } from '../live.ts'
 
 const seg = encodeURIComponent
 const root = (p: string) => `/api/projects/${seg(p)}`
@@ -82,6 +84,26 @@ export const stem = (file: string) => file.replace(/\.(json|ts)$/, '')
 
 /** The routine a project opens on: the first that loads and has no errors, else the first. */
 export const firstOpenable = (list?: RoutineSummary[]) => list?.find((r) => !r.loadError && r.errors === 0) ?? list?.[0]
+
+/** The file a run's routine came from. A run records only the routine's name, so two files with it and neither named after it is no answer. */
+export function routineFile(list: RoutineSummary[] | undefined, name: string): string | undefined {
+  const named = list?.filter((r) => r.name === name) ?? []
+  return (named.length === 1 ? named[0] : named.find((r) => stem(r.file) === name))?.file
+}
+
+const CONFIRM_ABOVE_USD = 5 // gw's rule: confirm when the ceiling is unbounded or above this
+
+/** Whether a routine can start, and what to ask first. One rule for Start run and Run again. */
+export function startRules(d?: RoutineDetail): { canStart: boolean; confirm?: string } {
+  const canStart = !!d?.routine && !d.issues.some((i) => i.level === 'error')
+  const usd = d?.ceiling?.usd
+  if (usd == null) return { canStart, confirm: 'This run has no spending ceiling. Start?' }
+  return usd > CONFIRM_ABOVE_USD ? { canStart, confirm: `This run could spend up to ${money(usd)}. Start?` } : { canStart }
+}
+
+/** How long an ended run took, as m:ss. */
+export const duration = (started: string, ended?: string) =>
+  ended ? clock(Math.max(0, (Date.parse(ended) - Date.parse(started)) / 1000)) : undefined
 
 /** "3m ago": how long since an ISO time. */
 export function ago(iso: string, now = Date.now()): string {

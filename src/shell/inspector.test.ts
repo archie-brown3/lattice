@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Gate, Step } from '../core/model.ts'
 import { fresh, reduce } from '../demo.ts'
-import { inspect, loadedOf, money, shapeErrors } from './inspect.ts'
+import { inspect, loadFailure, manifestView, money, shapeErrors } from './inspect.ts'
 
 const agent: Step = { kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder', model: 'haiku', budget: { usd: 0.1, turns: 3 }, prompt: 'Write notes.md' }, in: ['plan'], out: ['file'] }
 const gate: Gate = { kind: 'gate', id: 'review', pass: { kind: 'tests', command: 'npm test' } }
@@ -45,12 +45,6 @@ test('engineering lists attempts with cost and how they ended, and only this blo
   assert.equal(engineering.issues.length, 1)
 })
 
-test('the manifest\'s loaded block is read defensively', () => {
-  assert.deepEqual(loadedOf({ loaded: { model: 'm', tools: ['Bash'], plugins: [{ name: 'p' }] } }), { model: 'm', tools: ['Bash'], plugins: ['p'] })
-  assert.equal(loadedOf(undefined), undefined)
-  assert.equal(loadedOf({ loaded: 3 }), undefined)
-})
-
 test('money always has two decimals', () => {
   const rows = Object.fromEntries(inspect({ ...agent, run: { ...agent.run, budget: { usd: 0.1 } } as Step['run'] }).details)
   assert.equal(rows.Budget, '$0.10')
@@ -74,4 +68,31 @@ test('a judge gate or loop lists its judge sessions in engineering under judges/
     { n: 1, dir: 'judges', usd: 0.0015, ended: 'success', session: 'j-1' },
     { n: 2, dir: 'judges', usd: 0.0018, ended: 'success', session: 'j-2' },
   ])
+})
+
+test('a manifest keeps the role\'s plugin apart from the person\'s own setup', () => {
+  const m = {
+    settings: 'isolated', role: 'builder',
+    loaded: { model: 'm', tools: ['Bash', 'Read'], plugins: [{ name: 'gw-role-builder' }, { name: 'stripe' }], mcp_servers: [{ name: 'mem0', status: 'connected' }] },
+  }
+  assert.deepEqual(manifestView(m), {
+    model: 'm', rolePlugin: 'gw-role-builder', plugins: ['stripe'], servers: ['mem0'], tools: ['Bash', 'Read'],
+    heading: 'Your Claude Code setup (1 plugin, 2 tools)',
+    note: "Sessions load your setup plus the role's skills; your personal CLAUDE.md stays out.",
+  })
+})
+
+test('the setup note never claims what the session did not do', () => {
+  const loaded = { tools: ['Read'], plugins: [{ name: 'stripe' }] }
+  // A judge runs in safe mode: Claude Code still lists installed plugins, but loads none, so they are not counted.
+  const judge = manifestView({ settings: 'safe', loaded })!
+  assert.deepEqual([judge.heading, judge.note, judge.plugins], ['Judge session setup (1 tool)', 'Judges run in safe mode, without your setup.', []])
+  assert.equal(manifestView({ settings: 'inherit', loaded })!.note, 'This session inherited your whole setup, your personal CLAUDE.md included.')
+  assert.equal(manifestView(undefined), undefined)
+  assert.equal(manifestView({ loaded: 3 }), undefined)
+})
+
+test('a load failure names the file once', () => {
+  assert.equal(loadFailure('a.json', 'Unexpected end of JSON input'), 'a.json: Unexpected end of JSON input')
+  assert.equal(loadFailure('a.ts', 'a.ts has no default export: export default a Routine'), 'a.ts has no default export: export default a Routine')
 })

@@ -4,7 +4,7 @@ import type { Block } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import { api } from './client.ts'
-import { inspect, loadedOf, money } from './inspect.ts'
+import { inspect, manifestView, money } from './inspect.ts'
 
 const WORD = { idle: 'Not started', running: 'Running', waiting: 'Waiting on you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit its limit', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled' } as const
 
@@ -84,18 +84,28 @@ function AttemptView({ project, run, step, n, session }: { project: string; run:
   if (!got) return <p className="empty">Loading…</p>
   if (got.error || !got.detail) return <p className="insp-issue" data-level="error">{got.error}</p>
   const { manifest, result, transcriptPath } = got.detail
-  const loaded = loadedOf(manifest)
+  const loaded = manifestView(manifest)
   const sid = session ?? (manifest as { session?: string } | undefined)?.session
   const command = sid ? `claude --resume ${sid}` : undefined
   return (
     <div className="attempt-detail">
       {loaded ? (
-        <dl>
-          {loaded.model && <div><dt>Model</dt><dd data-mono>{loaded.model}</dd></div>}
-          <div><dt>Tools · {loaded.tools.length}</dt><dd data-mono data-scroll>{loaded.tools.length ? loaded.tools.join(', ') : 'none reported'}</dd></div>
-          <div><dt>Plugins</dt><dd data-mono>{loaded.plugins.length ? loaded.plugins.join(', ') : 'none'}</dd></div>
-        </dl>
-      ) : <p className="empty">No manifest recorded for this attempt.</p>}
+        <>
+          <dl>
+            {loaded.model && <div><dt>Model</dt><dd data-mono>{loaded.model}</dd></div>}
+            {loaded.rolePlugin && <div><dt>Role plugin</dt><dd data-mono>{loaded.rolePlugin}</dd></div>}
+          </dl>
+          <details className="setup">
+            <summary>{loaded.heading}</summary>
+            <p>{loaded.note}</p>
+            <dl>
+              <div><dt>Plugins</dt><dd data-mono>{loaded.plugins.join(', ') || 'none'}</dd></div>
+              <div><dt>MCP servers</dt><dd data-mono>{loaded.servers.join(', ') || 'none'}</dd></div>
+              <div><dt>Tools</dt><dd data-mono data-scroll>{loaded.tools.join(', ') || 'none reported'}</dd></div>
+            </dl>
+          </details>
+        </>
+      ) :<p className="empty">No manifest recorded for this attempt.</p>}
       {result !== undefined && <><h3>Result</h3><pre>{JSON.stringify(result, null, 2)}</pre></>}
       <h3>Transcript</h3>
       <p className="path">{transcriptPath}</p>

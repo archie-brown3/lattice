@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlow, Background, BackgroundVariant, useNodesState, useReactFlow, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
 import { ExitNode, JoinNode, LoopNode, StepNode, type ExitData, type ExitRow, type JoinData, type LoopData, type StepData } from './nodes'
-import { callHref, exitId, joinId, money, roundLabel, toGraph } from './graph.ts'
+import { callHref, exitId, joinId, money, pinHelp, roundLabel, toGraph } from './graph.ts'
 import { clock } from './live.ts'
 import { edgeAxis, layout } from './layout.ts'
 import type { Live } from './demo.ts'
@@ -133,6 +133,7 @@ export function Canvas({ routine, source: demo, selected, onSelect }: { routine:
           ...(l.limits.minutes ? [{ label: 'Time', value: `${clock(elapsed)} of ${l.limits.minutes}:00`, fill: elapsed / (l.limits.minutes * 60) }] : []),
         ],
         pinned: live.pins[l.id],
+        pinHelp: pinHelp(l.pin),
         outcome: live.exits[l.id]?.state,
       } satisfies LoopData
     }

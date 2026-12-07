@@ -2,14 +2,18 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { money } from '../graph.ts'
 import { api } from './client.ts'
 
-type Done = { ok: boolean; summary: string; usd: number }
+export type Done = { ok: boolean; summary: string; usd: number }
 
-/** One shot, no history: describe a routine or a change, and an agent carries it out with `gw`. Sonnet, 40 turns, $0.50 a prompt. */
-export function PromptBar({ project, file, onDone }: { project: string; file?: string; onDone: (file?: string) => void }) {
+/**
+ * One shot, no history: describe a routine or a change, and an agent carries it out with `gw`. Sonnet, 40 turns, $0.50 a prompt.
+ * The caller keeps the last result: opening the routine it named remounts this bar.
+ */
+export function PromptBar({ project, file, done, setDone, onDone }: {
+  project: string; file?: string; done?: Done; setDone: (done?: Done) => void; onDone: (file?: string) => void
+}) {
   const [text, setText] = useState('')
   const [since, setSince] = useState<number>()
   const [secs, setSecs] = useState(0)
-  const [done, setDone] = useState<Done>()
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
@@ -26,8 +30,9 @@ export function PromptBar({ project, file, onDone }: { project: string; file?: s
     setDone(undefined); setSecs(0); setSince(Date.now())
     let result: Done & { file?: string }
     try { result = await api.prompt(project, t, file) } catch (err) { result = { ok: false, summary: (err as Error).message, usd: 0 } }
+    setDone(result) // kept even if the person has moved on: they paid for it
     if (!mounted.current) return
-    setSince(undefined); setDone(result)
+    setSince(undefined)
     if (result.ok) { setText(''); onDone(result.file) }
   }
 

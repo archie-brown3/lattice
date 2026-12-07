@@ -10,7 +10,7 @@ const target = (to: Extract<QuestionItem, { kind: 'escalation' }>['to']) => 'per
  * `moved` changes whenever the run's log moves on; after a reply the strip says "Sent" until then.
  */
 export function Questions({ project, run, live, moved, onChange, onOpen }: {
-  project: string; run: string; live: boolean; moved: string; onChange: () => void; onOpen?: (at: string | undefined) => void
+  project: string; run: string; live: boolean; moved: string; onChange: () => void; onOpen?: (at?: string, kind?: QuestionItem['kind']) => void
 }) {
   const [items, setItems] = useState<QuestionItem[]>([])
   const [sent, setSent] = useState<{ id: string; at: string }>()
@@ -37,10 +37,11 @@ export function Questions({ project, run, live, moved, onChange, onOpen }: {
   const openRef = useRef(onOpen)
   useEffect(() => { openRef.current = onOpen })
   const openAt = live ? shown?.at : undefined
+  const openKind = live ? shown?.kind : undefined
   useEffect(() => {
-    openRef.current?.(openAt)
-    return () => openRef.current?.(undefined)
-  }, [openAt])
+    openRef.current?.(openAt, openKind)
+    return () => openRef.current?.()
+  }, [openAt, openKind])
   if (!shown && !waiting) return null
   const q = shown
   const reply = async (r: Parameters<typeof api.answer>[2]) => {
