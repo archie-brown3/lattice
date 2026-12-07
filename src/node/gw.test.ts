@@ -237,14 +237,42 @@ test('--inbox prints the run id first and writes the pid', async () => {
 test('an approval is asked through the inbox and answered by a reply line', async () => {
   const t = repo()
   const r = inboxRun(t, humanRoutine(t))
-  await r.ready()
-  const q = await until(() => r.lines('questions.jsonl')[0])
-  assert.deepEqual({ ...q, text: undefined }, { id: 'q1', kind: 'approve', at: 'run', text: undefined })
-  assert.match(q.text, /ship it\?/)
-  r.reply({ id: 'q1', kind: 'approve', approved: true })
-  assert.equal(await r.exited, 0)
-  const out = JSON.parse(r.out().trim().split('\n').at(-1) as string)
-  assert.equal(out.state, 'done')
+  try {
+    await r.ready()
+    const q = await until(() => r.lines('questions.jsonl')[0])
+    assert.deepEqual({ ...q, text: undefined }, { id: 'q1', kind: 'approve', at: 'ask', text: undefined })
+    assert.match(q.text, /ship it\?/)
+    r.reply({ id: 'q1', kind: 'approve', approved: true })
+    assert.equal(await r.exited, 0)
+    const out = JSON.parse(r.out().trim().split('\n').at(-1) as string)
+    assert.equal(out.state, 'done')
+  } finally {
+    r.child.kill('SIGTERM')
+  }
+})
+
+test('a gate approval question carries the gate id and title, and SIGTERM keeps spend so far', async () => {
+  const t = repo()
+  const file = jsonRoutine(t, 'g.json', {
+    name: 'g', ...manual, blocks: [
+      agentStep('work', { out: ['done'] }),
+      { kind: 'gate', id: 'approve', title: 'You approve the fix', pass: { kind: 'approval', who: 'you' } },
+    ],
+  })
+  const r = inboxRun(t, file, { FAKE_RESULT: JSON.stringify({ status: 'done', summary: 'fixed', outputs: { done: true } }) })
+  try {
+    const dir = await r.ready()
+    const q = await until(() => r.lines('questions.jsonl')[0])
+    assert.equal(q.at, 'approve')
+    assert.match(q.text, /You approve the fix — you, do you approve\?/)
+    r.child.kill('SIGTERM')
+    assert.equal(await r.exited, 1)
+    const end = readLog(dir).map((l) => l.event).at(-1) as { type: string; usd?: number }
+    assert.equal(end.type, 'end')
+    assert.ok((end.usd ?? 0) > 0, `expected spend on end, got ${JSON.stringify(end)}`)
+  } finally {
+    r.child.kill('SIGTERM')
+  }
 })
 
 test('an answer written after the asker starts is read', async () => {

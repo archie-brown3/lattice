@@ -10,7 +10,8 @@ export { money }
 export type Inspection = {
   summary: { kind: string; title: string; state?: RunState; line?: string }
   details: [label: string, value: string][]
-  engineering: { attempts: { n: number; usd?: number; ended?: string; session?: string }[]; issues: Issue[] }
+  /** `dir` is the run subfolder an attempt's files are in: the block's id, or 'judges' for a judge session. */
+  engineering: { attempts: { n: number; usd?: number; ended?: string; session?: string; dir?: string }[]; issues: Issue[] }
 }
 
 /** The issues that mean the routine is not a routine at all, so the canvas must not try to draw it. */
@@ -76,7 +77,8 @@ export function inspect(block: Block, live?: Live, issues: Issue[] = []): Inspec
   const attempts = last
     ? [...Array.from({ length: last.n - 1 }, (_, i) => ({ n: i + 1 })), { n: last.n, usd: last.usd, ended: last.ended, ...(last.session ? { session: last.session } : {}) }]
     : []
-  return { summary: summaryOf(block, live), details: detailsOf(block), engineering: { attempts, issues: issues.filter((i) => i.at === block.id) } }
+  const judged = (live?.judges?.[block.id] ?? []).map((j) => ({ n: j.n, dir: 'judges', usd: j.usd, ...(j.ended ? { ended: j.ended } : {}), ...(j.session ? { session: j.session } : {}) }))
+  return { summary: summaryOf(block, live), details: detailsOf(block), engineering: { attempts: [...attempts, ...judged], issues: issues.filter((i) => i.at === block.id) } }
 }
 
 /** The manifest's `loaded` block (what the session really had), read defensively: it is JSON from disk. */

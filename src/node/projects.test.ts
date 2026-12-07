@@ -303,3 +303,21 @@ test('listRuns hides a child run, which its parent links to', () => {
   fs.writeFileSync(path.join(child.dir, 'parent.json'), JSON.stringify({ run: parent.id, at: 'c' }))
   assert.deepEqual(listRuns(dir).map((r) => r.id), [parent.id])
 })
+
+test('a run stopped from the app summarises as stopped and keeps its spend', () => {
+  const dir = folder('p')
+  const attemptEv: RunEvent = { type: 'attempt', step: 'work', attempt: { n: 1, usd: 0.07, dir: 'work/1', ended: 'success' } }
+  const r = runIn(dir, [attemptEv, { type: 'exit', at: 'tidy', state: 'failed', reason: 'stopped from the app' }, { type: 'end', state: 'failed', usd: 0.07 }])
+  const got = listRuns(dir).find((x) => x.id === r.id)!
+  assert.equal(got.status, 'stopped')
+  assert.equal(got.usd, 0.07)
+})
+
+test('an ended run asks nothing, even with a question left unanswered', () => {
+  const dir = folder('p')
+  const r = runIn(dir, [{ type: 'exit', at: 'x', state: 'failed', reason: 'stopped from the app' }, { type: 'end', state: 'failed', usd: 0.01 }])
+  lines(path.join(r.dir, 'questions.jsonl'), [{ id: 'q1', kind: 'approve', at: 'g', text: 'ok?' }])
+  const s = listRuns(dir).find((x) => x.id === r.id)!
+  assert.equal(s.status, 'stopped')
+  assert.equal(s.questions, 0)
+})

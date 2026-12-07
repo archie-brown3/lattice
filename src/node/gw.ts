@@ -108,8 +108,8 @@ function inbox(dir: string) {
       await new Promise((r) => setTimeout(r, INBOX_POLL_MS))
     }
   }
-  const ask = async (text: string): Promise<boolean> => {
-    const r = await replyTo({ id: `q${++n}`, kind: 'approve', at: 'run', text })
+  const ask = async (text: string, at = 'run'): Promise<boolean> => {
+    const r = await replyTo({ id: `q${++n}`, kind: 'approve', at, text })
     return r.kind === 'approve' && r.approved
   }
   const answer = async (q: { at: string; reason: string; to: Escalation['to'] }): Promise<Answer | undefined> => {
@@ -369,7 +369,19 @@ async function main(argv: string[]): Promise<number> {
   const folder = createRun(path.join(repo, '.gw/runs'), routine)
   const host = pickHost(harness, args.values['claude-bin'], args.values['agy-bin'])
   const { ask, answer } = useInbox ? inbox(folder.dir) : terminalIo
-  const executor = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, judgeUsd: JUDGE_USD, calls })
+  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, judgeUsd: JUDGE_USD, calls })
+  // What the run has spent so far, failed attempts and judges included, so a Stop can still say it.
+  let spent = 0
+  const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)
+  const tally = async <T extends { usd?: number }>(p: Promise<T>): Promise<T> => {
+    try { const r = await p; spent += r.usd ?? 0; return r } catch (e) { spent += usdOf(e); throw e }
+  }
+  const executor: typeof inner = {
+    ...inner,
+    step: (s, ctx) => tally(inner.step(s, ctx)),
+    judge: (c, seen, signal) => tally(inner.judge(c, seen, signal)),
+    ...(inner.call ? { call: (c: Parameters<NonNullable<typeof inner.call>>[0], ctx: Parameters<NonNullable<typeof inner.call>>[1]) => tally(inner.call!(c, ctx)) } : {}),
+  }
 
   if (useInbox) {
     // The app that started this run may go away; a closed pipe must not end a run that is waiting on a question.
@@ -404,7 +416,7 @@ async function main(argv: string[]): Promise<number> {
     if (stopping) {
       stopped = true
       folder.append({ type: 'exit', at: routine.name, state: 'failed', reason: 'stopped from the app' })
-      folder.append({ type: 'end', state: 'failed' })
+      folder.append({ type: 'end', state: 'failed', usd: Math.round(spent * 1e6) / 1e6 })
       try { process.kill(-process.pid, 'SIGTERM') } catch { /* not a group leader: no sessions to take with us */ }
       process.exit(EXIT.failed)
     }

@@ -137,7 +137,7 @@ export type Evidence = 'transcript' | 'files' | 'app'
 export type Op = '==' | '!=' | '<' | '<=' | '>' | '>='
 export type Authority = 'deterministic' | 'llm' | 'human' | 'count'
 /** A judge's verdict also says what it was allowed to inspect and what it cited. */
-export type Verdict = { label?: string; pass: boolean; authority: Authority; detail: string; inspects?: Evidence[]; citations?: Citation[]; /** What a `best` join ranks passing candidates by: a judge's score, or a check's numeric value. */ score?: number; children?: Verdict[] }
+export type Verdict = { label?: string; pass: boolean; authority: Authority; detail: string; inspects?: Evidence[]; citations?: Citation[]; /** What a `best` join ranks passing candidates by: a judge's score, or a check's numeric value. */ score?: number; children?: Verdict[]; /** The judge session behind an llm verdict: its files are in judges/<n>/. */ judge?: { n: number; usd: number; session?: string; ended?: string } }
 /** A quote a judge gives for its verdict. The runner checks the quote is there before the verdict counts. */
 export type Citation = { source: 'file' | 'transcript'; path: string; line?: number; quote: string }
 /** What a person (or later an agent) answered to an escalation. */

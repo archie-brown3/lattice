@@ -17,7 +17,8 @@ import { createRun, type RunFolder } from './run-folder.ts'
 export type ExecutorDeps = {
   repo: string; run: RunFolder; routine: Routine
   host: Host // the real host (claude or agy), or a fake in tests
-  ask: (question: string) => Promise<boolean>
+  /** `at` is the block asking, so the question can be shown against it. */
+  ask: (question: string, at?: string) => Promise<boolean>
   answer?: (q: { at: string; key?: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
   home?: string
   harness?: 'claude' | 'agy'
@@ -296,7 +297,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       model: cond.model ?? JUDGE_MODEL, budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
       ended: out.ended, usd: out.usd, turns: out.turns, citations: valid, rejected,
     }, null, 2))
-    return { score: raw.score, reason: raw.reason, citations: valid, usd: out.usd }
+    return { score: raw.score, reason: raw.reason, citations: valid, usd: out.usd, judge: { n, ...(out.session ? { session: out.session } : {}), ended: out.ended } }
   }
 
   return {
@@ -304,7 +305,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     judge,
     pin,
     escalate: async (e) => ('person' in e.to ? answer(e) : undefined),
-    approve: (who) => d.ask(`${who}, do you approve?`),
+    approve: (who, at) => d.ask(`${at?.title ? `${at.title} — ` : ''}${who}, do you approve?`, at?.id),
     async call(c, ctx) {
       const callee = callees[path.normalize(c.routine)]
       if (!callee) throw new Error(`call ${c.id}: routine ${c.routine} was not loaded`)
@@ -319,7 +320,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       switch (s.run.kind) {
         case 'agent': return agent(s, s.run, ctx)
         case 'command': return { output: await command(s.run.command, ctx.signal) }
-        case 'human': return { output: { approved: await d.ask(`${s.run.who}: ${s.run.ask}`) } }
+        case 'human': return { output: { approved: await d.ask(`${s.run.who}: ${s.run.ask}`, s.id) } }
       }
     },
   }

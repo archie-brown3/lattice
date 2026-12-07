@@ -54,8 +54,8 @@ export function DesignBar({ name, detail, onStart }: { name: string; detail?: Ro
 }
 
 /** The toolbar over a run: where it is, and Stop while it is live. */
-export function RunBar({ routine, runId, status, live, onStop }: {
-  routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; onStop: () => Promise<string | undefined>
+export function RunBar({ routine, runId, status, live, usd, onStop }: {
+  routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; usd: number; onStop: () => Promise<string | undefined>
 }) {
   const [confirming, setConfirming] = useState(false)
   const [note, setNote] = useState<string>()
@@ -65,6 +65,7 @@ export function RunBar({ routine, runId, status, live, onStop }: {
       <span className="crumb">Runs <span>/</span> <b>{routine}</b> <span>/</span> <code>{runId}</code></span>
       <span className="status" data-state={status.state}><span className="dot" aria-hidden="true" />{status.text}</span>
       <span className="grow" />
+      <span className="ceiling" title="Spent so far, judges included once the run ends">Spent {money(usd)}</span>
       {note && <span className="note" role="status">{note}</span>}
       {live && (confirming ? (
         <>

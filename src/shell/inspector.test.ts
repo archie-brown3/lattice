@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Gate, Step } from '../core/model.ts'
-import { fresh } from '../demo.ts'
+import { fresh, reduce } from '../demo.ts'
 import { inspect, loadedOf, money, shapeErrors } from './inspect.ts'
 
 const agent: Step = { kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder', model: 'haiku', budget: { usd: 0.1, turns: 3 }, prompt: 'Write notes.md' }, in: ['plan'], out: ['file'] }
@@ -63,4 +63,15 @@ test('shape errors are the issues that keep a routine off the canvas', () => {
   const other = { level: 'error' as const, at: 'x', rule: 'unknown-ref', message: 'x' }
   assert.deepEqual(shapeErrors([other, shape]), [shape])
   assert.deepEqual(shapeErrors([other]), [])
+})
+
+test('a judge gate or loop lists its judge sessions in engineering under judges/<n>', () => {
+  const judgeGate: Gate = { kind: 'gate', id: 'check', pass: { kind: 'judge', criteria: ['good'], inspects: ['files'] } }
+  let live = fresh()
+  live = reduce(live, { type: 'verdict', at: 'check', verdict: { pass: false, authority: 'llm', detail: 'no', judge: { n: 1, usd: 0.0015, session: 'j-1', ended: 'success' } } })
+  live = reduce(live, { type: 'verdict', at: 'check', verdict: { pass: true, authority: 'llm', detail: 'ok', judge: { n: 2, usd: 0.0018, session: 'j-2', ended: 'success' } } })
+  assert.deepEqual(inspect(judgeGate, live).engineering.attempts, [
+    { n: 1, dir: 'judges', usd: 0.0015, ended: 'success', session: 'j-1' },
+    { n: 2, dir: 'judges', usd: 0.0018, ended: 'success', session: 'j-2' },
+  ])
 })

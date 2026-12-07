@@ -161,7 +161,7 @@ function RunView({ project, run, summary, selected, onSelect, onChanged }: {
 
   return (
     <>
-      <RunBar routine={name} runId={run} status={status} live={running} onStop={async () => {
+      <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} onStop={async () => {
         try { const r = await api.stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
       }} />
       <Questions project={project} run={run} live={running} moved={JSON.stringify([rawLive.states, rawLive.finished, Object.keys(rawLive.verdicts), rawLive.usd])} onChange={onChanged} onOpen={setWaitingOn} />

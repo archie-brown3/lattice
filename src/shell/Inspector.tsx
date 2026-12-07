@@ -51,20 +51,23 @@ export function Inspector({ block, live, issues, project, run, onClose }: {
 }
 
 function Attempts({ step, attempts, project, run }: { step: string; attempts: ReturnType<typeof inspect>['engineering']['attempts']; project: string; run?: string }) {
-  const [n, setN] = useState<number>()
+  const [open, setOpen] = useState<string>()
   return (
     <>
       <ul className="attempts">
-        {attempts.map((a) => (
-          <li key={a.n}>
-            <button className="attempt" aria-expanded={n === a.n} disabled={!run} onClick={() => setN(n === a.n ? undefined : a.n)}>
-              <span className="mono">#{a.n}</span>
+        {attempts.map((a) => {
+          const key = `${a.dir ?? step}/${a.n}`
+          return (
+          <li key={key}>
+            <button className="attempt" aria-expanded={open === key} disabled={!run} onClick={() => setOpen(open === key ? undefined : key)}>
+              <span className="mono">{a.dir === 'judges' ? `judge #${a.n}` : `#${a.n}`}</span>
               <span className="grow">{a.ended ?? ''}</span>
               <span className="mono" title={a.usd === undefined ? undefined : `$${a.usd.toFixed(4)}`}>{a.usd === undefined ? '' : money(a.usd)}</span>
             </button>
-            {n === a.n && run && <AttemptView project={project} run={run} step={step} n={a.n} session={a.session} />}
+            {open === key && run && <AttemptView project={project} run={run} step={a.dir ?? step} n={a.n} session={a.session} />}
           </li>
-        ))}
+          )
+        })}
       </ul>
     </>
   )

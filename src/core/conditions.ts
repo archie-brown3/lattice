@@ -14,8 +14,9 @@ export type Effects = {
   /** `signal` aborts when the candidate asking was cancelled, so the executor can stop the command. */
   command: (command: string, signal?: AbortSignal) => Promise<{ code: number; output: string }>
   /** Gets the whole condition, so the executor knows what the judge may inspect. `signal` as for `command`. */
-  judge: (c: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>, signal?: AbortSignal) => Promise<{ score: number; reason: string; citations: Citation[]; usd?: number }>
-  approve: (who: string) => Promise<boolean>
+  judge: (c: Extract<Condition, { kind: 'judge' }>, seen: Record<string, unknown>, signal?: AbortSignal) => Promise<{ score: number; reason: string; citations: Citation[]; usd?: number; judge?: { n: number; session?: string; ended?: string } }>
+  /** `at` is the block asking (its id and title), so a person sees what they are approving. */
+  approve: (who: string, at?: { id: string; title?: string }) => Promise<boolean>
 }
 
 export type EvalContext = {
@@ -64,9 +65,10 @@ async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
       if (c.sees?.length && Object.values(seen).every((v) => v === undefined)) {
         return { pass: false, authority: 'llm', detail: 'insufficient evidence: nothing to judge yet' }
       }
-      const { score, reason, citations } = await ctx.effects.judge(c, seen)
+      const { score, reason, citations, usd, judge: session } = await ctx.effects.judge(c, seen)
       const t = c.threshold ?? 0.8
-      const seenBy = { inspects: c.inspects, citations, score }
+      // The judge's own session, so its manifest and cost can be found from the verdict.
+      const seenBy = { inspects: c.inspects, citations, score, ...(session ? { judge: { ...session, usd: usd ?? 0 } } : {}) }
       // A verdict nobody can check is not a verdict, whatever the score.
       if (!citations.length) return { pass: false, authority: 'llm', detail: `no citation: judge scored ${score.toFixed(2)} but cited nothing (${reason})`, ...seenBy }
       return { pass: score >= t, authority: 'llm', detail: `judge scored ${score.toFixed(2)} (needs ${t}): ${reason}`, ...seenBy }

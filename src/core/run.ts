@@ -75,8 +75,9 @@ export type RunResult = { state: EndState; outputs: Outputs; usd: number }
 export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => void = () => {}, opts: { inputs?: Record<string, unknown>; signal?: AbortSignal } = {}): Promise<RunResult> {
   const now = exec.now ?? (() => Date.now())
   /** What a scope's conditions may call: its signal reaches the executor, and the judge's spend, thrown or not, goes in its tally. */
-  const effectsFor = (sc: Scope): Effects => ({
+  const effectsFor = (sc: Scope, at?: { id: string; title?: string }): Effects => ({
     ...exec,
+    approve: (who) => exec.approve(who, at),
     command: (c) => exec.command(c, sc.signal),
     judge: async (c, seen) => {
       try { const j = await exec.judge(c, seen, sc.signal); spend(sc, j.usd ?? 0); return j } catch (e) { spend(sc, usdOf(e)); throw e }
@@ -98,8 +99,8 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
     return v
   }
   /** undefined: the scope was cancelled while the condition ran, so nothing is recorded. */
-  const verdict = async (at: string, c: Parameters<typeof evaluate>[0], sc: Scope) => {
-    const v = await evaluate(c, { iteration: sc.iteration, outputs: sc.outputs, effects: effectsFor(sc) })
+  const verdict = async (at: string, c: Parameters<typeof evaluate>[0], sc: Scope, title?: string) => {
+    const v = await evaluate(c, { iteration: sc.iteration, outputs: sc.outputs, effects: effectsFor(sc, { id: at, ...(title ? { title } : {}) }) })
     return sc.signal?.aborted ? undefined : record(sc, at, v)
   }
 
@@ -188,7 +189,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
 
   async function gate(g: Gate, sc: Scope): Promise<Signal> {
     out(sc, { type: 'step', id: g.id, state: 'running' })
-    const v = await verdict(g.id, g.pass, sc)
+    const v = await verdict(g.id, g.pass, sc, g.title)
     if (!v) { out(sc, { type: 'step', id: g.id, state: 'cancelled' }); return 'cancelled' }
     if (v.pass) { out(sc, { type: 'step', id: g.id, state: 'done' }); return 'ok' }
     if (typeof g.onFail === 'object') {
@@ -241,7 +242,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
       out(sc, { type: 'iteration', loop: l.id, n: i })
       /** 'exit' when the exit holds; a signal when an escalation ended the run; undefined when it failed and the loop goes on. */
       const exitHolds = async (): Promise<Signal | undefined> => {
-        let v = await evaluate(l.until, { iteration: i, outputs: sc.outputs, effects: effectsFor(sc) })
+        let v = await evaluate(l.until, { iteration: i, outputs: sc.outputs, effects: effectsFor(sc, { id: l.id, ...(l.title ? { title: l.title } : {}) }) })
         if (sc.signal?.aborted) return 'cancelled'
         let moved: Awaited<ReturnType<typeof compare>> | undefined
         if (v.pass) {
@@ -278,7 +279,7 @@ export async function run(r: Routine, exec: Executor, emit: (e: RunEvent) => voi
 
   async function branch(b: Branch, sc: Scope): Promise<Signal> {
     const value = typeof b.on === 'string' ? resolve(b.on, sc.outputs) : undefined
-    const v = typeof b.on === 'string' ? undefined : await verdict(b.id, b.on, sc)
+    const v = typeof b.on === 'string' ? undefined : await verdict(b.id, b.on, sc, b.title)
     if (typeof b.on !== 'string' && !v) return 'cancelled'
     const key = typeof b.on === 'string' ? (value === undefined ? undefined : String(value)) : v?.pass ? 'pass' : 'fail'
     const matched = key !== undefined && Object.hasOwn(b.cases, key)

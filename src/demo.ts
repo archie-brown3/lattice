@@ -26,6 +26,8 @@ export type Live = {
   joins: Record<string, { join: string; ok: number; of: number; winner?: number }>
   /** The child run each call block started. */
   calls: Record<string, string>
+  /** Every judge session behind a block's verdicts, in order: its files are in judges/<n>/. */
+  judges: Record<string, NonNullable<Verdict['judge']>[]>
   usd: number
   started: number
   finished?: string
@@ -33,10 +35,12 @@ export type Live = {
 
 export const fresh = (): Live => ({
   states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {},
-  pins: {}, escalations: {}, routes: {}, routeValues: {}, items: {}, joins: {}, calls: {}, usd: 0, started: Date.now(),
+  pins: {}, escalations: {}, routes: {}, routeValues: {}, items: {}, joins: {}, calls: {}, judges: {}, usd: 0, started: Date.now(),
 })
 
 export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'reset' }
+
+const judgesIn = (v: Verdict): NonNullable<Verdict['judge']>[] => [...(v.judge ? [v.judge] : []), ...(v.children ?? []).flatMap(judgesIn)]
 
 export function reduce(s: Live, a: Action): Live {
   switch (a.type) {
@@ -48,7 +52,13 @@ export function reduce(s: Live, a: Action): Live {
       const { [a.loop]: _e, ...exits } = s.exits
       return { ...s, iterations: { ...s.iterations, [a.loop]: a.n }, verdicts, exits }
     }
-    case 'verdict': return { ...s, verdicts: { ...s.verdicts, [a.at]: a.verdict }, feedback: { ...s.feedback, [a.at]: a.verdict.pass ? '' : a.verdict.detail } }
+    case 'verdict': {
+      const found = judgesIn(a.verdict).filter((j) => !(s.judges[a.at] ?? []).some((k) => k.n === j.n))
+      return {
+        ...s, verdicts: { ...s.verdicts, [a.at]: a.verdict }, feedback: { ...s.feedback, [a.at]: a.verdict.pass ? '' : a.verdict.detail },
+        ...(found.length ? { judges: { ...s.judges, [a.at]: [...(s.judges[a.at] ?? []), ...found] } } : {}),
+      }
+    }
     case 'exit': return {
       ...s,
       exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } },
