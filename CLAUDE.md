@@ -1,6 +1,6 @@
 # Lattice
 
-An outer harness: routines of agent sessions built from seven blocks, run headless through inner harnesses (Claude Code, `agy` CLI), and managed and watched in a progressive-disclosure workspace app (simple enough for non-technical teams on the surface, full engineering controls on drill-in and CLI).
+An outer harness: routines of agent sessions built from seven blocks, run headless through inner harnesses (Claude Code, `agy` CLI, `pi -p --mode json`), and managed and watched in a progressive-disclosure workspace app (simple enough for non-technical teams on the surface, full engineering controls on drill-in and CLI).
 
 ## Where the truth lives
 
@@ -20,7 +20,7 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 ## Repo shape
 
 - `src/core/`: pure. Model, validator, conditions, walk, runner. Everything outside the process reaches it through the `Executor` type in `run.ts`, the one seam; tests drive it with a fake.
-- `src/node/`: the I/O shell (CLI `graph`, executor, headless hosts `host-claude.ts` and `host-agy.ts`, role snapshot, run folder).
+- `src/node/`: the I/O shell (CLI `graph`, executor, headless hosts `host-claude.ts`, `host-agy.ts` and `host-pi.ts`, role snapshot, run folder).
 - `src/*.tsx`, `src/graph.ts`, `src/layout.ts`: the app/canvas UI. Talks only to run files / the thin local HTTP JSON contract (no direct disk coupling, so a future cloud/VPS daemon can implement the same API).
 - `<project>/.lattice/` (any folder, git optional) holds `routines/` (`.json` for CLI/UI-editable routines, `.ts` also runnable), `roles/` and `runs/<id>/`; `log.jsonl` has one writer, the runner. `~/.config/lattice/projects.json` indexes registered projects.
 - `skills/lattice/`: shipped user-facing agent skill (`SKILL.md`, `patterns.md`) for designing, dry-running, and explaining Lattice routines via `graph`; symlinked at `.agents/skills/lattice` and `.claude/skills/lattice`.
@@ -28,12 +28,12 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 
 ## Current build order (agreed 2026-12-06)
 
-1. **Phase 2 (Guardrails) + lean `agy` CLI host** (`--harness claude|agy` runtime switch; no `harness` field in `model.ts` yet).
+1. **Phase 2 (Guardrails) + lean `agy` and `pi` CLI hosts** (`--harness claude|agy|pi` runtime switch, with `--model` and `--effort` run-wide overrides and `--pi-bin`; no `harness` field in `model.ts` yet).
 2. **CLI editing (`graph new/show/add/wrap/set/rm` on plain JSON) + App Shell MVP** (Projects sidebar, Routines Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar backed by `graph`).
 3. **Phase 6 (Remaining blocks: `branch`, `map`, `call`, joins)** landing directly into the app and CLI.
 4. **In-app visual editing** on top of the shared pure `edit` engine — Option A landed (2026-12-07): `PUT`/`POST` routine API with base-hash conflict checks, collapsible Blocks palette with semantic drag-and-drop into loops/maps and between blocks, distinct block silhouettes, plain-English Inspector + Condition & Branch-case editors + one-level Undo, native macOS folder picker, and in-app empty-state routine creator. Prompt-bar diff/Revert (Task C) remains.
 5. **Deferred:** Phase 3 (Memory / `--resume`), Phase 4 (Orchestration), Phase 5 (Self-improvement / proposals), and a persistent daemon for cloud/VPS execution (respected via the HTTP API boundary).
-6. **Guardrails backlog** (after a basic loop is proven with default agents; Archie, 2026-12-06): v1 sessions run with Archie's plugins, hooks and MCP plus the role's skills, with no `--safe-mode`; `settings: 'isolated'` (default) keeps his `~/.claude/CLAUDE.md` out via `claudeMdExcludes` (its rules are for interactive sessions), `'inherit'` lets it in. Later: isolation as per-part switches (`--setting-sources project,local`, `--strict-mcp-config`, `claudeMdExcludes`; all checked to work on 2.1.337), and blocking MCP apps that act (Slack, Stripe, calendar, deploys) for unattended builder steps.
+6. **Guardrails backlog** (after a basic loop is proven with default agents; Archie, 2026-12-06): v1 sessions run with Archie's plugins, hooks and MCP plus the role's skills, with no `--safe-mode`; `settings: 'isolated'` (default) keeps his `~/.claude/CLAUDE.md` out via `claudeMdExcludes` (its rules are for interactive sessions), `'inherit'` lets it in. Later: isolation as per-part switches (`--setting-sources project,local`, `--strict-mcp-config`, `claudeMdExcludes`; all checked to work on 2.1.337), blocking MCP apps that act (Slack, Stripe, calendar, deploys) for unattended builder steps, and the `pi` gaps: role hooks and `readonly.deny` have no `pi` equivalent yet, so a `pi` judge can read `.lattice/runs/**`.
 
 ## Gotchas
 
@@ -42,6 +42,7 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 - `claude -p` accepts `--append-system-prompt-file` and `--max-turns` though `--help` omits them.
 - Claude Code 2.1.337 (checked 2026-12-06): `--setting-sources project,local` drops `~/.claude/CLAUDE.md`, user plugins and user hooks (an earlier version still loaded the CLAUDE.md), and `--plugin-dir` skills and `--settings` hooks still load; auto-memory stays on. `--safe-mode` drops every customization, the role's `--plugin-dir` skills and `--settings` hooks included, and keeps the login. `--bare` also drops them but needs an API key. `CLAUDE_CONFIG_DIR` loses the login ("Not logged in").
 - Small Haiku experiments (cents) need no sign-off; tests never call the real `claude`.
+- `graph run --harness pi --model <model> --effort <level>` overrides every agent step; judges keep their own model, never the run-level effort, and `pi` drops Claude aliases (`haiku`, `sonnet`, `opus`), so a pi run falls back to the run-level model for judges. Free dry run: `--pi-bin "$(pwd)/src/node/fixtures/fake-pi-agent.mjs"` (absolute path; sessions spawn in the attempt folder).
 
 ## Working with Archie
 

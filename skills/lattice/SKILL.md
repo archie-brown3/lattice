@@ -5,7 +5,7 @@ description: Design, build, dry-run, run, and explain Lattice routines using the
 
 # Lattice (`graph` CLI)
 
-Lattice is an outer harness: you compose **routines** (nested trees of seven blocks) in plain `.json` files, and the **runner** steers inner-harness sessions (Claude Code, `agy`) within guardrails.
+Lattice is an outer harness: you compose **routines** (nested trees of seven blocks) in plain `.json` files, and the **runner** steers inner-harness sessions (Claude Code, `agy`, `pi`) within guardrails.
 
 Use this skill and its companion [patterns.md](patterns.md) together with the repo's [README.md](../../README.md) (`## Routine reference`) and [CONTEXT.md](../../CONTEXT.md) (domain terms). You do not need to read `src/` to design, build, run, or explain routines.
 
@@ -43,15 +43,20 @@ Follow this order whenever turning a spec or a vague intent into a working routi
 7. **Dry-run free with the fake agent** (zero LLM spend):
    ```bash
    npm run graph -- run <file> --yes --json --claude-bin "$(pwd)/src/node/fixtures/fake-agent.mjs"
+   npm run graph -- run <file> --yes --json --harness pi --pi-bin "$(pwd)/src/node/fixtures/fake-pi-agent.mjs"
    ```
-   - Always pass an **absolute path** to `--claude-bin` (sessions spawn in the attempt directory, so a relative path fails with `ENOENT`).
+   - Always pass an **absolute path** to the host binary (sessions spawn in the attempt directory, so a relative path fails with `ENOENT`).
+   - `fake-pi-agent.mjs` is the same recipe on the `pi` host; `fake-agy-agent.mjs` does it for `--harness agy`.
    - `fake-agent.mjs` writes `{ status: "done", summary: "ok", outputs: { done: true } }` by default.
    - Set `FAKE_RESULT='{"status":"done","summary":"ok","outputs":{"kind":"bug"}}'` when a step declares custom `out` fields or a branch/check reads them.
    - If the routine has an approval gate, pipe `printf 'y\n'` on stdin (with closed stdin, approvals fail as `no` and escalations pause with exit `4`).
 8. **Run once on Haiku** (small budget, e.g. `model: "haiku"`, `turns >= 6`, `usd: 0.1`, loop `limits.usd <= 0.3`):
    ```bash
    npm run graph -- run <file> --yes --json
+   # other harness or a run-wide override:
+   npm run graph -- run <file> --yes --json --harness pi --model <model> --effort low
    ```
+   `--model` and `--effort` apply to every agent step; judges keep their own model (Haiku unless the harness cannot take that alias, as `pi` cannot) and never inherit the run-level effort.
 9. **Read the run log and report:** inspect `<runDir>/log.jsonl` (final `end` line gives `state` and total `usd`) and `<runDir>/<step>/<n>/manifest.json` + `result.json`, then report the routine path, ceiling, dry-run result, and live run state + spend.
 
 ## 2. Invoking `graph` from anywhere
@@ -85,12 +90,13 @@ graph delete <file.json> [--json]            # delete an editable .json routine 
 | --- | --- |
 | **How is a loop kept from grading itself?** | Two mechanisms: (1) `until` is a condition object (`tests`, `check`, `judge`, `approval`) — never the agent's own say-so; an agent's work stays `claimed` until a test, check, or person verifies it. (2) **`pin`** fingerprints the routine snapshot, roles, and every glob listed in `pin` at loop start and before every exit. If any pinned file changes (or a new file matches a glob), the exit fails, `pin-changed` is logged, and the loop escalates and **pauses (exit code `4`)**. See `README.md` → *Guardrails* and `CONTEXT.md` → *Pinned*. |
 | **What is the cost ceiling?** | The worst-case spend of a run, computed before it starts as the sum of every cap: each agent step's `budget.usd` × iterations that can reach it, plus **$0.25** per judge condition, plus any `call`ed routines' ceilings (loops with `limits.usd` cap at `limits.usd` + one round; branches take their dearest case; maps multiply by `max`). Shown by `graph validate` and before `graph run`; **`graph run` asks for confirmation above $5 or when unbounded** (`--yes` skips the confirmation). See `README.md` → *Cost ceiling*. |
-| **How do I try a routine without spending money?** | Pass `--claude-bin <lattice-repo>/src/node/fixtures/fake-agent.mjs` to `graph run` (with `--yes`). Override step outputs via the `FAKE_RESULT` env var. For `--harness agy`, use `--agy-bin <lattice-repo>/src/node/fixtures/fake-agy-agent.mjs`. |
+| **How do I try a routine without spending money?** | Point the host at a fixture: `--claude-bin <lattice-repo>/src/node/fixtures/fake-agent.mjs` to `graph run` (with `--yes`). Override step outputs via the `FAKE_RESULT` env var. For `--harness agy`, use `--agy-bin <lattice-repo>/src/node/fixtures/fake-agy-agent.mjs`; for `--harness pi`, `--pi-bin <lattice-repo>/src/node/fixtures/fake-pi-agent.mjs`. |
+| **Which inner harness, model and reasoning level?** | `graph run` takes `--harness claude|agy|pi` (default `claude`), plus `--model <model>` and `--effort off|minimal|low|medium|high|xhigh|max`. Both overrides beat every step's own `model`/`effort`; `claude` and `agy` clamp or drop `off`/`minimal`. `pi` takes a pi model id (it drops Claude aliases like `haiku`), so a pi run with `--model` also uses it for judges. The app's Toolbar offers the same three pickers, fed by `GET /api/harnesses`. |
 | **Where is a run's evidence stored?** | In `<project>/.lattice/runs/<id>/`: `routine.json` (snapshot as run), `log.jsonl` (append-only run log; the runner is its sole writer; ends with an `end` line carrying total `usd`), per-attempt `<step>/<n>/` (`instructions.md`, `prompt.md`, `manifest.json`, `result.json`, `transcript.jsonl`), and `judges/<n>/` for judge sessions. See `README.md` → *Editing a routine*. |
 | **How does a person answer a question (approval or escalation)?** | (1) **In the app:** the question strip under the toolbar (**Approve**/**Reject**, or **Continue**/**Stop run**/**Pause run** with an optional note). (2) **On the terminal:** `y`/`n` for approvals, `y|continue|n|stop [note]` for escalations (piped stdin works; closed stdin fails approvals and pauses escalations with exit `4`). (3) **Headless scripts/agents:** `graph run --yes --inbox` writes questions to `<runDir>/questions.jsonl` and reads matching replies from `<runDir>/answers.jsonl`. See `README.md` → *Answering from the CLI*. |
 | **What are all the block and condition shapes?** | `README.md` → *Routine reference* (*Blocks*, *Conditions*, *Roles*) and [patterns.md](patterns.md). |
 | **What do the domain terms mean?** | `CONTEXT.md` (Project, Routine, Block, Condition, Verdict, Citation, Manifest, Claimed vs Verified, Limit vs Budget, Pinned, Escalation, Question, Join, Scope). |
-| **What does `settings: "isolated"` vs `"inherit"` do?** | `isolated` (default) keeps personal `~/.claude/CLAUDE.md` out while loading your plugins/hooks/MCP plus the role's skills and hooks. `inherit` lets `~/.claude/CLAUDE.md` in (and skips role skills/hooks). Judges always run in `--safe-mode` on Haiku by default, inspecting only what `inspects` allows. |
+| **What does `settings: "isolated"` vs `"inherit"` do?** | `isolated` (default) keeps personal `~/.claude/CLAUDE.md` out while loading your plugins/hooks/MCP plus the role's skills and hooks. `inherit` lets `~/.claude/CLAUDE.md` in (and skips role skills/hooks). Judges always run in `--safe-mode` on Haiku by default, inspecting only what `inspects` allows. On `pi`, `--no-context-files` keeps the project's `AGENTS.md`/`CLAUDE.md` out too, and a judge's default `haiku` is replaced by the run-level model. |
 
 ## 4. Referencing outputs and special fields
 

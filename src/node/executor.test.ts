@@ -583,7 +583,7 @@ test('a citation by absolute path inside the project counts, kept relative', asy
   assert.deepEqual(r.citations.map((c) => c.path), ['hello.txt'])
 })
 
-test('run-level model and effort overrides apply to both agent steps and judges', async () => {
+test('run-level model and effort apply to agent steps; judges keep their own model and no run-level effort', async () => {
   const work: Step = { kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'work', model: 'haiku', effort: 'low', prompt: 'go' } }
   const cond = judge(['good'], ['files'], ['work'])
   const t = setup({
@@ -596,8 +596,8 @@ test('run-level model and effort overrides apply to both agent steps and judges'
 
   assert.equal(t.calls[0].spec.model, 'openai/gpt-5.4', 'the run-level model beats the step model')
   assert.equal(t.calls[0].spec.effort, 'xhigh', 'the run-level effort beats the step effort')
-  assert.equal(t.calls[1].spec.model, 'openai/gpt-5.4', 'the run-level model also beats the judge default')
-  assert.equal(t.calls[1].spec.effort, 'xhigh')
+  assert.equal(t.calls[1].spec.model, 'openai/gpt-5.4', 'pi drops the Claude `haiku` alias, so the run-level model replaces the judge default')
+  assert.equal(t.calls[1].spec.effort, undefined, 'a judge never inherits the run-level effort')
 
   const agentManifest = JSON.parse(t.read('work', '1', 'manifest.json'))
   assert.equal(agentManifest.harness, 'pi')
@@ -605,5 +605,45 @@ test('run-level model and effort overrides apply to both agent steps and judges'
   assert.equal(agentManifest.effort, 'xhigh')
   const judgeManifest = JSON.parse(t.read('judges', '1', 'manifest.json'))
   assert.equal(judgeManifest.model, 'openai/gpt-5.4')
-  assert.equal(judgeManifest.effort, 'xhigh')
+  assert.equal(judgeManifest.effort, undefined)
+})
+
+test('a claude run with --model keeps judges on haiku with no effort', async () => {
+  const cond = judge(['good'], ['files'])
+  const t = setup({
+    deps: { harness: 'claude', model: 'opus', effort: 'max' },
+    script: () => ({ outcome: { structured: { score: 1, reason: 'ok', citations: [] } } }),
+  })
+  await t.exec.judge(asJudge(cond), {})
+
+  assert.equal(t.calls[0].spec.model, 'haiku', 'claude still honours the deliberate Haiku-judge default')
+  assert.equal(t.calls[0].spec.effort, undefined, 'the run-level effort is not a judge knob')
+  const m = JSON.parse(t.read('judges', '1', 'manifest.json'))
+  assert.equal(m.model, 'haiku')
+  assert.equal(m.effort, undefined)
+})
+
+test("a judge's own model always wins over the run-level model", async () => {
+  const cond = { ...judge(['good'], ['files']), model: 'claude/haiku-4-5' }
+  const t = setup({
+    deps: { harness: 'pi', model: 'openai/gpt-5.4' },
+    script: () => ({ outcome: { structured: { score: 1, reason: 'ok', citations: [] } } }),
+  })
+  await t.exec.judge(asJudge(cond), {})
+
+  assert.equal(t.calls[0].spec.model, 'claude/haiku-4-5')
+  assert.equal(JSON.parse(t.read('judges', '1', 'manifest.json')).model, 'claude/haiku-4-5')
+})
+
+test('a judge manifest records the model requested and the model the host actually ran', async () => {
+  const cond = judge(['good'], ['files'])
+  const t = setup({
+    deps: { harness: 'pi', model: 'openai/gpt-5.4' },
+    script: () => ({ outcome: { structured: { score: 1, reason: 'ok', citations: [] }, loaded: { model: 'pi-default-model', tools: [], mcp_servers: [], skills: [], plugins: [], claude_code_version: '0', permissionMode: 'x' } } }),
+  })
+  await t.exec.judge(asJudge(cond), {})
+
+  const m = JSON.parse(t.read('judges', '1', 'manifest.json'))
+  assert.equal(m.model, 'openai/gpt-5.4', 'the model actually requested')
+  assert.equal(m.loadedModel, 'pi-default-model', 'the model the host reported running, so a dropped alias is visible')
 })

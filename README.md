@@ -53,8 +53,8 @@ Early prototype, December 2026. Nothing here is stable.
 | Part | State |
 | --- | --- |
 | Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate, parallel, branch, map and call, with the joins all, any, first and best by, pinning, escalation (pause default) and citation-checked judge verdicts. |
-| Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code and `agy` CLI hosts, the guardrailed executor, the project registry and the local HTTP API (`api.ts`). |
-| CLI (`graph`) | Project registry (`project list\|add\|rm`), routine file CRUD (`ls`, `new`, `delete`), `validate` (including role/skill/hook checks), `run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause), block editing on plain JSON (`show`, `add`, `wrap`, `set`, `rm`), and `graph ui`. |
+| Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code, `agy` CLI and `pi -p --mode json` hosts, the guardrailed executor, the project registry and the local HTTP API (`api.ts`). |
+| CLI (`graph`) | Project registry (`project list\|add\|rm`), routine file CRUD (`ls`, `new`, `delete`), `validate` (including role/skill/hook checks), `run` (with `--harness claude\|agy\|pi`, `--model`, `--effort`, `--pi-bin`, terminal approvals and escalations, exit code 4 on pause), block editing on plain JSON (`show`, `add`, `wrap`, `set`, `rm`), and `graph ui`. |
 | App (`src/shell`, `src/canvas.tsx`) | Working. Projects (native macOS folder picker + paste fallback), routines and runs; Design and Runs views; collapsible Blocks palette with drag-and-drop into loops and between blocks; distinct block silhouettes; plain-English Node Inspector with inline field, condition, and branch-case editing + Undo; start, stop, approve and answer escalations; and an NL prompt bar backed by `graph`. |
 | Routine files | Plain JSON (`.lattice/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
 | Real agents | Proven on Haiku: loops that stop at their limit, pinned files that pause a run, escalations answered in the app, judges that must cite, and an agent building a routine through `graph` alone. |
@@ -116,13 +116,14 @@ A routine is a plain `.json` file, or a TypeScript file whose default export is 
 
 ```bash
 npm run graph -- validate <routine.json|routine.ts> [--json]
-npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy] [--claude-bin <path>] [--agy-bin <path>]
+npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy|pi] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>]
 ```
 
 - `validate` prints the validator's issues (including missing roles, skills, or hooks, and a `call`'s callees: `call-missing`, `call-cycle`, `call-inputs`, `call-invalid`) and exits 1 on any error. It ends with `Cost ceiling: …`, callees included. `--json` prints `{ ok, issues, ceiling }` as one object, for agents.
-- `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness agy` switches to the headless `agy` CLI adapter; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
+- `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness agy|pi` switches to the headless `agy` CLI or `pi -p --mode json` adapter; `--model` and `--effort` override the model and reasoning level of every agent step (judges keep their own model, and `haiku` unless the harness cannot take it, with no run-level effort); `--claude-bin`, `--agy-bin` and `--pi-bin` replace the host binary; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
+- Free dry run: point a host at a fixture, e.g. `--pi-bin "$(pwd)/src/node/fixtures/fake-pi-agent.mjs"` (or `fake-agent.mjs`, `fake-agy-agent.mjs`). Absolute paths only: sessions spawn in the attempt directory. `FAKE_RESULT` overrides what the fake agent reports.
 - Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 4 paused (unanswered escalation), 1 failed or refused.
-- A real run starts headless Claude Code sessions and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
+- A real run starts headless sessions in the chosen harness and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
 
 ## The app
 
@@ -317,12 +318,13 @@ echo '{"id":"q2","kind":"escalation","decision":"continue","note":"use notes.md"
 - Each judge condition counts $0.25, a judge session's fixed cap.
 - A loop counts (its body + its judges) × `limits.iterations`. With `limits.usd`, it is at most that limit plus one more round, because the limit is checked between rounds. So one $0.08 step and a judge, 3 rounds, `limits.usd` 0.30: $0.30 + $0.33 = $0.63.
 - A branch counts its dearest case, a parallel all branches, a map `max` × its body, a call the called routine's ceiling.
+- Spend is what the harness reports. A provider that reports zero cost (an OAuth or subscription provider such as `openai-codex`, or `ollama`) never trips a dollar cap, so there the ceiling is not a guarantee.
 
 ## Layout
 
 ```
 src/core/      pure: model, conditions, validator, runner, cost ceiling, factory template, examples, tests
-src/node/      the I/O shell: graph CLI, executor, Claude Code and agy hosts, run folder, projects, HTTP API, launcher
+src/node/      the I/O shell: graph CLI, executor, Claude Code, agy and pi hosts, run folder, projects, HTTP API, launcher
 src/shell/     the app: sidebar, Design and Runs views, Node Inspector, questions, prompt bar
 src/canvas.tsx the canvas the app and the legacy routes share
 src/graph.ts   routine tree → canvas nodes and edges (edges are derived, never stored)
