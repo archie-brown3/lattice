@@ -1,6 +1,6 @@
 // The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types only, so both sides import it
 // and a future daemon implements exactly this. No UI module imports `src/node/*`.
-import type { Escalation, Routine } from './core/model.ts'
+import type { Effort, Escalation, Routine } from './core/model.ts'
 import type { Issue } from './core/validate.ts'
 
 export type ProjectSummary = { id: string; name: string; path: string; missing: boolean; git: boolean }
@@ -23,9 +23,15 @@ export type Reply =
 export type AttemptDetail = { step: string; n: number; manifest?: unknown; result?: unknown; transcriptPath: string }
 export type ApiError = { error: string }
 
+export const HARNESSES = ['claude', 'agy', 'pi'] as const
+export type Harness = (typeof HARNESSES)[number]
+export type ModelOption = { id: string; label: string; provider?: string; thinking?: boolean }
+export type HarnessInfo = { id: Harness; label: string; efforts: Effort[]; models: ModelOption[] }
+export type StartOptions = { harness: Harness; model?: string; effort?: Effort }
+
 /** What the server needs to start, stop and prompt. Server-side only; here so the handler and the launcher share it without importing each other. */
 export type Launcher = {
-  start(project: string, file: string, o: { harness: 'claude' | 'agy' }): Promise<{ run: string }>
+  start(project: string, file: string, o: StartOptions): Promise<{ run: string }>
   stop(project: string, run: string): { stopped: boolean; reason?: string }
   prompt(project: string, text: string, file?: string): Promise<{ ok: boolean; summary: string; file?: string; usd: number }>
 }

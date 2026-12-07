@@ -205,3 +205,13 @@ test('an aborted signal never spawns', async () => {
   const out = await start({ ...spec, signal: AbortSignal.abort() })
   assert.deepEqual(out, { session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
 })
+
+test('claude omits --effort for off and clamps minimal to low', async () => {
+  const off = setup('success', { effort: 'off' })
+  await start(off.spec)
+  assert.ok(!off.argv().includes('--effort'))
+
+  const min = setup('success', { effort: 'minimal' })
+  await start(min.spec)
+  assert.equal(min.argv()[min.argv().indexOf('--effort') + 1], 'low')
+})

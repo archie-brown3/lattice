@@ -68,7 +68,8 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   for (const dir of spec.addDirs ?? []) args.push('--add-dir', dir)
   const b = spec.budget ?? {}
   if (spec.model) args.push('--model', spec.model)
-  if (spec.effort) args.push('--effort', spec.effort)
+  const effort = spec.effort === 'off' ? undefined : spec.effort === 'minimal' ? 'low' : spec.effort
+  if (effort) args.push('--effort', effort)
   if (b.turns !== undefined) args.push('--max-turns', String(b.turns))
   if (b.usd !== undefined) args.push('--max-budget-usd', String(b.usd))
   if (spec.jsonSchema) args.push('--json-schema', JSON.stringify(spec.jsonSchema))

@@ -34,13 +34,16 @@ export type Step = Base & {
   out?: string[]
 }
 
+export const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = (typeof EFFORTS)[number]
+
 export type AgentRun = {
   kind: 'agent'
   /** A role file in .lattice/roles/: operating rules, skills, hooks. */
   role: string
   prompt?: string
   model?: string
-  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  effort?: Effort
   /** Sources beyond the role, within a token budget. */
   context?: Context
   /** Next attempt: fresh with a handoff (default) or resume the session. */

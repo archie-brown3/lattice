@@ -32,7 +32,8 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   }
   for (const dir of spec.addDirs ?? []) args.push('--add-dir', dir)
   if (spec.model && !CLAUDE_ALIASES.has(spec.model)) args.push('--model', spec.model)
-  if (spec.effort) args.push('--effort', spec.effort)
+  const effort = spec.effort === 'off' ? undefined : spec.effort === 'minimal' ? 'low' : spec.effort
+  if (effort) args.push('--effort', effort)
   if (spec.jsonSchema) args.push('--json-schema', JSON.stringify(spec.jsonSchema))
 
   if (spec.signal?.aborted) return Promise.resolve({ session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
