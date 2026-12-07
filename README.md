@@ -2,6 +2,10 @@
 
 # LATTICE
 
+<p align="center">
+  <img src="docs/lattice-logo.png" width="360" height="189" alt="Lattice" />
+</p>
+
 **OPEN-SOURCE AGENT ORCHESTRATION**
 
 *Compose. Execute. Observe.*
@@ -37,7 +41,7 @@ Early prototype, December 2026. Nothing here is stable.
 | Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate, parallel, branch, map and call, with the joins all, any, first and best by, pinning, escalation (pause default) and citation-checked judge verdicts. |
 | Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code and `agy` CLI hosts, the guardrailed executor, the project registry and the local HTTP API (`api.ts`). |
 | CLI (`graph`) | `graph validate` (including role/skill/hook checks) and `graph run` (with `--harness claude\|agy`, terminal approvals and escalations, exit code 4 on pause). Routine editing on plain JSON: `new`, `show`, `add`, `wrap`, `set`, `rm` (see "Editing a routine"). `graph run --inbox` and `graph ui` serve the app. |
-| App (`src/shell`, `src/canvas.tsx`) | Working. Projects, routines and runs; Design and Runs views; start, stop, approve and answer escalations; the Node Inspector; a prompt bar that edits routines through `graph`. The canvas draws every block live. |
+| App (`src/shell`, `src/canvas.tsx`) | Working. Projects (native macOS folder picker + paste fallback), routines and runs; Design and Runs views; collapsible Blocks palette with drag-and-drop into loops and between blocks; distinct block silhouettes; plain-English Node Inspector with inline field, condition, and branch-case editing + Undo; start, stop, approve and answer escalations; and an NL prompt bar backed by `graph`. |
 | Routine files | Plain JSON (`.lattice/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
 | Real agents | Proven on Haiku: loops that stop at their limit, pinned files that pause a run, escalations answered in the app, judges that must cite, and an agent building a routine through `graph` alone. |
 
@@ -110,8 +114,8 @@ npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--har
 
 Run it with `npm run dev`, or `npm run build && npm run graph -- ui` (serves on 127.0.0.1:4317).
 
-- **Projects.** Any folder works; git is optional. Add one in the sidebar by pasting its path (⌥⌘C in Finder copies it). A folder that has moved shows as "missing" with a Remove button, and Remove never touches the folder.
-- **Design** shows a routine's blocks on the canvas, with its validity and cost ceiling. Select a block to open the Node Inspector: a summary, the block's definition and issues, and an Engineering level with each attempt's cost, manifest, result and a copyable `claude --resume` command. **Start run** asks first when the ceiling is above $5 or unbounded.
+- **Projects.** Any folder works; git is optional. Click **Add a folder…** in the sidebar to choose one via the native Finder dialog on macOS (with a **Paste path** fallback). A folder that has moved shows as "missing" with a Remove button, and Remove never touches the folder.
+- **Design** shows a routine's blocks on the canvas with distinct silhouettes per block kind, its validity, and its cost ceiling. Create a routine directly in the app (**New loop** / **Blank routine** or **+ New routine** in the sidebar), drag blocks from the collapsible **Blocks** palette into loops or between blocks, and click any block (including loop exits and joins) to edit its settings, conditions, or branch cases in plain English in the Node Inspector (with one-level Undo / `⌘Z`). **Start run** asks first when the ceiling is above $5 or unbounded.
 - **Runs** lists past and live runs, newest first. A live run's canvas follows its log, and **Stop** ends it. When a run asks a question (an approval or an escalation), a strip under the toolbar shows it. Approve or Reject, or Continue, Stop run or Pause run with an optional note. Answers are written to the run folder, so they survive a server restart.
 - **Prompt bar.** Describe a routine, or a change to the open one, in plain words. One Sonnet agent carries it out with the `graph` editing commands, at most 40 turns and $0.50 a prompt, with no conversation history.
 - **Legacy routes.** `?demo` plays the scripted demo, and `?run=<id>` opens the old single-run view of `/.lattice/runs/<id>/`. The bare URL opens the app.
@@ -332,5 +336,5 @@ Published prototypes (private claude.ai artifacts):
 
 ## Next
 
-- Visual editing on the canvas, on top of the shared `edit` engine (a proposal is in `docs/plans/`).
+- Prompt-bar diff highlighting and one-click Revert (Task C of `docs/plans/visual-editing-proposal.md`).
 - Later: memory and `--resume` (phase 3), orchestration (phase 4), self-improvement proposals (phase 5), stricter isolation, and a persistent daemon for cloud or VPS runs behind the same HTTP API.

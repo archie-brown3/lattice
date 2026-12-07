@@ -23,14 +23,15 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 - `src/node/`: the I/O shell (CLI `graph`, executor, headless hosts `host-claude.ts` and `host-agy.ts`, role snapshot, run folder).
 - `src/*.tsx`, `src/graph.ts`, `src/layout.ts`: the app/canvas UI. Talks only to run files / the thin local HTTP JSON contract (no direct disk coupling, so a future cloud/VPS daemon can implement the same API).
 - `<project>/.lattice/` (any folder, git optional) holds `routines/` (`.json` for CLI/UI-editable routines, `.ts` also runnable), `roles/` and `runs/<id>/`; `log.jsonl` has one writer, the runner. `~/.config/lattice/projects.json` indexes registered projects.
-- `.agents/skills/lead/`: the Lead role for multi-agent work in Herdr.
+- `skills/lattice/`: shipped user-facing agent skill (`SKILL.md`, `patterns.md`) for designing, dry-running, and explaining Lattice routines via `graph`; symlinked at `.agents/skills/lattice` and `.claude/skills/lattice`.
+- `.agents/skills/lead/`: the internal Lead role for multi-agent work in Herdr.
 
 ## Current build order (agreed 2026-12-06)
 
 1. **Phase 2 (Guardrails) + lean `agy` CLI host** (`--harness claude|agy` runtime switch; no `harness` field in `model.ts` yet).
 2. **CLI editing (`graph new/show/add/wrap/set/rm` on plain JSON) + App Shell MVP** (Projects sidebar, Routines Design view, Runs history/live view, Start/Stop/Approve/Escalate controls, progressive-disclosure Node Inspector, and a minimal in-app NL prompt bar backed by `graph`).
 3. **Phase 6 (Remaining blocks: `branch`, `map`, `call`, joins)** landing directly into the app and CLI.
-4. **In-app visual editing** on top of the shared pure `edit` engine.
+4. **In-app visual editing** on top of the shared pure `edit` engine — Option A landed (2026-12-07): `PUT`/`POST` routine API with base-hash conflict checks, collapsible Blocks palette with semantic drag-and-drop into loops/maps and between blocks, distinct block silhouettes, plain-English Inspector + Condition & Branch-case editors + one-level Undo, native macOS folder picker, and in-app empty-state routine creator. Prompt-bar diff/Revert (Task C) remains.
 5. **Deferred:** Phase 3 (Memory / `--resume`), Phase 4 (Orchestration), Phase 5 (Self-improvement / proposals), and a persistent daemon for cloud/VPS execution (respected via the HTTP API boundary).
 6. **Guardrails backlog** (after a basic loop is proven with default agents; Archie, 2026-12-06): v1 sessions run with Archie's plugins, hooks and MCP plus the role's skills, with no `--safe-mode`; `settings: 'isolated'` (default) keeps his `~/.claude/CLAUDE.md` out via `claudeMdExcludes` (its rules are for interactive sessions), `'inherit'` lets it in. Later: isolation as per-part switches (`--setting-sources project,local`, `--strict-mcp-config`, `claudeMdExcludes`; all checked to work on 2.1.337), and blocking MCP apps that act (Slack, Stripe, calendar, deploys) for unattended builder steps.
 

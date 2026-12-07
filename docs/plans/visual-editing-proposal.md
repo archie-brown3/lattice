@@ -1,6 +1,6 @@
 # In-app visual editing: architecture proposal
 
-**Status: proposal, awaiting Archie's approval. No code until approved.** Build-order item 4 (CLAUDE.md). Written 2026-12-06 against `629a2ee`. It went through `/ponytail` (the ladder, applied to every element below) and `/council` (five advisors, peer review and a chairman; verdict at the end).
+**Status: Option A approved & core shipped on 2026-12-07 (`f35a214`, `1d30dc7`, `53edce6`).** Built: `PUT`/`POST` routine write path with canonical-JSON base hash + Undo (Task A), viewport-preserving canvas without remounting (Task B), collapsible Blocks palette with semantic drop zones into loops/maps and between blocks, distinct block silhouettes per kind, plain-English Inspector field/condition/branch-case editing & Delete (Tasks D/E), native macOS folder picker, and in-app New routine/loop empty state. Remaining from this proposal: Task C (prompt-bar diff marks and Revert). Originally written 2026-12-06 against `629a2ee`.
 
 **Read first:** `CONTEXT.md` (Edit, Snapshot, Routine), `docs/adr/0002` (plain JSON, HTTP API boundary), `docs/plans/phase-7-cli-editing.md` (the edit engine; its approved decision 2 says visual editing "layers on top of `tryEdit` + `editFile` (with a base hash)"), and `docs/plans/app-shell-mvp.md`.
 
