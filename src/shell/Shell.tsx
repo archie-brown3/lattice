@@ -7,7 +7,7 @@ import { fresh, type Live } from '../demo.ts'
 import { fetchRoutine, markWaiting, runStatus, useRunLog } from '../live.ts'
 import type { Routine, RunState } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
-import type { PaletteKind } from './blocks.ts'
+import { makeBlock, type PaletteKind } from './blocks.ts'
 import { api, duration, firstOpenable, routineFile, runBase, useRoute, type Route } from './client.ts'
 import { useEditor, type Editor } from './editor.ts'
 import { loadFailure, shapeErrors } from './inspect.ts'
@@ -100,7 +100,22 @@ export default function Shell() {
       return <RunView key={base} project={picked.id} run={route.run} summary={summary} file={summary && routineFile(routines.data, summary.routine)}
         selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onChanged={runs.reload} onDesign={(f) => nav({ routine: f })} onStarted={started} />
     }
-    if (routines.data?.length === 0) return <><Note bar>No routines yet. Describe one in the prompt bar, or run <code>graph new</code>.</Note><PromptBar {...prompt(picked.id)} onDone={changed} /></>
+    if (routines.data?.length === 0) return (
+      <>
+        <EmptyRoutines
+          onCreate={async (name, withLoop) => {
+            const created = await api.createRoutine(picked.id, name)
+            if (withLoop && created.routine && created.version) {
+              const loop = makeBlock('loop', created.routine, created.roles?.[0] ?? 'builder')
+              await api.saveRoutine(picked.id, created.file, { base: created.version, routine: { ...created.routine, blocks: [loop] } })
+            }
+            routines.reload()
+            nav({ routine: created.file })
+          }}
+        />
+        <PromptBar {...prompt(picked.id)} onDone={changed} />
+      </>
+    )
     if (!file) return <Note bar>{routines.error ?? 'Loading…'}</Note>
     return <DesignView key={`${picked.id}/${file}`} file={file} bar={prompt(picked.id)} selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onEdited={changed} onStarted={started} />
   })()
@@ -242,6 +257,47 @@ function RunView({ project, run, summary, file, selected, onSelect, onChanged, o
         : 'error' in found ? <Note mono bad>{found.error}</Note>
         : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>
           <Panel routine={found.routine} id={selected} live={live} project={project} run={run} onClose={() => onSelect(null)} /></div>}
+    </>
+  )
+}
+
+/** Empty state for a project with no routines yet: create a routine directly without touching the terminal. */
+function EmptyRoutines({ onCreate }: { onCreate: (name: string, withLoop: boolean) => Promise<void> }) {
+  const [name, setName] = useState('my-loop')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const create = async (withLoop: boolean) => {
+    const clean = name.trim() || 'my-loop'
+    setBusy(true); setError(undefined)
+    try { await onCreate(clean, withLoop) } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+  return (
+    <>
+      <header className="bar" />
+      <div className="stage">
+        <div className="empty-card">
+          <h2>Create your first routine</h2>
+          <p>Name a routine to open the visual editor and building blocks, or describe one in the prompt bar below.</p>
+          <div className="empty-form">
+            <input
+              value={name}
+              onChange={(e) => { setName(e.target.value); setError(undefined) }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !busy) void create(true) }}
+              placeholder="my-loop"
+              aria-label="New routine name"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <button type="button" className="btn accent" disabled={busy || !name.trim()} onClick={() => void create(true)}>
+              {busy ? 'Creating…' : 'New loop'}
+            </button>
+            <button type="button" className="btn" disabled={busy || !name.trim()} onClick={() => void create(false)}>
+              Blank routine
+            </button>
+          </div>
+          {error && <p className="hint bad" role="alert">{error}</p>}
+        </div>
+      </div>
     </>
   )
 }

@@ -106,7 +106,7 @@ function NewRoutine({ onCreate }: { onCreate: (name: string) => Promise<void> })
     if (!name.trim()) return
     try { await onCreate(name.trim()); close() } catch (err) { setError((err as Error).message) }
   }
-  if (!open) return <button className="link" onClick={() => setOpen(true)}>New routine…</button>
+  if (!open) return <button className="link" onClick={() => setOpen(true)}>+ New routine</button>
   return (
     <form className="add" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape') close() }}>
       <input ref={input} value={name} onChange={(e) => { setName(e.target.value); setError(undefined) }} placeholder="my-loop" aria-label="Routine name" spellCheck={false} autoComplete="off" />
