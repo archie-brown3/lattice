@@ -63,8 +63,9 @@ type Cut = { source: string; kept: number; of: number }
 /** Every unique role name referenced by agent steps and judge conditions in a routine. */
 export function referencedRoles(r: Routine): string[] {
   const roles = new Set<string>()
-  const fromCond = (c: Condition) => {
-    for (const l of leaves(c)) if (l.kind === 'judge' && l.role) roles.add(l.role)
+  // `c` can be missing in agent-written JSON (a loop with no until): the validator reports that, so read nothing here.
+  const fromCond = (c: Condition | undefined) => {
+    if (c) for (const l of leaves(c)) if (l.kind === 'judge' && l.role) roles.add(l.role)
   }
   for (const { block } of walk(r.blocks)) {
     if (block.kind === 'step' && block.run.kind === 'agent') roles.add(block.run.role)

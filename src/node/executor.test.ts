@@ -538,3 +538,9 @@ test('an escalation question carries the map item that asked', async () => {
   await t.exec.escalate({ at: 'g', key: 'm[1]/', reason: 'why', to: { person: 'sam' } })
   assert.equal((asked[0] as { key?: string }).key, 'm[1]/')
 })
+
+test('referencedRoles survives a loop with no until, so validate can report it', () => {
+  // Agent-written JSON can leave out a loop's exit; the validator's loop-exit error must be what the user sees, not a crash.
+  const r = { name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', body: [{ kind: 'step', id: 's', run: { kind: 'agent', role: 'r' } }] }] } as unknown as Routine
+  assert.deepEqual(referencedRoles(r), ['r'])
+})

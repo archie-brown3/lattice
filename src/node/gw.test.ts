@@ -657,3 +657,12 @@ test('SIGTERM cancels the child run through the signal, then logs the parent sto
   assert.equal(log.filter((e) => e.type === 'end').length, 1)
   await until(() => { try { process.kill(agent, 0); return false } catch { return true } })
 })
+
+test('validate reports a loop with no until as an error, without crashing', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'gw-noexit-'))
+  const file = path.join(dir, 'r.json')
+  writeFileSync(file, JSON.stringify({ name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', limits: { iterations: 2 }, body: [{ kind: 'step', id: 's', run: { kind: 'command', command: 'true' } }] }] }))
+  const r = spawnSync('node', [gw, 'validate', file, '--json'], { cwd: dir, encoding: 'utf8' })
+  assert.equal(r.status, 1, r.stderr)
+  assert.ok(JSON.parse(r.stdout).issues.some((i: { rule: string }) => i.rule === 'loop-exit'))
+})
