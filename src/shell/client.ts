@@ -24,6 +24,7 @@ async function call<T>(method: 'GET' | 'POST' | 'DELETE', url: string, body?: un
 export const api = {
   projects: () => call<ProjectSummary[]>('GET', '/api/projects'),
   addProject: (path: string) => call<ProjectSummary>('POST', '/api/projects', { path }),
+  pickFolder: () => call<{ path?: string; cancelled?: boolean }>('POST', '/api/pick-folder'),
   addExample: () => call<ProjectSummary>('POST', '/api/projects/example'),
   removeProject: (id: string) => call<void>('DELETE', root(id)),
   routines: (p: string) => call<RoutineSummary[]>('GET', `${root(p)}/routines`),

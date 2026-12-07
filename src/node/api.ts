@@ -1,6 +1,7 @@
 // The app's thin local HTTP JSON API (ADR 0002): one handler over `projects.ts`, serving exactly `src/api-types.ts`.
 // It never imports a launcher; start, stop and prompt go through the one passed in. Anything it reads lives under a
 // project's `.lattice/`, and every path segment of a request must be a safe name before any route sees it.
+import { execFile } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
@@ -50,8 +51,27 @@ function textFile(res: ServerResponse, file: string, type: string) {
   res.end(existsSync(file) ? readFileSync(file) : '')
 }
 
-export function createApi(o: { launcher?: Launcher; configDir?: string } = {}): (req: IncomingMessage, res: ServerResponse, next?: () => void) => void {
-  const { launcher, configDir } = o
+export type FolderPicker = () => Promise<{ path: string } | { cancelled: true }>
+
+/** Opens a native folder dialog on macOS without blocking the server. */
+function nativePickFolder(): Promise<{ path: string } | { cancelled: true }> {
+  if (process.platform !== 'darwin') {
+    return Promise.reject(new HttpError(501, 'native folder picker is only supported on macOS; paste a path instead'))
+  }
+  return new Promise((done, fail) => {
+    execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Choose a project folder")'], { encoding: 'utf8' }, (err, stdout, stderr) => {
+      if (err) {
+        if (/User canceled|-128/i.test(stderr || err.message)) return done({ cancelled: true })
+        return fail(new HttpError(501, 'native folder picker is unavailable here; paste a path instead'))
+      }
+      const picked = stdout.trim().replace(/\/+$/, '') || '/'
+      done({ path: picked })
+    })
+  })
+}
+
+export function createApi(o: { launcher?: Launcher; configDir?: string; pickFolder?: FolderPicker } = {}): (req: IncomingMessage, res: ServerResponse, next?: () => void) => void {
+  const { launcher, configDir, pickFolder = nativePickFolder } = o
   const prompting = new Set<string>()
 
   const needLauncher = (): Launcher => {
@@ -73,6 +93,7 @@ export function createApi(o: { launcher?: Launcher; configDir?: string } = {}): 
       try { return addProject(p, configDir) } catch (e) { throw bad((e as Error).message) }
     }],
     ['POST', ['projects', 'example'], () => addExample(configDir)],
+    ['POST', ['pick-folder'], () => pickFolder()],
     ['DELETE', ['projects', ':p'], ({ params }) => { removeProject(params.p!, configDir); return {} }],
     ['GET', ['projects', ':p', 'routines'], ({ project }) => listRoutines(project())],
     ['GET', ['projects', ':p', 'routines', ':file'], ({ project, params }) => {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ProjectSummary, RoutineSummary, RunStatus, RunSummary } from '../api-types.ts'
 import { money } from '../graph.ts'
-import { ago, stem, type Route } from './client.ts'
+import { ago, api, stem, type Route } from './client.ts'
 
 const WORD: Record<RunStatus, string> = {
   running: 'Running', 'waiting-on-you': 'Needs you', done: 'Done', limit: 'Hit its limit', failed: 'Failed', waiting: 'Waiting', paused: 'Paused', stopped: 'Stopped',
@@ -94,6 +94,7 @@ export function Sidebar(p: Props) {
 
 function AddFolder({ onAdd }: { onAdd: (path: string) => Promise<void> }) {
   const [open, setOpen] = useState(false)
+  const [picking, setPicking] = useState(false)
   const [path, setPath] = useState('')
   const [error, setError] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
@@ -104,7 +105,25 @@ function AddFolder({ onAdd }: { onAdd: (path: string) => Promise<void> }) {
     if (!path.trim()) return
     try { await onAdd(path.trim()); close() } catch (err) { setError((err as Error).message) }
   }
-  if (!open) return <button className="link" onClick={() => setOpen(true)}>Add a folder…</button>
+  const pick = async () => {
+    setPicking(true)
+    setError(undefined)
+    try {
+      const res = await api.pickFolder()
+      if (res.path) await onAdd(res.path)
+    } catch (err) {
+      setOpen(true)
+      setError((err as Error).message)
+    } finally {
+      setPicking(false)
+    }
+  }
+  if (!open) return (
+    <div className="add-row">
+      <button className="link" onClick={() => void pick()} disabled={picking}>{picking ? 'Choosing folder…' : 'Add a folder…'}</button>
+      <button className="link subtle" onClick={() => setOpen(true)} aria-label="Paste a folder path">Paste path</button>
+    </div>
+  )
   return (
     <form className="add" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape') close() }}>
       <input ref={input} value={path} onChange={(e) => { setPath(e.target.value); setError(undefined) }} placeholder="/Users/you/project" aria-label="Folder path" spellCheck={false} autoComplete="off" />

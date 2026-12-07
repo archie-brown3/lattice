@@ -243,3 +243,23 @@ test('a Host that is not the local machine is refused with 403 (DNS rebinding)',
     assert.equal(await send('GET', '/api/projects', { host }), 200, host)
   }
 })
+
+test('POST /api/pick-folder returns a picked path or cancelled, behind the JSON gate', async () => {
+  let reply: { path: string } | { cancelled: true } = { path: '/tmp/picked-project' }
+  const b = await listen(createApi({ configDir: cfg, pickFolder: async () => reply }))
+  const ok = await call('POST', '/api/pick-folder', {}, b)
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.json(), { path: '/tmp/picked-project' })
+  reply = { cancelled: true }
+  const cancel = await call('POST', '/api/pick-folder', {}, b)
+  assert.equal(cancel.status, 200)
+  assert.deepEqual(cancel.json(), { cancelled: true })
+  // Still gated against non-JSON cross-site POSTs.
+  const u = new URL(b)
+  const status = await new Promise<number>((done, fail) => {
+    const req = http.request({ host: u.hostname, port: u.port, path: '/api/pick-folder', method: 'POST', headers: { 'content-type': 'text/plain' } }, (res) => { res.resume(); done(res.statusCode!) })
+    req.on('error', fail)
+    req.end()
+  })
+  assert.equal(status, 415)
+})
