@@ -569,3 +569,14 @@ test('referencedRoles survives a loop with no until, so validate can report it',
   const r = { name: 'x', trigger: { kind: 'manual' }, blocks: [{ kind: 'loop', id: 'l', body: [{ kind: 'step', id: 's', run: { kind: 'agent', role: 'r' } }] }] } as unknown as Routine
   assert.deepEqual(referencedRoles(r), ['r'])
 })
+
+test('a citation by absolute path inside the project counts, kept relative', async () => {
+  // The instructions name the project's absolute path, so judges quote files by it; only a path outside the scope is refused.
+  let repoDir = ''
+  const t = setup({
+    beforeCreate: (repo) => { repoDir = repo; writeFileSync(path.join(repo, 'hello.txt'), 'hello there\n') },
+    script: () => ({ outcome: { structured: { score: 0.9, reason: 'ok', citations: [{ source: 'file', path: path.join(repoDir, 'hello.txt'), quote: 'hello there' }] } } }),
+  })
+  const r = await t.exec.judge(asJudge(judge(['ok'], ['files'])), {})
+  assert.deepEqual(r.citations.map((c) => c.path), ['hello.txt'])
+})

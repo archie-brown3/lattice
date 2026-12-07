@@ -346,21 +346,20 @@ function verifyCitations(
     }
     const quote = collapseWs(c.quote)
     if (!quote) { rejected.push({ citation: c, reason: 'empty quote' }); continue }
-    if (path.isAbsolute(c.path)) { rejected.push({ citation: c, reason: 'absolute path outside scope' }); continue }
-
     const root = c.source === 'file' ? scope.repo : scope.evidenceDir
     if (c.source === 'file' && !scope.wantsFiles) { rejected.push({ citation: c, reason: 'files not in inspects' }); continue }
     if (c.source === 'transcript' && !scope.wantsTranscript) { rejected.push({ citation: c, reason: 'transcript not in inspects' }); continue }
 
     const full = path.resolve(root, c.path)
-    if (!inside(root, full)) { rejected.push({ citation: c, reason: 'path escapes scope' }); continue }
+    // An absolute path counts when it lands inside the scope (agents are told the project's absolute path); it is kept relative.
+    if (!inside(root, full)) { rejected.push({ citation: c, reason: path.isAbsolute(c.path) ? 'absolute path outside scope' : 'path escapes scope' }); continue }
     if (c.source === 'file' && (full === runsRoot || inside(runsRoot, full))) {
       rejected.push({ citation: c, reason: 'cannot cite .gw/runs as a repo file' }); continue
     }
     if (!existsSync(full) || !statSync(full).isFile()) { rejected.push({ citation: c, reason: 'file not found' }); continue }
     const content = collapseWs(readFileSync(full, 'utf8'))
     if (!content.includes(quote)) { rejected.push({ citation: c, reason: 'quote not found in file' }); continue }
-    valid.push(c)
+    valid.push({ ...c, path: path.relative(root, full) })
   }
   return { valid, rejected }
 }
