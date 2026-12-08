@@ -2,7 +2,7 @@
 // The shell's one door to the server: the HTTP contract in src/api-types.ts, and the URL as the app's state.
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type {
-  ApiError, AttemptDetail, AuthStatus, EnvironmentStatus, Harness, HarnessInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, ServerInfo, StartOptions,
+  ApiError, AttemptDetail, AuthStatus, EnvironmentStatus, Harness, HarnessInfo, LogChunk, LogStream, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, ServerInfo, StartOptions,
 } from '../api-types.ts'
 import type { Routine } from '../core/model.ts'
 import { money } from '../graph.ts'
@@ -53,6 +53,9 @@ export function forEnv(env?: string) {
     questions: (p: string, run: string) => call<QuestionItem[]>('GET', `${runBase(p, run, env)}questions`),
     answer: (p: string, run: string, r: Reply) => call<void>('POST', `${runBase(p, run, env)}answers`, r),
     attempt: (p: string, run: string, step: string, n: number) => call<AttemptDetail>('GET', `${runBase(p, run, env)}attempts/${seg(step)}/${n}`),
+    logs: (p: string, run: string) => call<LogStream[]>('GET', `${runBase(p, run, env)}logs`),
+    logChunk: (p: string, run: string, stream: string, offset?: number) =>
+      call<LogChunk>('GET', `${runBase(p, run, env)}logs/${seg(stream)}${offset === undefined ? '' : `?offset=${offset}`}`),
     prompt: (p: string, text: string, file?: string) => call<{ ok: boolean; summary: string; file?: string; usd: number }>('POST', `${root(p, env)}/prompt`, { text, ...(file ? { file } : {}) }),
   }
 }
@@ -66,27 +69,36 @@ export const api = {
   removeEnvironment: (id: string) => call<void>('DELETE', `/api/environments/${seg(id)}`),
 }
 
-// ── URL state: ?env=&project=&view=design|runs&routine=&run=&node= ──
+// ── URL state: ?env=&project=&view=design|runs&routine=&run=&node=&tab=canvas|logs&stream= ──
 
-export type Route = { env?: string; project?: string; view: 'design' | 'runs'; routine?: string; run?: string; node?: string }
-const KEYS = ['project', 'routine', 'run', 'node'] as const
+export type Route = {
+  env?: string; project?: string; view: 'design' | 'runs'; routine?: string; run?: string; node?: string
+  /** The run's tab: the canvas (default) or its logs. */
+  tab?: 'canvas' | 'logs'
+  /** Which log stream the Logs tab shows. */
+  stream?: string
+}
+const KEYS = ['project', 'routine', 'run', 'node', 'stream'] as const
 
 export function parseRoute(search: string): Route {
   const q = new URLSearchParams(search)
   const route: Route = { view: q.get('view') === 'runs' ? 'runs' : 'design' }
   const env = q.get('env')
   if (env && env !== 'local') route.env = env
+  const tab = q.get('tab')
+  if (tab === 'logs' || tab === 'canvas') route.tab = tab
   for (const k of KEYS) { const v = q.get(k); if (v) route[k] = v }
   return route
 }
 
-/** `''` for the bare route; the default view and default `local` env are left out. */
+/** `''` for the bare route; the default view, default `local` env and default canvas tab are left out. */
 export function routeSearch(r: Route): string {
   const q = new URLSearchParams()
   if (r.env && r.env !== 'local') q.set('env', r.env)
   if (r.project) q.set('project', r.project)
   if (r.view === 'runs') q.set('view', 'runs')
-  for (const k of ['routine', 'run', 'node'] as const) if (r[k]) q.set(k, r[k])
+  for (const k of KEYS) if (r[k]) q.set(k, r[k])
+  if (r.tab && r.tab !== 'canvas') q.set('tab', r.tab)
   const s = q.toString()
   return s ? `?${s}` : ''
 }

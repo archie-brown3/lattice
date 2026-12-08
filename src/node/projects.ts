@@ -250,7 +250,8 @@ export function questions(project: string, run: string): QuestionItem[] {
   return jsonl<QuestionItem>(path.join(dir, 'questions.jsonl')).filter((q) => !answered.has(q.id))
 }
 
-function alive(dir: string): boolean {
+/** Whether a run's `pid` names a process that is still there: the app tails a live run's logs and stops polling an ended one. */
+export function isRunAlive(dir: string): boolean {
   try {
     const text = readFileSync(path.join(dir, 'pid'), 'utf8').trim()
     const pid = Number(text)
@@ -269,9 +270,10 @@ function summariseRun(project: string, id: string): RunSummary {
   const events = log.map((l) => l.event)
   const end = events.findLast((e): e is Extract<RunEvent, { type: 'end' }> => e.type === 'end')
   const open = questions(project, id).length
+  const lastFailure = events.findLast((e): e is Extract<RunEvent, { type: 'exit' }> => e.type === 'exit' && e.failure !== undefined)?.failure
   // A Stop from the app (the toolbar, or answering stop to an escalation) ends the log `failed`; it reads as stopped, not as a failure.
   const stoppedByApp = end?.state === 'failed' && events.some((e) => (e.type === 'exit' && e.reason === 'stopped from the app') || (e.type === 'answer' && e.answer?.decision === 'stop'))
-  const status: RunStatus = stoppedByApp ? 'stopped' : end ? end.state : alive(dir) ? (open > 0 ? 'waiting-on-you' : 'running') : 'stopped'
+  const status: RunStatus = stoppedByApp ? 'stopped' : end ? end.state : isRunAlive(dir) ? (open > 0 ? 'waiting-on-you' : 'running') : 'stopped'
   const routine = (() => {
     try { return (JSON.parse(readFileSync(path.join(dir, 'routine.json'), 'utf8')) as Routine).name } catch { return id }
   })()
@@ -281,6 +283,7 @@ function summariseRun(project: string, id: string): RunSummary {
     id, routine, status, questions: end ? 0 : open, usd: Math.round(usd * 1e6) / 1e6,
     started: log[0]?.at ?? statSync(dir).birthtime.toISOString(),
     ...(end ? { ended: log.at(-1)!.at } : {}),
+    ...(lastFailure ? { failure: lastFailure } : {}),
   }
 }
 

@@ -133,6 +133,14 @@ test('route encodes non-local env and drops default local env', () => {
   assert.equal(routeSearch({ env: 'vps', project: 'duet', view: 'design' }), '?env=vps&project=duet')
 })
 
+test('route carries the log tab and chosen stream', () => {
+  const r = { project: 'p', view: 'runs', run: 'r1', tab: 'logs', stream: 'harness' } as const
+  assert.deepEqual(parseRoute('?project=p&view=runs&run=r1&tab=logs&stream=harness'), r)
+  assert.deepEqual(parseRoute(routeSearch(r)), r)
+  assert.equal(routeSearch({ project: 'p', view: 'runs', run: 'r1' }), '?project=p&view=runs&run=r1', 'the canvas tab is the default')
+  assert.deepEqual(parseRoute('?tab=nonsense'), { view: 'design' })
+})
+
 test('forEnv and runBase prefix remote environment calls under /api/env/:id', async () => {
   assert.equal(runBase('p 1', 'a/b', 'local'), '/api/projects/p%201/runs/a%2Fb/')
   assert.equal(runBase('p 1', 'a/b', 'vps'), '/api/env/vps/projects/p%201/runs/a%2Fb/')
@@ -146,6 +154,20 @@ test('forEnv and runBase prefix remote environment calls under /api/env/:id', as
     assert.equal(f.sent[1]!.url, '/api/env/vps/projects')
     assert.equal(f.sent[2]!.url, '/api/env/vps/projects/duet/runs')
     assert.equal(f.sent[3]!.url, '/api/env/vps/harnesses')
+  } finally { f.restore() }
+})
+
+test('log calls use the same environment-aware base as every other call', async () => {
+  const f = stubFetch({ body: [] })
+  try {
+    await forEnv('vps').logs('duet', 'r1')
+    await forEnv('vps').logChunk('duet', 'r1', 'harness', 0)
+    await forEnv('vps').logChunk('duet', 'r1', 'stderr--work--2')
+    await api.logs('duet', 'r1')
+    assert.equal(f.sent[0]!.url, '/api/env/vps/projects/duet/runs/r1/logs')
+    assert.equal(f.sent[1]!.url, '/api/env/vps/projects/duet/runs/r1/logs/harness?offset=0')
+    assert.equal(f.sent[2]!.url, '/api/env/vps/projects/duet/runs/r1/logs/stderr--work--2')
+    assert.equal(f.sent[3]!.url, '/api/projects/duet/runs/r1/logs', 'local stays unprefixed')
   } finally { f.restore() }
 })
 

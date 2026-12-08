@@ -153,6 +153,20 @@ test('a routine with a missing role reports it', async () => {
   assert.equal(detail.errors, detail.issues.filter((i) => i.level === 'error').length)
 })
 
+test('a run summary carries the last failure from the log', () => {
+  const dir = folder('p')
+  const failure = { code: 'harness-auth' as const, source: 'inner-harness' as const, summary: 'Authentication failed for claude', rawError: 'Not logged in', hint: 'Sign in.' }
+  const failed = runIn(dir, [
+    { type: 'exit', at: 'work', state: 'failed', reason: 'first', failure: { ...failure, code: 'harness-crash', summary: 'first try' } },
+    { type: 'exit', at: 'work', state: 'failed', reason: 'second', failure },
+    { type: 'end', state: 'failed' },
+  ])
+  const plain = runIn(dir, [{ type: 'end', state: 'done' }])
+  const byId = Object.fromEntries(listRuns(dir).map((r) => [r.id, r]))
+  assert.deepEqual(byId[failed.id]!.failure, failure)
+  assert.equal(byId[plain.id]!.failure, undefined)
+})
+
 test('runs report status from end, pid or neither', () => {
   const dir = folder('p')
   const done = runIn(dir, [{ type: 'end', state: 'done' }])

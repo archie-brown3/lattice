@@ -128,6 +128,33 @@ test('the log route serves the file byte for byte', async () => {
   assert.equal((await call('GET', `/api/projects/${id}/runs`)).json()[0].id, run.id)
 })
 
+test('log streams list from disk and tail by byte offset as JSON', async () => {
+  const { dir, id } = project('logs')
+  const run = createRun(path.join(dir, '.lattice/runs'), routine)
+  fs.writeFileSync(path.join(run.dir, 'harness.log'), '[12:00:00] start\n')
+  fs.writeFileSync(path.join(run.dir, 'pid'), String(process.pid))
+  const url = `/api/projects/${id}/runs/${run.id}/logs`
+
+  const list = await fetch(base + url)
+  assert.equal(list.status, 200)
+  assert.match(list.headers.get('content-type')!, /application\/json/)
+  const streams = await list.json() as { id: string; live: boolean }[]
+  assert.deepEqual(streams.map((s) => s.id), ['harness'])
+  assert.equal(streams[0]!.live, true, 'the run has a live pid')
+
+  const first = await call('GET', `${url}/harness?offset=0`)
+  assert.equal(first.status, 200)
+  assert.equal(first.json().text, '[12:00:00] start\n')
+  assert.equal(first.json().nextOffset, 17)
+  assert.equal((await call('GET', `${url}/harness?offset=17`)).json().text, '', 'nothing new yet')
+
+  for (const offset of ['-1', 'abc', '1.5']) {
+    assert.equal((await call('GET', `${url}/harness?offset=${offset}`)).status, 400, offset)
+  }
+  assert.equal((await call('GET', `${url}/..%2Fsecret`)).status, 400, 'a traversal id never resolves')
+  assert.equal((await call('GET', `${url}/nonexistent`)).status, 404)
+})
+
 test('answers append to the run\'s answers file', async () => {
   const { dir, id } = project('ans')
   const run = createRun(path.join(dir, '.lattice/runs'), routine)
@@ -365,6 +392,9 @@ test('token-protected API accepts Tailscale Host with Bearer token or login cook
   // Allowed Tailscale host without token -> 401
   const noAuth = await reqRaw('GET', '/api/info', { host: 'ubuntu-lon1.tail.ts.net' })
   assert.equal(noAuth.status, 401)
+  // The log routes sit behind the same auth as every other /api route: no exemption.
+  assert.equal((await reqRaw('GET', '/api/projects/p/runs/r/logs', { host: 'ubuntu-lon1.tail.ts.net' })).status, 401)
+  assert.equal((await reqRaw('GET', '/api/projects/p/runs/r/logs/harness?offset=0', { host: 'ubuntu-lon1.tail.ts.net' })).status, 401)
 
   // Auth status is readable without token so the browser knows to show the login gate
   const authStatus = await reqRaw('GET', '/api/auth/status', { host: 'ubuntu-lon1.tail.ts.net' })
@@ -439,6 +469,18 @@ test('hub API manages remote environments and proxies /api/env/:id/* with bearer
   assert.equal(logRes.status, 200)
   assert.match(logRes.headers.get('content-type')!, /text\/plain/)
   assert.ok((await logRes.text()).includes('"iteration"'))
+
+  // Proxied log streams answer JSON, because the proxy refuses other content types.
+  fs.writeFileSync(path.join(run.dir, 'harness.log'), 'outer harness line\n')
+  const logsUrl = `${hubUrl}/api/env/vps/projects/${remoteProj.id}/runs/${run.id}/logs`
+  const logsRes = await fetch(logsUrl)
+  assert.equal(logsRes.status, 200)
+  assert.match(logsRes.headers.get('content-type')!, /application\/json/)
+  assert.ok(((await logsRes.json()) as { id: string }[]).some((s) => s.id === 'harness'))
+  const chunkRes = await fetch(`${logsUrl}/harness?offset=0`)
+  assert.equal(chunkRes.status, 200)
+  assert.match(chunkRes.headers.get('content-type')!, /application\/json/)
+  assert.equal(((await chunkRes.json()) as { text: string }).text, 'outer harness line\n')
 
   // Path traversal on proxied path is rejected before forwarding
   assert.equal((await call('GET', '/api/env/vps/projects/..%2Fetc/routines', undefined, hubUrl)).status, 400)

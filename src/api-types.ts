@@ -1,6 +1,7 @@
 // The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types only, so both sides import it
 // and a future daemon implements exactly this. No UI module imports `src/node/*`.
 import type { Effort, Escalation, Routine } from './core/model.ts'
+import type { FailureInfo } from './core/failures.ts'
 import type { Issue } from './core/validate.ts'
 
 export type GitInfo = {
@@ -29,7 +30,12 @@ export type RoutineDetail = RoutineSummary & {
   roles?: string[]
 }
 export type RunStatus = 'running' | 'waiting-on-you' | 'done' | 'limit' | 'failed' | 'waiting' | 'paused' | 'stopped'
-export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; questions: number }
+export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; questions: number; failure?: FailureInfo }
+/** One readable stream inside a run folder: the outer harness, an agent transcript or its stderr, a command's output, a judge. */
+export type LogStreamKind = 'harness' | 'agent' | 'stderr' | 'command' | 'judge'
+export type LogStream = { id: string; label: string; kind: LogStreamKind; step?: string; attempt?: number; size: number; live: boolean; error?: boolean }
+/** A byte range of one stream, decoded as text. `nextOffset` is where the next poll starts. */
+export type LogChunk = { id: string; offset: number; nextOffset: number; size: number; text: string; truncated: boolean }
 export type QuestionItem =
   | { id: string; kind: 'approve'; at: string; text: string }
   | { id: string; kind: 'escalation'; at: string; reason: string; to: Escalation['to'] }

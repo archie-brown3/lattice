@@ -13,8 +13,9 @@ import {
   addEnvironment, getEnvironment, listEnvironmentStatuses, localServerInfo, normalizeEnvUrl, pingEnvironment, removeEnvironment,
 } from './environments.ts'
 import { listHarnesses } from './harnesses.ts'
+import { listLogStreams, readLogChunk } from './logs.ts'
 import {
-  addExample, addProject, attempt, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe, seedRoles,
+  addExample, addProject, attempt, isRunAlive, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe, seedRoles,
 } from './projects.ts'
 
 class HttpError extends Error {
@@ -22,7 +23,7 @@ class HttpError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status }
 }
 
-type Ctx = { params: Record<string, string>; body: unknown; res: ServerResponse; project: () => string; run: () => string }
+type Ctx = { params: Record<string, string>; body: unknown; res: ServerResponse; url: string; project: () => string; run: () => string }
 type Route = [method: string, pattern: string[], handler: (c: Ctx) => unknown | Promise<unknown>]
 
 const MAX_BODY = 1_000_000
@@ -247,6 +248,15 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
     ['GET', ['projects', ':p', 'runs', ':run', 'routine.json'], ({ run, res }) => textFile(res, path.join(run(), 'routine.json'), 'application/json')],
     ['GET', ['projects', ':p', 'runs', ':run', 'log.jsonl'], ({ run, res }) => textFile(res, path.join(run(), 'log.jsonl'), 'text/plain; charset=utf-8')],
     ['GET', ['projects', ':p', 'runs', ':run', 'questions'], ({ project, run, params }) => { run(); return questions(project(), params.run!) }],
+    ['GET', ['projects', ':p', 'runs', ':run', 'logs'], ({ run }) => listLogStreams(run(), isRunAlive(run()))],
+    ['GET', ['projects', ':p', 'runs', ':run', 'logs', ':stream'], ({ run, params, url }) => {
+      const raw = new URL(url, 'http://localhost').searchParams.get('offset')
+      const offset = raw === null ? undefined : Number(raw)
+      if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) throw bad('offset must be a non-negative integer')
+      const chunk = readLogChunk(run(), params.stream!, { offset })
+      if (!chunk) throw new HttpError(404, `no log stream ${params.stream}`)
+      return chunk
+    }],
     ['POST', ['projects', ':p', 'runs', ':run', 'answers'], ({ project, run, params, body }) => {
       const dir = run()
       const reply = replyOf(body)
@@ -412,7 +422,7 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
     }
     const run = () => runPath(project(), params.run!)
     const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : undefined
-    const out = await route[2]({ params, body, res, project, run })
+    const out = await route[2]({ params, body, res, url: req.url ?? '/', project, run })
     if (!res.headersSent && !res.writableEnded) send(res, 200, out)
   }
 
