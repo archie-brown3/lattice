@@ -885,7 +885,7 @@ test('a crashed outer harness leaves system, exit and end lines for the app to s
   assert.match(lines[2] ?? '', /run ended: failed/)
 })
 
-test('--verbose prints command output verbatim, including JSON-shaped lines', () => {
+test('--verbose prints command output verbatim under its label, including JSON-shaped lines', () => {
   const t = repo()
   const file = jsonRoutine(t, 'noise.json', {
     name: 'noise', ...manual,
@@ -894,9 +894,26 @@ test('--verbose prints command output verbatim, including JSON-shaped lines', ()
   const r = t.cliRun(['run', file, '--yes', '--verbose'])
   assert.equal(r.code, 0, r.stderr)
   const lines = r.stdout.split('\n')
-  // A command's output is the user's own text: shown as written, neither dropped nor relabelled as a harness result.
-  assert.equal(lines.filter((l) => l === 'plain line').length, 1)
-  assert.equal(lines.filter((l) => l === '{"type":"result","x":1}').length, 1)
+  // A command's output is the user's own text: shown as written under the command's label, neither dropped nor
+  // relabelled as a harness result.
+  assert.equal(lines.filter((l) => l === '[noise] plain line').length, 1)
+  assert.equal(lines.filter((l) => l === '[noise] {"type":"result","x":1}').length, 1)
   assert.doesNotMatch(r.stdout, /result \(/)
-  assert.doesNotMatch(r.stdout, /\[noise #1\]/)
+})
+
+test('--verbose formats a pi session without printing its raw JSONL noise', () => {
+  const t = repo()
+  const fakePiAgent = here('./fixtures/fake-pi-agent.mjs')
+  chmodSync(fakePiAgent, 0o755)
+  const file = jsonRoutine(t, 'pi-verbose.json', {
+    name: 'pi-verbose', ...manual,
+    blocks: [{ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'example', prompt: 'hi', budget: { usd: 0.1, turns: 3 } } }],
+  })
+  const r = t.cliRun(['run', file, '--yes', '--verbose', '--harness', 'pi', '--pi-bin', fakePiAgent])
+  assert.equal(r.code, 0, r.stderr)
+  // `agent_start`, `turn_start`, `turn_end` and `agent_settled` are skipped rather than echoed as JSONL.
+  for (const line of r.stdout.split('\n')) assert.doesNotMatch(line, /^\{/, line)
+  // The events the formatter keeps are still shown, formatted.
+  assert.match(r.stdout, /^\[work #1\] session pi id=/m)
+  assert.match(r.stdout, /^\[work #1\] done$/m)
 })

@@ -549,15 +549,24 @@ async function main(argv: string[]): Promise<number> {
     const lines = ((buffers.get(e.stream) ?? '') + e.chunk).split('\n')
     buffers.set(e.stream, lines.pop() ?? '')
     for (const raw of lines) {
-      // Only the agent's own transcript is structured JSON. A command's output and a harness's stderr are the user's
-      // own text: print them verbatim, or a JSON-shaped line from `vitest --reporter=json` or `printf` would vanish
-      // (the formatter returns null for JSON it does not recognise, and relabels shapes it does).
-      const formatted = e.kind === 'stdout' ? formatTranscriptLine(raw) : null
-      const text = formatted ? `[${e.label}] ${formatted.text}` : raw.trim()
+      // The agent's transcript is structured JSONL: format it, and skip the events the formatter marks as noise
+      // (pi streaming deltas, turn bookkeeping), so a real session does not flood the terminal with raw JSON.
+      if (e.kind === 'stdout') {
+        const formatted = formatTranscriptLine(raw)
+        if (!formatted) continue
+        const text = `[${e.label}] ${formatted.text}`
+        if (formatted.kind === 'error') warn(text)
+        else say(text)
+        continue
+      }
+      // A command's output and a harness's stderr are the user's own text: print them verbatim under the stream's
+      // label, so a JSON line from `vitest --reporter=json` or `printf` is neither dropped nor rewritten.
+      const text = raw.trim()
       if (!text) continue
+      const line = `[${e.label}] ${text}`
       // A harness's stderr is worth looking at even as a plain line; a command's output is not an error by itself.
-      if (formatted?.kind === 'error' || e.kind === 'stderr') warn(text)
-      else say(text)
+      if (e.kind === 'stderr') warn(line)
+      else say(line)
     }
   }
   const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream })
