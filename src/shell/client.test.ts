@@ -92,6 +92,18 @@ test('reconcileTarget keeps a model the new environment advertises and drops one
   assert.deepEqual(reconcileTarget({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'off' }, undefined), { harness: 'pi', model: 'openai/gpt-5.4', effort: 'off' })
 })
 
+test('a model kept while the target is unknown is dropped once its list arrives', () => {
+  // The first render after picking "On: VPS" may be before the peer has answered: nothing is guessed then.
+  const unknown = reconcileTarget({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' }, undefined)
+  assert.deepEqual(unknown, { harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' })
+  // When the target's list lands, the same reconcile — run again on submit — drops what it never advertised.
+  const vps = [{ id: 'pi', label: 'pi', efforts: ['high'], models: [{ id: 'anthropic/claude-haiku', label: 'haiku' }] }]
+  assert.deepEqual(reconcileTarget(unknown, vps as any), { harness: 'pi', effort: 'high' })
+  // Reconciling twice is the same as doing it once: submitting cannot quietly change a lawful choice.
+  const twice = reconcileTarget(reconcileTarget({ harness: 'pi', model: 'anthropic/claude-haiku', effort: 'high' }, vps as any), vps as any)
+  assert.deepEqual(twice, { harness: 'pi', model: 'anthropic/claude-haiku', effort: 'high' })
+})
+
 test('a failed call throws the server\'s message', async () => {
   const f = stubFetch({ status: 404, body: { error: 'no project p' } })
   try { await assert.rejects(api.routines('p'), /no project p/) } finally { f.restore() }

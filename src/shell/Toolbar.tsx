@@ -62,12 +62,15 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
     : activeTarget ? `${asks.join(' ')} Start on ${activeTarget.name}?`
     : asks.join(' ')
 
-  const info = effectiveHarnesses?.find((h) => h.id === opts.harness)
+  // Shown as it will be sent: a model or reasoning level the target never advertised is not displayed as chosen.
+  const chosen = reconcileTarget(opts, effectiveHarnesses)
+  const info = effectiveHarnesses?.find((h) => h.id === chosen.harness)
   const efforts = info?.efforts ?? FALLBACK_EFFORTS
 
   const start = async () => {
     setConfirming(false); setBusy(true); setError(undefined)
-    try { await onStart(opts, targetEnvId, activeTarget?.projectId) } catch (e) { setError((e as Error).message); setBusy(false) }
+    // Reconciled in this render, which is the moment it is sent: the target's list may have arrived after the picker was set.
+    try { await onStart(chosen, targetEnvId, activeTarget?.projectId) } catch (e) { setError((e as Error).message); setBusy(false) }
   }
 
   return (
@@ -103,14 +106,14 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
               })}
             </select>
           )}
-          <select className="btn" aria-label="Harness" value={opts.harness} onChange={(e) => setOpts((prev) => reconcileStart(prev, e.target.value as Harness, effectiveHarnesses))}>
+          <select className="btn" aria-label="Harness" value={chosen.harness} onChange={(e) => setOpts((prev) => reconcileStart(reconcileTarget(prev, effectiveHarnesses), e.target.value as Harness, effectiveHarnesses))}>
             {harnessOptions(effectiveHarnesses).map((h) => <option key={h.id} value={h.id} disabled={!h.available}>{h.available ? h.label : `${h.label} (not on ${activeTarget?.name ?? 'this machine'})`}</option>)}
           </select>
-          <select className="btn model-pick" aria-label="Model" value={opts.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, model: e.target.value || undefined }))}>
+          <select className="btn model-pick" aria-label="Model" value={chosen.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), model: e.target.value || undefined }))}>
             <option value="">Model: default</option>
             {modelOptions(info?.models ?? [])}
           </select>
-          <select className="btn" aria-label="Reasoning" value={opts.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, effort: (e.target.value || undefined) as Effort | undefined }))}>
+          <select className="btn" aria-label="Reasoning" value={chosen.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), effort: (e.target.value || undefined) as Effort | undefined }))}>
             <option value="">Reasoning: default</option>
             {efforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
           </select>
