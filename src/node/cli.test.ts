@@ -1019,7 +1019,7 @@ test('a 401 on the inner harness stderr is classified harness-auth and kept in s
   assert.ok(harnessLines(dir).some((l) => /exit work state=failed \[harness-auth\]/.test(l)), harnessLines(dir).join(' | '))
 })
 
-test('an agent that exits 0 without result.json fails as result-missing with a budget hint', () => {
+test('an agent that exits 0 without result.json fails as result-missing with a transcript hint', () => {
   const t = repo()
   const bin = scriptBin(t, 'no-result.mjs', [
     `process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', session_id: 's1', total_cost_usd: 0.01, num_turns: 1, result: 'done' }) + '\\n')`,
@@ -1028,7 +1028,7 @@ test('an agent that exits 0 without result.json fails as result-missing with a b
   const r = t.cliRun(['run', fixture('one-step'), '--yes', '--claude-bin', bin])
   assert.equal(r.code, 1, r.stderr)
   assert.match(r.stderr, /^Failure: result-missing \(agent-contract\)$/m)
-  assert.ok(r.stderr.includes('Hint: Check budget.turns (>= 6)'), r.stderr)
+  assert.ok(r.stderr.includes('Hint: Check the step transcript'), r.stderr)
   assert.match(r.stderr, /^Error:\nthe agent wrote no result\.json$/m)
 
   const dir = folderOf(r.stdout)

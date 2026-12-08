@@ -35,7 +35,6 @@
             "effort": "low",
             "budget": {
               "usd": 0.1,
-              "turns": 6,
               "minutes": 3
             },
             "prompt": "The tests in tests/ fail. Fix src/slugify.js so `node --test tests/` passes. Do not edit anything in tests/. If a previous round failed, its reason is in the feedback. Then report outputs { done: true }."

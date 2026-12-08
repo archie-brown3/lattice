@@ -17,7 +17,7 @@ Follow this order whenever turning a spec or a vague intent into a working routi
    - **Goal:** what the routine produces or maintains.
    - **Done condition:** the verifiable exit (`tests`, `check`, or `judge` with what it inspects) — never the agent's own say-so.
    - **Human checkpoint:** where a person approves (`approval` gate) or answers an escalation, if any.
-   - **Budget:** per-step caps (`usd`, `turns`, `minutes`) and loop `limits` (`iterations`, `usd`).
+   - **Budget:** per-step caps (`usd`, `minutes`; leave `turns` unset) and loop `limits` (`iterations`, `usd`).
 2. **Pick a pattern** from [patterns.md](patterns.md) (each maps spec wording to a validated starter routine in `examples/starter/.lattice/routines/`).
 3. **Create the routine file** with `graph new <project>/.lattice/routines/<name>.json`.
    - Any folder works; git is optional. `graph` resolves the project from the `.lattice/` directory in the file path, wherever you invoke it from.
@@ -50,7 +50,7 @@ Follow this order whenever turning a spec or a vague intent into a working routi
    - `fake-agent.mjs` writes `{ status: "done", summary: "ok", outputs: { done: true } }` by default.
    - Set `FAKE_RESULT='{"status":"done","summary":"ok","outputs":{"kind":"bug"}}'` when a step declares custom `out` fields or a branch/check reads them.
    - If the routine has an approval gate, pipe `printf 'y\n'` on stdin (with closed stdin, approvals fail as `no` and escalations pause with exit `4`).
-8. **Run once on Haiku** (small budget, e.g. `model: "haiku"`, `turns >= 6`, `usd: 0.1`, loop `limits.usd <= 0.3`):
+8. **Run once on Haiku** (small budget, e.g. `model: "haiku"`, `usd: 0.1`, loop `limits.usd <= 0.3`):
    ```bash
    npm run graph -- run <file> --yes --json
    # other harness or a run-wide override:
@@ -114,7 +114,7 @@ Steps declare outputs with `"out": ["field1", "field2"]` and read earlier output
 
 ## 5. Common mistakes
 
-- **Turn budget too small:** Keep `budget.turns` at **6 or more** (8 for code edits). A 3-turn budget lets an agent run out of turns before writing `result.json`, failing the attempt.
+- **Setting a turn cap:** Leave `budget.turns` unset. A turn is one model reply (pi counts one per batch of tool calls), and a cap kills the agent mid-task, often after it has finished but before the run checks its work. Cap spend with `usd` and time with `minutes`.
 - **Unpinned test exits (`pin-tests` warning):** Always add `"pin": ["tests/**"]` (or the spec/rubric globs the exit reads) on any loop with a `tests` or `judge` exit.
 - **Missing `limits.iterations` or `until`:** Every loop requires both `until` and `limits: { iterations: N }` (`N >= 1`). Add `limits.usd` so the cost ceiling stays bounded.
 - **Forgetting `else` on a value `branch`:** A value not listed in `cases` fails the run. Always include `"else": [...]`. (A condition `branch` uses cases `"pass"` and `"fail"`.)

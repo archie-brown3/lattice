@@ -35,7 +35,6 @@
               "readonly": true,
               "budget": {
                 "usd": 0.1,
-                "turns": 6,
                 "minutes": 3
               },
               "prompt": "Read src/slugify.js without editing any files. Write a one-sentence description of it and count its words. Report outputs { draft: \"<sentence>\", words: <number> }."
@@ -59,7 +58,6 @@
               "readonly": true,
               "budget": {
                 "usd": 0.1,
-                "turns": 6,
                 "minutes": 3
               },
               "prompt": "Read src/slugify.js without editing any files. Write a two-sentence description covering inputs and edge cases, and count its words. Report outputs { draft: \"<text>\", words: <number> }."
@@ -85,7 +83,6 @@
         "effort": "low",
         "budget": {
           "usd": 0.1,
-          "turns": 6,
           "minutes": 3
         },
         "prompt": "Write the winning draft from explore.result into notes/description.md. Report outputs { file: \"notes/description.md\" }."

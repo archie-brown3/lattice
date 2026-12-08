@@ -177,11 +177,11 @@ graph rm <file> <id> [--force] [--json]
 - **Blocks go in as JSON**; pass `-` to read from stdin when shell quoting would mangle a prompt. `set` values are JSON, or plain words taken as a string; `--unset` deletes the field. `@routine` addresses the routine itself.
 - **Refused unless forced.** An edit that would add a validator error is refused and the file stays unchanged; `--force` writes it anyway, except a `shape` error (a malformed block). `show` lists block ids and issues after every edit. Block shapes are in the [Routine reference](#routine-reference).
 
-A step that writes a file, checked by a command (runs on Haiku for about a cent; keep `turns` at 6 or more, or the agent runs out before it reports):
+A step that writes a file, checked by a command (runs on Haiku for about a cent):
 
 ```bash
 npm run graph -- new .lattice/routines/r.json
-npm run graph -- add .lattice/routines/r.json '{"kind":"step","id":"work","out":["done"],"run":{"kind":"agent","role":"example","model":"haiku","budget":{"usd":0.1,"turns":6,"minutes":3},"prompt":"Create hello.txt containing the word hello. Report outputs { \"done\": true }."}}'
+npm run graph -- add .lattice/routines/r.json '{"kind":"step","id":"work","out":["done"],"run":{"kind":"agent","role":"example","model":"haiku","budget":{"usd":0.1,"minutes":3},"prompt":"Create hello.txt containing the word hello. Report outputs { \"done\": true }."}}'
 npm run graph -- add .lattice/routines/r.json '{"kind":"gate","id":"check","pass":{"kind":"tests","command":"grep -q hello hello.txt"},"onFail":"stop"}'
 npm run graph -- set .lattice/routines/r.json work run.budget.usd 0.2
 npm run graph -- run .lattice/routines/r.json
@@ -215,7 +215,7 @@ The examples below build one routine: each can be added with `graph add` in this
 ```json
 { "kind": "step", "id": "plan", "out": ["kind", "files"],
   "run": { "kind": "agent", "role": "builder", "model": "haiku",
-    "budget": { "usd": 0.1, "turns": 6, "minutes": 3 },
+    "budget": { "usd": 0.1, "minutes": 3 },
     "prompt": "Read the project. Report outputs { \"kind\": \"bug\" or \"feature\", \"files\": [up to 3 paths to change] }." } }
 ```
 
@@ -240,7 +240,7 @@ The examples below build one routine: each can be added with `graph add` in this
   "limits": { "iterations": 3, "usd": 0.3 },
   "body": [
     { "kind": "step", "id": "build", "in": ["plan", "fix.feedback"],
-      "run": { "kind": "agent", "role": "builder", "model": "haiku", "budget": { "usd": 0.1, "turns": 8, "minutes": 5 }, "prompt": "Make the tests pass." } }
+      "run": { "kind": "agent", "role": "builder", "model": "haiku", "budget": { "usd": 0.1, "minutes": 5 }, "prompt": "Make the tests pass." } }
   ] }
 ```
 
@@ -257,8 +257,8 @@ The examples below build one routine: each can be added with `graph add` in this
 ```json
 { "kind": "parallel", "id": "drafts", "join": { "best": { "kind": "check", "ref": "candidate.words", "op": ">", "value": 0 } },
   "branches": [
-    [ { "kind": "step", "id": "short", "out": ["words"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1, "turns": 6 }, "prompt": "Describe the project in one sentence. Report outputs { \"words\": <word count> }." } } ],
-    [ { "kind": "step", "id": "long", "out": ["words"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1, "turns": 6 }, "prompt": "Describe the project in three sentences. Report outputs { \"words\": <word count> }." } } ]
+    [ { "kind": "step", "id": "short", "out": ["words"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1 }, "prompt": "Describe the project in one sentence. Report outputs { \"words\": <word count> }." } } ],
+    [ { "kind": "step", "id": "long", "out": ["words"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1 }, "prompt": "Describe the project in three sentences. Report outputs { \"words\": <word count> }." } } ]
   ] }
 ```
 
@@ -275,7 +275,7 @@ The examples below build one routine: each can be added with `graph add` in this
 ```json
 { "kind": "map", "id": "each", "over": "plan.files", "as": "file", "max": 3,
   "body": [
-    { "kind": "step", "id": "review", "in": ["file"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1, "turns": 6 }, "prompt": "Review the file." } }
+    { "kind": "step", "id": "review", "in": ["file"], "run": { "kind": "agent", "role": "writer", "model": "haiku", "readonly": true, "budget": { "usd": 0.1 }, "prompt": "Review the file." } }
   ] }
 ```
 

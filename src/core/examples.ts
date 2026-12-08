@@ -24,7 +24,7 @@ export const effectMigration: Routine = {
           ),
           limits: { iterations: 5 },
           body: [
-            { kind: 'step', id: 'actuator', title: 'Migrate one procedure', run: { kind: 'agent', role: 'effect-migration', session: 'resume', budget: { usd: 1.5, turns: 40 } }, in: ['controller.item', 'loop-review.feedback'], out: ['diff'] },
+            { kind: 'step', id: 'actuator', title: 'Migrate one procedure', run: { kind: 'agent', role: 'effect-migration', session: 'resume', budget: { usd: 1.5 } }, in: ['controller.item', 'loop-review.feedback'], out: ['diff'] },
           ],
         },
       ],

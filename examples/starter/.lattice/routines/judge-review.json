@@ -49,7 +49,6 @@
             "effort": "low",
             "budget": {
               "usd": 0.1,
-              "turns": 6,
               "minutes": 3
             },
             "prompt": "Read src/slugify.js. Write notes/summary.md with exactly three concise markdown bullets (lines starting with \"- \") explaining what it does. Do not edit files in src/. If a previous round failed, address the feedback. Report outputs { file: \"notes/summary.md\" }."

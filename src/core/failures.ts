@@ -100,7 +100,9 @@ export function classifyHostFailure(o: {
       code: 'harness-budget',
       summary: `${o.harness} hit its ${which} on ${o.at}`,
       rawError,
-      hint: `Raise budget.${o.ended === 'max_turns' ? 'turns' : o.ended === 'max_budget' ? 'usd' : 'minutes'} on step "${o.at}" or narrow its prompt.`,
+      hint: o.ended === 'max_turns'
+        ? `Remove budget.turns from step "${o.at}" (spend and minutes already cap it) or narrow its prompt.`
+        : `Raise budget.${o.ended === 'max_budget' ? 'usd' : 'minutes'} on step "${o.at}" or narrow its prompt.`,
     }
   }
   if (ENOENT_RE.test(combined) && (!o.exitCode || o.exitCode === 127)) {
@@ -179,7 +181,7 @@ export function classifyContractFailure(o: {
       code: 'result-missing',
       source: 'agent-contract',
       summary: `Agent finished "${o.at}" without writing result.json`,
-      hint: 'Check budget.turns (>= 6) and the step transcript to see why the agent stopped early.',
+      hint: 'Check the step transcript to see why the agent stopped before reporting (a budget.turns cap cuts agents off; leave it unset).',
     }
   }
   return {

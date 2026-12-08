@@ -19,7 +19,7 @@ All examples below assume a project at `$PROJ` (any folder, git optional). `grap
 
 Use when a deterministic command can verify the work (`node --test`, `npm run lint`, a check script).
 
-- **Blocks:** `loop` (`until: tests`, `pin: ["tests/**"]`, `limits: { iterations: 3, usd: 0.4 }`) containing `step` (`in: ["fix.feedback"]`, `turns >= 6`), followed by `gate` (`pass: approval`, `onFail: "stop"`).
+- **Blocks:** `loop` (`until: tests`, `pin: ["tests/**"]`, `limits: { iterations: 3, usd: 0.4 }`) containing `step` (`in: ["fix.feedback"]`), followed by `gate` (`pass: approval`, `onFail: "stop"`).
 - **Reference:** `examples/starter/.lattice/routines/fix-the-tests.json`.
 
 ### 2. Loop until judge + approval
