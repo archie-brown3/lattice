@@ -32,6 +32,15 @@ export function nextId(routine: Routine, base: string, extra: Set<string> = new 
   }
 }
 
+/**
+ * The palette kind a drag carries, or nothing. Text dropped from anywhere else is not a block, so it is ignored rather
+ * than built: `makeBlock` would otherwise be handed something no case knows.
+ */
+export function asPaletteKind(raw: string | null | undefined): PaletteKind | undefined {
+  const kind = raw?.trim()
+  return PALETTE_ITEMS.find((item) => item.kind === kind)?.kind
+}
+
 /** Builds a valid block ready to insert into any routine or loop. */
 export function makeBlock(kind: PaletteKind, routine: Routine, defaultRole = 'builder'): Block {
   const role = defaultRole || 'builder'

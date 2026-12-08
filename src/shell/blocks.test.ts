@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { tryEdit } from '../core/edit.ts'
 import type { Routine } from '../core/model.ts'
 import { blockIdForNode, exitId, joinId, keyOpens } from '../graph.ts'
-import { makeBlock, PALETTE_ITEMS } from './blocks.ts'
+import { asPaletteKind, makeBlock, PALETTE_ITEMS } from './blocks.ts'
 
 const empty = (): Routine => ({ name: 'scratch', trigger: { kind: 'manual' }, blocks: [] })
 
@@ -51,4 +51,13 @@ test('exit and join canvas node ids resolve to their owning block', () => {
   assert.equal(blockIdForNode(r, joinId(par.id)), par.id)
   assert.equal(keyOpens(r, 'Enter', exitId(loop.id)), loop.id)
   assert.equal(blockIdForNode(r, 'trigger'), undefined)
+})
+
+test('only a palette kind dropped on the canvas adds a block', () => {
+  assert.equal(asPaletteKind('loop'), 'loop')
+  assert.equal(asPaletteKind('  gate '), 'gate') // a browser may pad text/plain
+  // Text dragged in from somewhere else is not a block: the canvas drops it rather than adding nonsense.
+  for (const raw of ['', 'hello world', 'json', 'undefined', 'null', 'assets/logo.png', undefined]) assert.equal(asPaletteKind(raw), undefined)
+  // Every kind the palette offers is accepted, so the guard cannot drift from the palette.
+  for (const item of PALETTE_ITEMS) assert.equal(asPaletteKind(item.kind), item.kind)
 })

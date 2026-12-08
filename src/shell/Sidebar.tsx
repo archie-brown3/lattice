@@ -20,13 +20,18 @@ type Props = {
   canPickFolder: boolean
   projects: ProjectSummary[]; project?: string; routines?: RoutineSummary[]; runs?: RunSummary[]; route: Route
   onProject: (id: string) => void; onRoutine: (file: string) => void; onRun: (id: string) => void
-  onAdd: (path: string) => Promise<void>; onRemove: (id: string) => void
+  onAdd: (path: string) => Promise<void>; onRemove: (id: string) => Promise<void>
   onNewRoutine?: (name: string) => Promise<void>; onDeleteRoutine?: (file: string) => Promise<void>
 }
 
 export function Sidebar(p: Props) {
   const [all, setAll] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string>()
+  const [removeError, setRemoveError] = useState<string>()
+  const removeProject = async (id: string) => {
+    setRemoveError(undefined)
+    try { await p.onRemove(id) } catch (e) { setRemoveError((e as Error).message) }
+  }
   const runs = [...(p.runs ?? [])].sort((a, b) => b.started.localeCompare(a.started))
   const shown = all ? runs : runs.slice(0, SHOWN)
   const inRuns = p.route.view === 'runs'
@@ -45,11 +50,12 @@ export function Sidebar(p: Props) {
                     <span className="row-name">{pr.name}</span>
                     {pr.missing && <span className="tag">missing</span>}
                   </button>
-                  <button className="row-act" onClick={() => p.onRemove(pr.id)} title="Remove from Lattice. The folder stays." aria-label={`Remove ${pr.name}`}>Remove</button>
+                  <button className="row-act" onClick={() => void removeProject(pr.id)} title="Remove from Lattice. The folder stays." aria-label={`Remove ${pr.name}`}>Remove</button>
                 </li>
               ))}
             </ul>
           </nav>
+          {removeError && <p className="hint bad" role="alert">{removeError}</p>}
           <AddFolder env={p.env} canPickFolder={p.canPickFolder} onAdd={p.onAdd} />
         </section>
 
@@ -154,11 +160,19 @@ function EnvSwitcher({ environments, current, onSelect, onAdd, onRemove }: {
   const [ssh, setSsh] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [confirmRemove, setConfirmRemove] = useState<string>()
+  const [removeError, setRemoveError] = useState<string>()
   const nameRef = useRef<HTMLInputElement>(null)
   useEffect(() => { if (adding) nameRef.current?.focus() }, [adding])
 
   const active = environments.find((e) => e.id === current) ?? environments[0] ?? { id: 'local', name: 'This machine', local: true, online: true }
-  const resetForm = () => { setAdding(false); setName(''); setUrl(''); setToken(''); setSsh(''); setError(undefined); setBusy(false) }
+  const resetForm = () => { setAdding(false); setName(''); setUrl(''); setToken(''); setSsh(''); setError(undefined); setBusy(false); setConfirmRemove(undefined); setRemoveError(undefined) }
+
+  // Removing an environment also removes its stored token, so it takes a second click and reports what went wrong.
+  const remove = async (id: string) => {
+    setConfirmRemove(undefined); setRemoveError(undefined)
+    try { await onRemove(id) } catch (err) { setRemoveError((err as Error).message) }
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -195,7 +209,7 @@ function EnvSwitcher({ environments, current, onSelect, onAdd, onRemove }: {
         <div className="env-menu" role="region" aria-label="Environments">
           <ul>
             {environments.map((e) => (
-              <li key={e.id} className="row">
+              <li key={e.id} className="row" onMouseLeave={() => { if (confirmRemove === e.id) setConfirmRemove(undefined) }}>
                 <button
                   type="button"
                   className="row-main"
@@ -211,16 +225,19 @@ function EnvSwitcher({ environments, current, onSelect, onAdd, onRemove }: {
                 {!e.local && (
                   <button
                     type="button"
-                    className="row-act"
-                    onClick={() => void onRemove(e.id)}
-                    aria-label={`Remove ${e.name}`}
+                    className={confirmRemove === e.id ? 'row-act danger' : 'row-act'}
+                    onClick={() => { if (confirmRemove === e.id) void remove(e.id); else setConfirmRemove(e.id) }}
+                    onBlur={() => { if (confirmRemove === e.id) setConfirmRemove(undefined) }}
+                    title={confirmRemove === e.id ? `Click again to remove ${e.name} and its token` : `Remove ${e.name}`}
+                    aria-label={confirmRemove === e.id ? `Confirm remove ${e.name}` : `Remove ${e.name}`}
                   >
-                    Remove
+                    {confirmRemove === e.id ? 'Remove?' : 'Remove'}
                   </button>
                 )}
               </li>
             ))}
           </ul>
+          {removeError && <p className="hint bad" role="alert">{removeError}</p>}
 
           {!adding ? (
             <button type="button" className="link" onClick={() => setAdding(true)}>+ Add environment</button>

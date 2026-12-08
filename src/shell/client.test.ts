@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ago, api, duration, firstOpenable, forEnv, gitMismatchWarning, matchProjectOnTarget, parseRoute, reconcileStart, remoteResumeCommand, routeSearch, routineFile, runBase, startRules, stem,
+  ago, api, duration, firstOpenable, forEnv, gitMismatchWarning, harnessOptions, matchProjectOnTarget, parseRoute, reconcileStart, reconcileTarget, remoteResumeCommand, routeSearch, routineFile, runBase, startRules, stem,
 } from './client.ts'
 
 test('useRoute reads and writes the search params', () => {
@@ -68,6 +68,40 @@ test('reconcileStart resets model on harness switch and drops unsupported effort
     reconcileStart({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' }, 'claude', harnesses as any),
     { harness: 'claude', effort: 'high' },
   )
+})
+
+test('harnessOptions offers every harness until the target says which it has', () => {
+  assert.deepEqual(harnessOptions(undefined).map((h) => [h.id, h.available]), [['claude', true], ['agy', true], ['pi', true]])
+  // An empty answer says nothing, so nothing is ruled out.
+  assert.deepEqual(harnessOptions([]).map((h) => h.available), [true, true, true])
+  const vps = [{ id: 'claude', label: 'Claude', efforts: [], models: [] }, { id: 'pi', label: 'pi', efforts: [], models: [] }]
+  assert.deepEqual(harnessOptions(vps as any).map((h) => [h.id, h.available]), [['claude', true], ['agy', false], ['pi', true]])
+})
+
+test('reconcileTarget keeps a model the new environment advertises and drops one it never listed', () => {
+  const claude = (models: string[]) => [{ id: 'claude', label: 'Claude', efforts: ['low', 'medium', 'high'], models: models.map((id) => ({ id, label: id })) }]
+  const here = claude(['sonnet', 'opus'])
+  const vps = claude(['haiku'])
+  // Same harness, model advertised there too: everything stays.
+  assert.deepEqual(reconcileTarget({ harness: 'claude', model: 'sonnet', effort: 'high' }, here as any), { harness: 'claude', model: 'sonnet', effort: 'high' })
+  // Same harness, model the target never advertised: the model goes, the reasoning level it takes stays.
+  assert.deepEqual(reconcileTarget({ harness: 'claude', model: 'sonnet', effort: 'high' }, vps as any), { harness: 'claude', effort: 'high' })
+  // A harness the target does not have: fall back to one it does, and drop the model that belonged to the other harness.
+  assert.deepEqual(reconcileTarget({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'off' }, vps as any), { harness: 'claude' })
+  // Nothing known yet: nothing is dropped on a guess.
+  assert.deepEqual(reconcileTarget({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'off' }, undefined), { harness: 'pi', model: 'openai/gpt-5.4', effort: 'off' })
+})
+
+test('a model kept while the target is unknown is dropped once its list arrives', () => {
+  // The first render after picking "On: VPS" may be before the peer has answered: nothing is guessed then.
+  const unknown = reconcileTarget({ harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' }, undefined)
+  assert.deepEqual(unknown, { harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' })
+  // When the target's list lands, the same reconcile — run again on submit — drops what it never advertised.
+  const vps = [{ id: 'pi', label: 'pi', efforts: ['high'], models: [{ id: 'anthropic/claude-haiku', label: 'haiku' }] }]
+  assert.deepEqual(reconcileTarget(unknown, vps as any), { harness: 'pi', effort: 'high' })
+  // Reconciling twice is the same as doing it once: submitting cannot quietly change a lawful choice.
+  const twice = reconcileTarget(reconcileTarget({ harness: 'pi', model: 'anthropic/claude-haiku', effort: 'high' }, vps as any), vps as any)
+  assert.deepEqual(twice, { harness: 'pi', model: 'anthropic/claude-haiku', effort: 'high' })
 })
 
 test('a failed call throws the server\'s message', async () => {
@@ -171,23 +205,35 @@ test('log calls use the same environment-aware base as every other call', async 
   } finally { f.restore() }
 })
 
-test('matchProjectOnTarget matches by git remote across different folder names, then falls back to name', () => {
+test('matchProjectOnTarget matches by git remote across different folder names, then by name as a flagged guess', () => {
   const localLattice = { id: 'graph-wizard-prototype', name: 'graph-wizard-prototype', path: '/mac/gw', missing: false, git: true, gitInfo: { remote: 'github.com/archie-brown3/lattice', head: '75f3fbd', branch: 'main', dirty: false } }
   const vpsLattice = { id: 'lattice', name: 'lattice', path: '/home/archie/dev/projects/lattice', missing: false, git: true, gitInfo: { remote: 'github.com/archie-brown3/lattice', head: '59b0945', branch: 'main', dirty: false } }
   const vpsOther = { id: 'graph-wizard-prototype', name: 'graph-wizard-prototype', path: '/home/archie/other', missing: false, git: true, gitInfo: { remote: 'github.com/someone/other' } }
-  assert.equal(matchProjectOnTarget(localLattice, [vpsOther, vpsLattice])?.id, 'lattice')
+  // The remote is the identity, so it wins over a same-name folder.
+  assert.deepEqual(matchProjectOnTarget(localLattice, [vpsOther, vpsLattice]), { project: vpsLattice, byName: false })
+  // A same-name folder with a different remote is another project, not this one.
+  assert.equal(matchProjectOnTarget(localLattice, [vpsOther]), undefined)
+  // A same-name folder whose remote cannot confirm it is offered, and marked as a guess.
+  const noGitSameName = { id: 'graph-wizard-prototype', name: 'graph-wizard-prototype', path: '/home/archie/scratch/graph-wizard-prototype', missing: false, git: false }
+  assert.deepEqual(matchProjectOnTarget(localLattice, [noGitSameName]), { project: noGitSameName, byName: true })
 
   const plainLocal = { id: 'notes', name: 'notes', path: '/mac/notes', missing: false, git: false }
   const plainVps = { id: 'notes', name: 'notes', path: '/vps/notes', missing: false, git: false }
-  assert.equal(matchProjectOnTarget(plainLocal, [plainVps])?.id, 'notes')
+  assert.deepEqual(matchProjectOnTarget(plainLocal, [plainVps]), { project: plainVps, byName: true })
   assert.equal(matchProjectOnTarget(plainLocal, [{ ...plainVps, missing: true }]), undefined)
+  assert.equal(matchProjectOnTarget(plainLocal, undefined), undefined)
 })
 
-test('gitMismatchWarning flags dirty trees and differing commits across environments', () => {
+test('gitMismatchWarning flags dirty trees on either side, differing commits, and checkouts it cannot compare', () => {
   const base = { id: 'duet', name: 'duet', path: '/p', missing: false, git: true, gitInfo: { remote: 'github.com/a/duet', branch: 'main', head: '0148032', dirty: false } }
   assert.equal(gitMismatchWarning(base, { ...base }, 'VPS'), undefined)
   assert.match(gitMismatchWarning({ ...base, gitInfo: { ...base.gitInfo, dirty: true } }, base, 'VPS') ?? '', /uncommitted/i)
+  // The target's own uncommitted work changes what the run reads, even when this side is clean.
+  assert.match(gitMismatchWarning(base, { ...base, gitInfo: { ...base.gitInfo, dirty: true } }, 'VPS') ?? '', /VPS has uncommitted/i)
   assert.match(gitMismatchWarning(base, { ...base, gitInfo: { ...base.gitInfo, head: '9f4e924' } }, 'VPS') ?? '', /0148032.*9f4e924/)
+  // No git history on one side: nothing can be compared, which is said rather than passed over in silence.
+  assert.match(gitMismatchWarning({ ...base, git: false, gitInfo: undefined }, base, 'VPS') ?? '', /Can't compare checkouts.*VPS/)
+  assert.match(gitMismatchWarning(base, { ...base, git: false, gitInfo: undefined }, 'VPS') ?? '', /Can't compare checkouts.*VPS/)
 })
 
 test('remoteResumeCommand wraps command in ssh when an environment ssh target is provided', () => {
@@ -196,4 +242,7 @@ test('remoteResumeCommand wraps command in ssh when an environment ssh target is
     remoteResumeCommand('claude --resume abc', 'archie@vps.ts.net', '/home/archie/dev/projects/duet'),
     "ssh archie@vps.ts.net -t 'cd /home/archie/dev/projects/duet && claude --resume abc'",
   )
+  // The ssh target is the user's own text: quoted like the path, so a space or a flag cannot restart the line.
+  assert.equal(remoteResumeCommand('claude --resume abc', 'archie@host one', undefined), "ssh 'archie@host one' -t 'claude --resume abc'")
+  assert.equal(remoteResumeCommand('claude --resume abc', '-oProxyCommand=rm -rf /', undefined), `ssh '-oProxyCommand=rm -rf /' -t 'claude --resume abc'`)
 })

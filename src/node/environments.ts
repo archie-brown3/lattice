@@ -1,6 +1,6 @@
 // Remote environment registry (~/.config/lattice/environments.json, mode 0600 because entries may hold bearer tokens).
 // 'local' is always the built-in first entry; remote entries point at another machine's `graph ui` HTTP API.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, platform } from 'node:os'
 import path from 'node:path'
 import type { EnvironmentStatus, EnvironmentSummary, ServerInfo } from '../api-types.ts'
@@ -39,7 +39,10 @@ function writeStore(dir: string, environments: StoredEnvironment[]) {
   mkdirSync(dir, { recursive: true })
   const file = path.join(dir, 'environments.json')
   const tmp = file + '.tmp'
+  // A tmp left by a crash may be 0644, and writeFileSync only sets the mode when it creates the file.
+  rmSync(tmp, { force: true })
   writeFileSync(tmp, JSON.stringify({ environments }, null, 2), { mode: 0o600 })
+  chmodSync(tmp, 0o600)
   renameSync(tmp, file)
 }
 
@@ -76,7 +79,12 @@ export function addEnvironment(
 
   const existing = readStore(dir)
   const sameUrl = existing.find((e) => e.url === url)
-  if (sameUrl) return toSummary(sameUrl)
+  if (sameUrl) {
+    // Re-adding a known URL refreshes it: after a token rotation the entry must not keep authenticating with the old one.
+    const updated: StoredEnvironment = { ...sameUrl, name, ...(token ? { token } : {}), ...(ssh ? { ssh } : {}) }
+    writeStore(dir, existing.map((e) => (e.id === sameUrl.id ? updated : e)))
+    return toSummary(updated)
+  }
 
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'remote'
   let id = base === 'local' ? 'remote' : base
@@ -103,8 +111,15 @@ export async function pingEnvironment(
     const res = await fetcher(`${env.url}/api/info`, {
       method: 'GET',
       headers: env.token ? { authorization: `Bearer ${env.token}` } : undefined,
+      // A redirect could point the ping (and the bearer token) at any other target, so refuse it.
+      redirect: 'manual',
       signal: AbortSignal.timeout(PING_TIMEOUT_MS),
     })
+    if (res.status >= 300 && res.status < 400) {
+      // Refuse without holding the refused body: parity with the proxy, which cancels before it answers 502.
+      await res.body?.cancel()
+      return { online: false, error: 'remote redirected; refusing' }
+    }
     const text = await res.text()
     let json: unknown
     try { json = JSON.parse(text) } catch { /* handled below */ }

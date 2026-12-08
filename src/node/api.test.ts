@@ -8,6 +8,7 @@ import path from 'node:path'
 import type { HarnessInfo, Launcher } from '../api-types.ts'
 import type { Routine } from '../core/model.ts'
 import { createApi } from './api.ts'
+import { addEnvironment } from './environments.ts'
 import { addProject } from './projects.ts'
 import { createRun } from './run-folder.ts'
 
@@ -332,6 +333,37 @@ test('POST and PUT /api/projects/:p/routines create, save, detect conflicts, and
   assert.equal((await call('DELETE', `/api/projects/${id}/routines/foo.ts`)).status, 400)
 })
 
+test('DELETE and PUT /api/projects/:p/routines guard the routine file and refuse while a prompt runs', async () => {
+  const { dir, id } = project('routine-guards')
+  const routines = path.join(dir, '.lattice/routines')
+  fs.writeFileSync(path.join(routines, 'tidy.json'), JSON.stringify(routine))
+
+  // A .ts routine runs and shows, but the app neither edits nor deletes it.
+  fs.writeFileSync(path.join(routines, 'typed.ts'), 'export default {}\n')
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/typed.ts`)).status, 400)
+  assert.equal((await call('PUT', `/api/projects/${id}/routines/typed.ts`, { base: 'whatever', routine })).status, 400)
+  assert.ok(fs.existsSync(path.join(routines, 'typed.ts')), 'the .ts file is untouched')
+
+  // A missing routine is 404 on both writes, before anything is written.
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/nope.json`)).status, 404)
+  assert.equal((await call('PUT', `/api/projects/${id}/routines/nope.json`, { base: 'whatever', routine })).status, 404)
+
+  const detail = (await call('GET', `/api/projects/${id}/routines/tidy.json`)).json()
+
+  // While the prompt bar is changing this project, neither write goes through.
+  const pending = call('POST', `/api/projects/${id}/prompt`, { text: 'add a gate', file: 'tidy.json' })
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/tidy.json`)).status, 409)
+  assert.equal((await call('PUT', `/api/projects/${id}/routines/tidy.json`, { base: detail.version, routine })).status, 409)
+  assert.ok(fs.existsSync(path.join(routines, 'tidy.json')), 'a refused write leaves the routine in place')
+  release()
+  assert.equal((await pending).status, 200)
+
+  // A successful delete removes the file.
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/tidy.json`)).status, 200)
+  assert.equal(fs.existsSync(path.join(routines, 'tidy.json')), false, 'the deleted routine is gone from disk')
+})
+
 test('GET /api/harnesses returns the injected harness list', async () => {
   const list: HarnessInfo[] = [
     { id: 'claude', label: 'Claude', efforts: ['low', 'medium', 'high'], models: [{ id: 'sonnet', label: 'Sonnet' }] },
@@ -543,4 +575,220 @@ test('log routes answer 401 without the token and work through /api/env/:id to a
   assert.equal(((await chunk.json()) as { text: string }).text, '[12:00:00] start work\n')
   const cmd = await authed(`${logs}/cmd--1-tests?offset=0`)
   assert.equal(((await cmd.json()) as { text: string }).text, 'FAIL a.test.ts\n')
+})
+
+/** A hub API whose config points at one real remote server, for the proxy tests. */
+async function proxyFixture(handler: http.RequestListener) {
+  const remote = http.createServer(handler)
+  servers.push(remote)
+  await new Promise<void>((r) => remote.listen(0, '127.0.0.1', r))
+  const remoteUrl = `http://127.0.0.1:${(remote.address() as AddressInfo).port}`
+  const cfg = tmp('proxy')
+  addEnvironment({ name: 'vps', url: remoteUrl, token: 'remote-tok' }, cfg)
+  const hub = await listen(createApi({ configDir: cfg }))
+  return { hub, remoteUrl, cfg }
+}
+
+/** One raw request, so tests can set the Host header the way a rebinding page would. */
+const rawRequest = (b: string, method: string, p: string, headers: Record<string, string>, body?: string) =>
+  new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }>((done, fail) => {
+    const u = new URL(b)
+    const r = http.request({ host: u.hostname, port: u.port, path: p, method, headers }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (c: Buffer) => chunks.push(c))
+      res.on('end', () => done({ status: res.statusCode!, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }))
+    })
+    r.on('error', fail)
+    if (body) r.write(body)
+    r.end()
+  })
+
+test('the proxy passes through only JSON, plain text and event streams, refuses sniffing, and sandboxes what it relays', async () => {
+  const { hub } = await proxyFixture((req, res) => {
+    if (req.url === '/api/html') { res.setHeader('content-type', 'text/html'); res.end('<script>alert(1)</script>'); return }
+    if (req.url === '/api/svg') { res.setHeader('content-type', 'image/svg+xml'); res.end('<svg/>'); return }
+    if (req.url === '/api/json') { res.setHeader('content-type', 'application/json; charset=utf-8'); res.end('{"ok":true}'); return }
+    if (req.url === '/api/plain') { res.setHeader('content-type', 'text/plain; charset=utf-8'); res.end('hi'); return }
+    res.statusCode = 404
+    res.end()
+  })
+
+  // A compromised remote cannot hand the local origin an HTML document to execute.
+  for (const p of ['/api/env/vps/html', '/api/env/vps/svg']) {
+    const refused = await rawRequest(hub, 'GET', p, { host: '127.0.0.1' })
+    assert.equal(refused.status, 502, p)
+    assert.match(refused.text, /unsupported content type/i)
+    assert.ok(!refused.text.includes('<script>'), 'the refused body must not reach the browser')
+    assert.equal(refused.headers['x-content-type-options'], 'nosniff')
+  }
+
+  // The allowed types pass through with their parameters, under a nosniff + sandbox envelope.
+  for (const [p, ct] of [['/api/env/vps/json', /^application\/json/], ['/api/env/vps/plain', /^text\/plain/]] as const) {
+    const ok = await rawRequest(hub, 'GET', p, { host: '127.0.0.1' })
+    assert.equal(ok.status, 200, p)
+    assert.match(String(ok.headers['content-type']), ct)
+    assert.equal(ok.headers['x-content-type-options'], 'nosniff')
+    assert.match(String(ok.headers['content-security-policy']), /^sandbox; default-src 'none'$/)
+  }
+
+  // Every /api response, local routes included, tells the browser not to sniff.
+  const local = await rawRequest(hub, 'GET', '/api/info', { host: '127.0.0.1' })
+  assert.equal(local.headers['x-content-type-options'], 'nosniff')
+})
+
+test('the proxy refuses a typeless upstream response instead of relaying it bare', async () => {
+  const { hub } = await proxyFixture((req, res) => {
+    if (req.url === '/api/typeless') { res.end('{"ok":true}'); return }
+    res.statusCode = 404
+    res.setHeader('content-type', 'application/json')
+    res.end('{}')
+  })
+
+  // No Content-Type is not an allowed type: a body the browser may sniff to must never arrive.
+  const refused = await rawRequest(hub, 'GET', '/api/env/vps/typeless', { host: '127.0.0.1' })
+  assert.equal(refused.status, 502)
+  assert.match(refused.text, /content type/i)
+  assert.ok(!refused.text.includes('"ok"'), 'the refused body must not reach the browser')
+  assert.equal(refused.headers['x-content-type-options'], 'nosniff')
+})
+
+test('the proxy refuses a redirect instead of replaying a write into the local API', async () => {
+  const caught: { method: string; url: string }[] = []
+  const catcher = http.createServer((req, res) => { caught.push({ method: req.method!, url: req.url! }); res.end('{}') })
+  servers.push(catcher)
+  await new Promise<void>((r) => catcher.listen(0, '127.0.0.1', r))
+  const catcherUrl = `http://127.0.0.1:${(catcher.address() as AddressInfo).port}`
+
+  const { hub } = await proxyFixture((_req, res) => {
+    res.statusCode = 307
+    res.setHeader('location', `${catcherUrl}/api/projects/victim/runs?from=redirect`)
+    res.end()
+  })
+
+  const write = await call('POST', '/api/env/vps/projects/p/runs', { file: 'x.json' }, hub)
+  assert.equal(write.status, 502)
+  assert.match(write.json().error, /redirect/i)
+  const read = await call('GET', '/api/env/vps/projects', undefined, hub)
+  assert.equal(read.status, 502)
+  assert.match(read.json().error, /redirect/i)
+  assert.deepEqual(caught, [], 'the loopback target must never see the replayed request')
+})
+
+test('the proxy streams long responses and cuts an upstream body that grows past the cap', async () => {
+  let release: (() => void) | undefined
+  const { hub } = await proxyFixture((req, res) => {
+    if (req.url !== '/api/events') { res.statusCode = 404; res.end(); return }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write('data: first\n\n')
+    release = () => res.end()
+  })
+
+  // The first event arrives while the remote is still holding the response open: no whole-body buffering.
+  const stream = await fetch(`${hub}/api/env/vps/events`)
+  assert.equal(stream.status, 200)
+  const reader = stream.body!.getReader()
+  const first = await Promise.race([
+    reader.read(),
+    new Promise<never>((_r, fail) => { setTimeout(() => fail(new Error('the first event did not stream within 5 s')), 5_000).unref() }),
+  ])
+  assert.match(Buffer.from(first.value!).toString('utf8'), /data: first/)
+  release?.()
+  await reader.cancel()
+
+  // A declared body above 32 MB is refused before anything is forwarded.
+  const big = tmp('cap')
+  addEnvironment({ name: 'big', url: 'http://big.invalid', token: 't' }, big)
+  const declared = await listen(createApi({ configDir: big, fetch: (async () => new Response('{"x":1}', { status: 200, headers: { 'content-type': 'application/json', 'content-length': String(40 * 1024 * 1024) } })) as typeof fetch }))
+  const refused = await call('GET', '/api/env/big/projects', undefined, declared)
+  assert.equal(refused.status, 502)
+  assert.match(refused.json().error, /too large|more than/i)
+
+  // An undeclared body is streamed, and the connection is cut once it passes the cap.
+  const chunk = new Uint8Array(1 << 20)
+  const endless = new ReadableStream<Uint8Array>({
+    start(c) { for (let i = 0; i < 40; i++) c.enqueue(chunk); c.close() },
+  })
+  const undeclared = await listen(createApi({ configDir: big, fetch: (async () => new Response(endless, { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch }))
+  const res = await fetch(`${undeclared}/api/env/big/projects`)
+  assert.equal(res.status, 200)
+  let seen = 0
+  await assert.rejects(async () => { for await (const c of res.body!) seen += c.length })
+  assert.ok(seen <= 32 * 1024 * 1024 + (1 << 20), `the body was cut near the cap, saw ${seen} bytes`)
+})
+
+test('a client hanging up mid-stream ends the proxy loop instead of waiting on a drain that never comes', async () => {
+  let cancelled = false
+  const chunk = new Uint8Array(1 << 20)
+  const endless = new ReadableStream<Uint8Array>({
+    pull(c) { c.enqueue(chunk) },
+    cancel() { cancelled = true },
+  })
+  const cfg = tmp('hangup')
+  addEnvironment({ name: 'big', url: 'http://big.invalid', token: 't' }, cfg)
+  const hub = await listen(createApi({
+    configDir: cfg,
+    fetch: (async () => new Response(endless, { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch,
+  }))
+
+  // Read the first bytes, then drop the socket the way a closed tab does.
+  const u = new URL(hub)
+  await new Promise<void>((done, fail) => {
+    const timer = setTimeout(() => fail(new Error('the proxy never sent a byte to hang up on')), 5_000)
+    timer.unref()
+    const req = http.request({ host: u.hostname, port: u.port, path: '/api/env/big/projects', method: 'GET' }, (res) => {
+      res.once('data', () => { clearTimeout(timer); req.destroy(); done() })
+      res.resume()
+    })
+    req.on('error', () => {}) // the socket dies under the request, which is the case under test
+    req.end()
+  })
+
+  // The loop must notice the dead response and cancel the upstream read, not settle on a 'drain' that never fires.
+  const deadline = Date.now() + 5_000
+  while (!cancelled && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
+  assert.equal(cancelled, true, 'the upstream body is cancelled once the client hangs up')
+})
+
+test('with a token and no --allow-host, only localhost and the bind address answer', async () => {
+  const bind = '100.95.96.20'
+  const b = await listen(createApi({ configDir: tmp('bind'), token: 'bind-secret', bindHost: bind }))
+  const auth = { authorization: 'Bearer bind-secret' }
+
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: 'evil.example:4317', ...auth })).status, 403)
+  assert.equal((await rawRequest(b, 'GET', '/api/auth/status', { host: 'evil.example:4317' })).status, 403)
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: '127.0.0.1:4317', ...auth })).status, 200)
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: 'localhost:4317', ...auth })).status, 200)
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: `${bind}:4317`, ...auth })).status, 200)
+
+  // Without a bind address there is nothing extra to trust: fail closed.
+  const bare = await listen(createApi({ configDir: tmp('bare'), token: 'bind-secret' }))
+  assert.equal((await rawRequest(bare, 'GET', '/api/auth/status', { host: 'evil.example:4317' })).status, 403)
+  assert.equal((await rawRequest(bare, 'GET', '/api/auth/status', { host: '127.0.0.1:4317' })).status, 200)
+})
+
+test('login issues a random session id, never the access token itself', async () => {
+  const b = await listen(createApi({ configDir: tmp('sess'), token: 'top-secret-token', allowHosts: ['hub.tail.ts.net'] }))
+  const login = (p: string, headers: Record<string, string>, body?: string) => rawRequest(b, 'POST', p, headers, body)
+  const first = await login('/api/auth/login', { host: 'hub.tail.ts.net', 'content-type': 'application/json' }, JSON.stringify({ token: 'top-secret-token' }))
+  assert.equal(first.status, 200)
+  const raw = String(first.headers['set-cookie']?.[0] ?? '')
+  const cookie = raw.split(';', 1)[0]!
+  const session = cookie.slice('lattice_token='.length)
+  assert.match(session, /^[0-9a-f]{64}$/)
+  assert.ok(!raw.includes('top-secret-token'), 'the cookie must not carry the access token off the tailnet')
+  assert.match(raw, /Max-Age=2592000/)
+  assert.match(raw, /HttpOnly/i)
+
+  // The session id authenticates; the raw token sent as a cookie value does not.
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: 'hub.tail.ts.net', cookie })).status, 200)
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: 'hub.tail.ts.net', cookie: 'lattice_token=top-secret-token' })).status, 401)
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: 'hub.tail.ts.net', cookie: 'lattice_token=deadbeef' })).status, 401)
+
+  // Each login gets its own id.
+  const second = await login('/api/auth/login', { host: 'hub.tail.ts.net', 'content-type': 'application/json' }, JSON.stringify({ token: 'top-secret-token' }))
+  const other = String(second.headers['set-cookie']?.[0] ?? '').split(';', 1)[0]!.slice('lattice_token='.length)
+  assert.match(other, /^[0-9a-f]{64}$/)
+  assert.notEqual(other, session)
+  // Bearer auth is unchanged.
+  assert.equal((await rawRequest(b, 'GET', '/api/info', { host: 'hub.tail.ts.net', authorization: 'Bearer top-secret-token' })).status, 200)
 })

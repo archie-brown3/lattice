@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Harness, HarnessInfo, ModelOption, RoutineDetail, StartOptions } from '../api-types.ts'
 import type { Effort, RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
-import { reconcileStart, startRules } from './client.ts'
+import { harnessOptions, reconcileStart, reconcileTarget, startRules } from './client.ts'
 import { copyText } from './logs-view.ts'
 
 /** The reasoning levels shown before the server has said which ones a harness takes. */
@@ -27,6 +27,7 @@ export type RunTargetOption = {
   projectId?: string
   warning?: string
   hasRoutine?: boolean
+  nameOnly?: boolean
   harnesses?: HarnessInfo[]
 }
 
@@ -55,20 +56,33 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
 
   const activeTarget = targets?.find((t) => t.id === pickedEnv) ?? targets?.find((t) => t.id === activeEnv)
   const targetEnvId = activeTarget?.id ?? activeEnv
-  const effectiveHarnesses = activeTarget?.harnesses ?? harnesses
+  // Models, reasoning levels and harnesses are the target's own: this machine's list says nothing about another environment.
+  const effectiveHarnesses = targetEnvId === activeEnv ? harnesses ?? activeTarget?.harnesses : activeTarget?.harnesses
   const { canStart: baseCanStart, confirm: costConfirm } = startRules(detail)
   const missingOnTarget = Boolean(activeTarget && activeTarget.id !== activeEnv && activeTarget.hasRoutine === false)
+  const unknownOnTarget = Boolean(activeTarget && activeTarget.id !== activeEnv && activeTarget.hasRoutine === undefined)
   const unavailableTarget = Boolean(activeTarget && (!activeTarget.online || !activeTarget.projectId))
-  const canStart = baseCanStart && !missingOnTarget && !unavailableTarget
-  const confirm = [activeTarget?.warning, costConfirm].filter(Boolean).join(' ')
-    || (activeTarget?.warning ? `${activeTarget.warning} Start on ${activeTarget.name}?` : undefined)
+  const canStart = baseCanStart && !missingOnTarget && !unknownOnTarget && !unavailableTarget
+  // A name-only match is never assumed to be the same project: say so, and ask before a run starts in it.
+  const asks = [
+    activeTarget?.nameOnly && `Matched by name only: check the folder on ${activeTarget.name}.`,
+    activeTarget?.warning,
+    costConfirm,
+  ].filter((s): s is string => Boolean(s))
+  const confirm = asks.length === 0 ? undefined
+    : costConfirm ? asks.join(' ')
+    : activeTarget ? `${asks.join(' ')} Start on ${activeTarget.name}?`
+    : asks.join(' ')
 
-  const info = effectiveHarnesses?.find((h) => h.id === opts.harness)
+  // Shown as it will be sent: a model or reasoning level the target never advertised is not displayed as chosen.
+  const chosen = reconcileTarget(opts, effectiveHarnesses)
+  const info = effectiveHarnesses?.find((h) => h.id === chosen.harness)
   const efforts = info?.efforts ?? FALLBACK_EFFORTS
 
   const start = async () => {
     setConfirming(false); setBusy(true); setError(undefined)
-    try { await onStart(opts, targetEnvId, activeTarget?.projectId) } catch (e) { setError((e as Error).message); setBusy(false) }
+    // Reconciled in this render, which is the moment it is sent: the target's list may have arrived after the picker was set.
+    try { await onStart(chosen, targetEnvId, activeTarget?.projectId) } catch (e) { setError((e as Error).message); setBusy(false) }
   }
 
   const envPicker = targets && targets.length > 1 ? (
@@ -80,8 +94,8 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
         const nextId = e.target.value
         setPickedEnv(nextId)
         setError(undefined)
-        const nextHarnesses = targets.find((t) => t.id === nextId)?.harnesses ?? harnesses
-        setOpts((prev) => reconcileStart(prev, prev.harness, nextHarnesses))
+        const nextHarnesses = targets.find((t) => t.id === nextId)?.harnesses
+        setOpts((prev) => reconcileTarget(prev, nextHarnesses))
       }}
     >
       {targets.map((t) => {
@@ -92,20 +106,18 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
     </select>
   ) : null
   const harnessPicker = (
-    <select className="btn" aria-label="Harness" value={opts.harness} onChange={(e) => setOpts((prev) => reconcileStart(prev, e.target.value as Harness, effectiveHarnesses))}>
-      <option value="claude">Claude</option>
-      <option value="agy">agy</option>
-      <option value="pi">pi</option>
+    <select className="btn" aria-label="Harness" value={chosen.harness} onChange={(e) => setOpts((prev) => reconcileStart(reconcileTarget(prev, effectiveHarnesses), e.target.value as Harness, effectiveHarnesses))}>
+      {harnessOptions(effectiveHarnesses).map((h) => <option key={h.id} value={h.id} disabled={!h.available}>{h.available ? h.label : `${h.label} (not on ${activeTarget?.name ?? 'this machine'})`}</option>)}
     </select>
   )
   const modelPicker = (
-    <select className="btn model-pick" aria-label="Model" value={opts.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, model: e.target.value || undefined }))}>
+    <select className="btn model-pick" aria-label="Model" value={chosen.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), model: e.target.value || undefined }))}>
       <option value="">Model: default</option>
       {modelOptions(info?.models ?? [])}
     </select>
   )
   const effortPicker = (
-    <select className="btn" aria-label="Reasoning" value={opts.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, effort: (e.target.value || undefined) as Effort | undefined }))}>
+    <select className="btn" aria-label="Reasoning" value={chosen.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), effort: (e.target.value || undefined) as Effort | undefined }))}>
       <option value="">Reasoning: default</option>
       {efforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
     </select>
@@ -135,6 +147,7 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
         </>
       )}
       {!error && missingOnTarget && activeTarget && <span className="note" data-bad>Routine not on {activeTarget.name} yet</span>}
+      {!error && !missingOnTarget && unknownOnTarget && activeTarget && <span className="note">Checking {activeTarget.name} for this routine…</span>}
     </>
   )
 

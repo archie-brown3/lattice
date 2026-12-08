@@ -73,10 +73,14 @@ export const keyOpens = (r: Routine, key: string, id?: string) => ((key === 'Ent
 export const exitId = (loopId: string) => `${loopId}:exit`
 export const joinId = (id: string) => `${id}:join`
 
-/** Where a call node's child run opens: inside the project when the page is in one, else by run id. */
+/** Where a call node's child run opens: inside the project and environment on screen when the page is in one, else by run id. */
 export function callHref(search: string, run: string): string {
-  const project = new URLSearchParams(search).get('project')
-  return project ? `?project=${encodeURIComponent(project)}&view=runs&run=${encodeURIComponent(run)}` : `?run=${encodeURIComponent(run)}`
+  const q = new URLSearchParams(search)
+  const project = q.get('project')
+  const env = q.get('env')
+  // The child runs on the same server as its parent: without the env the shell would look for it on this machine.
+  const keep = env && env !== 'local' ? `env=${encodeURIComponent(env)}&` : ''
+  return project ? `?${keep}project=${encodeURIComponent(project)}&view=runs&run=${encodeURIComponent(run)}` : `?${keep}run=${encodeURIComponent(run)}`
 }
 
 export function toGraph(r: Routine): Graph {

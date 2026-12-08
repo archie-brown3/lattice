@@ -112,7 +112,12 @@ export default function Shell() {
   return <AuthedShell />
 }
 
-type RemotePeer = { projects?: ProjectSummary[]; harnesses?: HarnessInfo[]; routines?: Record<string, RoutineSummary[]> }
+type RemotePeer = {
+  reachable?: boolean // false once a fetch failed: what we knew about it is cleared rather than kept
+  projects?: ProjectSummary[]
+  harnesses?: HarnessInfo[]
+  routines?: Record<string, RoutineSummary[] | undefined> // undefined: the fetch failed, so presence is unknown
+}
 
 function AuthedShell() {
   const [route, go] = useRoute()
@@ -121,9 +126,12 @@ function AuthedShell() {
     () => environments.data ?? [{ id: 'local', name: 'This machine', local: true, online: true, canPickFolder: true }],
     [environments.data],
   )
-  const env = route.env ?? 'local'
+  // `?env=` may name an environment that has since been removed: fall back to this machine, and say so.
+  const staleEnv = environments.data && route.env && !environments.data.some((e) => e.id === route.env) ? route.env : undefined
+  const env = staleEnv ? 'local' : route.env ?? 'local'
   const activeEnv = envList.find((e) => e.id === env) ?? envList[0]!
   const client = useMemo(() => forEnv(env), [env])
+  const notice = staleEnv ? `${staleEnv} is no longer an environment. Showing this machine.` : undefined
 
   // Harnesses available on the active environment.
   const harnesses = usePoll(`harnesses:${env}`, () => client.harnesses(), 60_000)
@@ -147,9 +155,16 @@ function AuthedShell() {
     let alive = true
     for (const other of others) {
       const c = forEnv(other.id)
-      void Promise.all([c.projects().catch(() => undefined), c.harnesses().catch(() => undefined)]).then(([pr, hr]) => {
+      void Promise.allSettled([c.projects(), c.harnesses()]).then(([pr, hr]) => {
         if (!alive) return
-        setPeers((prev) => ({ ...prev, [other.id]: { ...prev[other.id], projects: pr, harnesses: hr } }))
+        // A failed fetch forgets that environment rather than keeping its last good answer: a stale project list would offer a target
+        // that no longer answers, and a stale routine list would claim a routine is there when nobody can say.
+        setPeers((prev) => ({
+          ...prev,
+          [other.id]: pr.status === 'fulfilled' && hr.status === 'fulfilled'
+            ? { reachable: true, projects: pr.value, harnesses: hr.value, routines: prev[other.id]?.routines }
+            : { reachable: false },
+        }))
       })
     }
     return () => { alive = false }
@@ -159,8 +174,8 @@ function AuthedShell() {
   const matchedPeers = useMemo(() => {
     if (!picked) return [] as { env: EnvironmentStatus; project: ProjectSummary }[]
     return envList
-      .filter((e) => e.id !== env && e.online)
-      .map((e) => ({ env: e, project: matchProjectOnTarget(picked, peers[e.id]?.projects) }))
+      .filter((e) => e.id !== env && e.online && peers[e.id]?.reachable !== false)
+      .map((e) => ({ env: e, project: matchProjectOnTarget(picked, peers[e.id]?.projects)?.project }))
       .filter((x): x is { env: EnvironmentStatus; project: ProjectSummary } => Boolean(x.project))
   }, [env, envList, peers, picked])
 
@@ -175,7 +190,14 @@ function AuthedShell() {
           ...prev,
           [e.id]: { ...prev[e.id], routines: { ...prev[e.id]?.routines, [mp.id]: rs } },
         }))
-      }, () => {})
+      }, () => {
+        // Unknown, not empty: Start waits for an answer instead of guessing the routine is there.
+        if (!alive) return
+        setPeers((prev) => ({
+          ...prev,
+          [e.id]: { ...prev[e.id], routines: { ...prev[e.id]?.routines, [mp.id]: undefined } },
+        }))
+      })
     }
     return () => { alive = false }
   }, [matchedKey, matchedPeers])
@@ -187,13 +209,14 @@ function AuthedShell() {
         return { id: e.id, name: e.name, online: e.online, projectId: picked.id, hasRoutine: true, harnesses: harnesses.data }
       }
       const peer = peers[e.id]
-      const matched = e.online ? matchProjectOnTarget(picked, peer?.projects) : undefined
-      const peerRoutines = matched ? peer?.routines?.[matched.id] : undefined
+      const reachable = e.online && peer?.reachable !== false
+      const matched = reachable ? matchProjectOnTarget(picked, peer?.projects) : undefined
+      const peerRoutines = matched ? peer?.routines?.[matched.project.id] : undefined
       const hasRoutine = !routineFileName || !peerRoutines ? undefined : peerRoutines.some((r) => r.file === routineFileName)
-      const warning = matched ? gitMismatchWarning(picked, matched, e.name) : undefined
+      const warning = matched ? gitMismatchWarning(picked, matched.project, e.name) : undefined
       return {
-        id: e.id, name: e.name, online: e.online,
-        projectId: matched?.id, warning, hasRoutine, harnesses: peer?.harnesses,
+        id: e.id, name: e.name, online: reachable,
+        projectId: matched?.project.id, nameOnly: matched?.byName, warning, hasRoutine, harnesses: peer?.harnesses,
       }
     })
   }
@@ -289,12 +312,10 @@ function AuthedShell() {
         onRun={(id) => go({ env: env === 'local' ? undefined : env, view: 'runs', run: id, node: undefined })}
         onAdd={async (p) => { const added = await client.addProject(p); projects.reload(); go({ env: env === 'local' ? undefined : env, project: added.id, routine: undefined, run: undefined, node: undefined, view: 'design' }) }}
         onRemove={async (id) => {
-          try {
-            await client.removeProject(id)
-            if (list) projects.replace(list.filter((p) => p.id !== id))
-            projects.reload()
-            if (id === route.project || id === project) go({ env: env === 'local' ? undefined : env, project: undefined, routine: undefined, run: undefined, node: undefined, view: 'design' })
-          } catch (e) { console.error('removeProject failed', e) }
+          await client.removeProject(id)
+          if (list) projects.replace(list.filter((p) => p.id !== id))
+          projects.reload()
+          if (id === route.project || id === project) go({ env: env === 'local' ? undefined : env, project: undefined, routine: undefined, run: undefined, node: undefined, view: 'design' })
         }}
         onNewRoutine={project ? async (name) => { const created = await client.createRoutine(project, name); routines.reload(); nav({ routine: created.file }) } : undefined}
         onDeleteRoutine={project ? async (f) => {
@@ -306,7 +327,15 @@ function AuthedShell() {
           } catch (e) { console.error('deleteRoutine failed', e) }
         } : undefined}
       />
-      <main className="main">{stage}</main>
+      <main className="main">
+        {notice && (
+          <p className="notice" role="status">
+            <span>{notice}</span>
+            <button type="button" className="link" onClick={() => go({ env: undefined, project: undefined, routine: undefined, run: undefined, node: undefined, view: 'design' })}>Dismiss</button>
+          </p>
+        )}
+        {stage}
+      </main>
     </div>
   )
 }

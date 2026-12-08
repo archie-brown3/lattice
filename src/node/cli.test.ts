@@ -771,6 +771,43 @@ test('graph project add, list, rm and routine ls, delete provide full CRUD', () 
   assert.equal(run(['project', 'rm', proj.id]).status, 1)
 })
 
+test('graph delete only removes an editable .json routine under a .lattice/routines folder', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-delete-guard-'))
+  const cfg = mkdtempSync(path.join(tmpdir(), 'lattice-delete-guard-cfg-'))
+  const env = { ...process.env, LATTICE_CONFIG_DIR: cfg }
+  const run = (args: string[]) => spawnSync('node', [cli, ...args], { cwd: dir, encoding: 'utf8', env })
+
+  // A .json outside .lattice/routines is never a routine, whatever it holds.
+  const pkg = path.join(dir, 'package.json')
+  writeFileSync(pkg, '{"name":"not-a-routine"}\n')
+  const refused = run(['delete', pkg])
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /routine/)
+  assert.ok(existsSync(pkg), 'a refused delete must leave the file in place')
+  assert.equal(readFileSync(pkg, 'utf8'), '{"name":"not-a-routine"}\n')
+
+  // A registry file is not a routine either.
+  writeFileSync(path.join(cfg, 'projects.json'), '{"projects":[]}\n')
+  assert.equal(run(['delete', path.join(cfg, 'projects.json')]).status, 1)
+  assert.ok(existsSync(path.join(cfg, 'projects.json')))
+
+  // Inside .lattice/routines, a .json that is not one routine object is still refused.
+  const routines = path.join(dir, '.lattice', 'routines')
+  mkdirSync(routines, { recursive: true })
+  const notRoutine = path.join(routines, 'broken.json')
+  writeFileSync(notRoutine, '[1, 2]\n')
+  assert.equal(run(['delete', notRoutine]).status, 1)
+  assert.ok(existsSync(notRoutine))
+
+  // The routine case still works.
+  const routine = path.join(routines, 'demo.json')
+  assert.equal(run(['new', routine]).status, 0)
+  const deleted = run(['delete', routine, '--json'])
+  assert.equal(deleted.status, 0, deleted.stderr)
+  assert.deepEqual(JSON.parse(deleted.stdout), { deleted: routine })
+  assert.equal(existsSync(routine), false)
+})
+
 test('graph env add, list, rm manages remote environments and ui refuses remote bind without a token', () => {
   const cfg = mkdtempSync(path.join(tmpdir(), 'lattice-env-cli-'))
   const env = { ...process.env, LATTICE_CONFIG_DIR: cfg }

@@ -20,7 +20,7 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 ## Repo shape
 
 - `src/core/`: pure. Model, validator, conditions, walk, runner. Everything outside the process reaches it through the `Executor` type in `run.ts`, the one seam; tests drive it with a fake.
-- `src/node/`: the I/O shell (CLI `graph`, executor, headless hosts `host-claude.ts`, `host-agy.ts` and `host-pi.ts`, role snapshot, run folder).
+- `src/node/`: the I/O shell (CLI `graph`, executor, headless hosts `host-claude.ts`, `host-agy.ts` and `host-pi.ts`, role snapshot, run folder, the local HTTP API `api.ts`, and `environments.ts`, which registers other machines' `graph ui` for proxying).
 - `src/*.tsx`, `src/graph.ts`, `src/layout.ts`: the app/canvas UI. Talks only to run files / the thin local HTTP JSON contract (no direct disk coupling, so a future cloud/VPS daemon can implement the same API).
 - `<project>/.lattice/` (any folder, git optional) holds `routines/` (`.json` for CLI/UI-editable routines, `.ts` also runnable), `roles/` and `runs/<id>/`; `log.jsonl` has one writer, the runner. `~/.config/lattice/projects.json` indexes registered projects.
 - `skills/lattice/`: shipped user-facing agent skill (`SKILL.md`, `patterns.md`) for designing, dry-running, and explaining Lattice routines via `graph`; symlinked at `.agents/skills/lattice` and `.claude/skills/lattice`.
@@ -41,6 +41,7 @@ Read and write the vault only through the Obsidian CLI with `vault=brain` (the v
 - `@xyflow/react` 13 differs from v12: use `useNodesState` and `useViewport`; nodes measure themselves; non-draggable nodes get `pointer-events: none`.
 - `claude -p` accepts `--append-system-prompt-file` and `--max-turns` though `--help` omits them.
 - Claude Code 2.1.337 (checked 2026-12-06): `--setting-sources project,local` drops `~/.claude/CLAUDE.md`, user plugins and user hooks (an earlier version still loaded the CLAUDE.md), and `--plugin-dir` skills and `--settings` hooks still load; auto-memory stays on. `--safe-mode` drops every customization, the role's `--plugin-dir` skills and `--settings` hooks included, and keeps the login. `--bare` also drops them but needs an API key. `CLAUDE_CONFIG_DIR` loses the login ("Not logged in").
+- The remote environment proxy (`src/node/api.ts`) trusts no remote: it relays only `application/json`, `text/plain` and `text/event-stream` under `nosniff` and a sandbox CSP, refuses any 3xx instead of following it, and cuts a body past 32 MB. Login sets a random session id, never the access token, as the cookie; with a token and no `--allow-host`, only localhost and the `--host` bind address answer.
 - Small Haiku experiments (cents) need no sign-off; tests never call the real `claude`.
 - `graph run --harness pi --model <model> --effort <level>` overrides every agent step; judges keep their own model, never the run-level effort, and `pi` drops Claude aliases (`haiku`, `sonnet`, `opus`), so a pi run falls back to the run-level model for judges. Free dry run: `--pi-bin "$(pwd)/src/node/fixtures/fake-pi-agent.mjs"` (absolute path; sessions spawn in the attempt folder).
 
