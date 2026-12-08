@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,7 +8,7 @@ import type { Routine } from '../core/model.ts'
 import type { RunEvent } from '../core/run.ts'
 import { createRun } from './run-folder.ts'
 import {
-  addExample, addProject, attempt, configDir, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject,
+  addExample, addProject, attempt, configDir, listProjects, listRoutines, listRuns, normalizeGitRemote, projectPath, questions, readRoutine, removeProject,
 } from './projects.ts'
 
 const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `lattice-projects-${what}-`))
@@ -354,4 +355,46 @@ test('a run stopped by answering stop to an escalation lists as stopped', () => 
     { type: 'end', state: 'failed', usd: 0.01 },
   ])
   assert.equal(listRuns(dir).find((x) => x.id === r.id)!.status, 'stopped')
+})
+
+test('normalizeGitRemote normalizes HTTPS and SSH GitHub URLs identically', () => {
+  assert.equal(normalizeGitRemote('https://github.com/archie-brown3/duet.git'), 'github.com/archie-brown3/duet')
+  assert.equal(normalizeGitRemote('git@github.com:archie-brown3/duet.git'), 'github.com/archie-brown3/duet')
+  assert.equal(normalizeGitRemote('ssh://git@github.com/Archie-Brown3/Duet/'), 'github.com/archie-brown3/duet')
+  assert.equal(normalizeGitRemote(''), undefined)
+})
+
+test('listProjects includes gitInfo (remote, branch, head, dirty) for git repos and omits it for plain folders', () => {
+  const cfg = tmp('git-cfg')
+  const plain = folder('plain')
+  addProject(plain, cfg)
+  const repo = folder('repo')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repo })
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/archie-brown3/duet.git'], { cwd: repo })
+  fs.writeFileSync(path.join(repo, 'README.md'), 'hi\n')
+  execFileSync('git', ['add', 'README.md'], { cwd: repo })
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repo })
+  addProject(repo, cfg)
+
+  const list = listProjects(cfg)
+  const plainSummary = list.find((p) => p.name === 'plain')!
+  assert.equal(plainSummary.git, false)
+  assert.equal(plainSummary.gitInfo, undefined)
+
+  const repoSummary = list.find((p) => p.name === 'repo')!
+  assert.equal(repoSummary.git, true)
+  assert.equal(repoSummary.gitInfo?.remote, 'github.com/archie-brown3/duet')
+  assert.equal(repoSummary.gitInfo?.branch, 'main')
+  assert.match(repoSummary.gitInfo?.head ?? '', /^[0-9a-f]{7,}$/)
+  // Note: addProject created untracked .lattice/, which makes git status dirty unless gitignored
+  fs.writeFileSync(path.join(repo, '.gitignore'), '.lattice/\n')
+  execFileSync('git', ['add', '.gitignore'], { cwd: repo })
+  execFileSync('git', ['commit', '-m', 'ignore lattice'], { cwd: repo })
+  const clean = listProjects(cfg).find((p) => p.name === 'repo')!
+  assert.equal(clean.gitInfo?.dirty, false)
+  fs.writeFileSync(path.join(repo, 'README.md'), 'changed\n')
+  const dirty = listProjects(cfg).find((p) => p.name === 'repo')!
+  assert.equal(dirty.gitInfo?.dirty, true)
 })

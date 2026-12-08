@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { QuestionItem } from '../api-types.ts'
-import { api } from './client.ts'
+import { forEnv } from './client.ts'
 
 const POLL_MS = 2_000
 const target = (to: Extract<QuestionItem, { kind: 'escalation' }>['to']) => 'person' in to ? to.person : 'step' in to ? `step ${to.step}` : `routine ${to.routine}`
@@ -9,8 +9,8 @@ const target = (to: Extract<QuestionItem, { kind: 'escalation' }>['to']) => 'per
  * The strip under a run's toolbar: the first open question, with a count when there are more.
  * `moved` changes whenever the run's log moves on; after a reply the strip says "Sent" until then.
  */
-export function Questions({ project, run, live, moved, onChange, onOpen }: {
-  project: string; run: string; live: boolean; moved: string; onChange: () => void; onOpen?: (at?: string, kind?: QuestionItem['kind']) => void
+export function Questions({ env, project, run, live, moved, onChange, onOpen }: {
+  env?: string; project: string; run: string; live: boolean; moved: string; onChange: () => void; onOpen?: (at?: string, kind?: QuestionItem['kind']) => void
 }) {
   const [items, setItems] = useState<QuestionItem[]>([])
   const [sent, setSent] = useState<{ id: string; at: string }>()
@@ -22,7 +22,7 @@ export function Questions({ project, run, live, moved, onChange, onOpen }: {
   useEffect(() => {
     if (!live) return
     let alive = true
-    const load = () => api.questions(project, run).then((q) => {
+    const load = () => forEnv(env).questions(project, run).then((q) => {
       if (!alive) return
       const key = JSON.stringify(q)
       if (key !== last.current) { last.current = key; setItems(q); changed.current() }
@@ -30,7 +30,7 @@ export function Questions({ project, run, live, moved, onChange, onOpen }: {
     void load()
     const id = setInterval(load, POLL_MS)
     return () => { alive = false; clearInterval(id) }
-  }, [project, run, live])
+  }, [env, project, run, live])
 
   const shown = sent && sent.at === moved ? undefined : items[0]
   const waiting = sent && sent.at === moved
@@ -44,9 +44,9 @@ export function Questions({ project, run, live, moved, onChange, onOpen }: {
   }, [openAt, openKind])
   if (!shown && !waiting) return null
   const q = shown
-  const reply = async (r: Parameters<typeof api.answer>[2]) => {
+  const reply = async (r: Parameters<ReturnType<typeof forEnv>['answer']>[2]) => {
     setError(undefined)
-    try { await api.answer(project, run, r); setSent({ id: r.id, at: moved }); setNote(''); setItems((l) => l.filter((x) => x.id !== r.id)) } catch (e) { setError((e as Error).message) }
+    try { await forEnv(env).answer(project, run, r); setSent({ id: r.id, at: moved }); setNote(''); setItems((l) => l.filter((x) => x.id !== r.id)) } catch (e) { setError((e as Error).message) }
   }
 
   return (

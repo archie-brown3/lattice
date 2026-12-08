@@ -3,7 +3,23 @@
 import type { Effort, Escalation, Routine } from './core/model.ts'
 import type { Issue } from './core/validate.ts'
 
-export type ProjectSummary = { id: string; name: string; path: string; missing: boolean; git: boolean }
+export type GitInfo = {
+  remote?: string // normalized e.g. 'github.com/owner/repo'
+  head?: string   // short commit hash
+  branch?: string // current branch name (omitted when detached)
+  dirty?: boolean // true when working tree has uncommitted/untracked changes
+}
+export type ProjectSummary = { id: string; name: string; path: string; missing: boolean; git: boolean; gitInfo?: GitInfo }
+export type ServerInfo = { hostname: string; platform: string; canPickFolder: boolean }
+export type AuthStatus = { authRequired: boolean; authenticated: boolean }
+export type EnvironmentSummary = { id: string; name: string; local: boolean; url?: string; ssh?: string; hasToken?: boolean }
+export type EnvironmentStatus = EnvironmentSummary & {
+  online: boolean
+  hostname?: string
+  platform?: string
+  canPickFolder?: boolean
+  error?: string
+}
 export type RoutineSummary = { file: string; name: string; editable: boolean; errors: number; warnings: number; loadError?: string }
 export type RoutineDetail = RoutineSummary & {
   routine?: Routine

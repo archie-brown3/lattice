@@ -4,7 +4,7 @@ import type { RoutineDetail } from '../api-types.ts'
 import { tryEdit, type Edit, type Place } from '../core/edit.ts'
 import type { Routine } from '../core/model.ts'
 import { makeBlock, type PaletteKind } from './blocks.ts'
-import { api } from './client.ts'
+import { forEnv } from './client.ts'
 
 export type Editor = {
   editable: boolean
@@ -25,6 +25,7 @@ export function useEditor(
   detail: RoutineDetail | undefined,
   onDetail: (next: RoutineDetail) => void,
   onReload: () => void,
+  env?: string,
 ): Editor {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
@@ -37,7 +38,7 @@ export function useEditor(
     setSaving(true)
     setError(undefined)
     try {
-      const saved = await api.saveRoutine(project, file, { base: detail.version, routine: next, undo: opts.undo })
+      const saved = await forEnv(env).saveRoutine(project, file, { base: detail.version, routine: next, undo: opts.undo })
       onDetail(saved)
       setPrev(opts.undo || !saved.version ? undefined : { version: saved.version, routine: before })
       return true
@@ -49,7 +50,7 @@ export function useEditor(
     } finally {
       setSaving(false)
     }
-  }, [detail, file, onDetail, onReload, project])
+  }, [detail, env, file, onDetail, onReload, project])
 
   const runEdit = useCallback(async (e: Edit): Promise<boolean> => {
     if (!detail?.routine) return false

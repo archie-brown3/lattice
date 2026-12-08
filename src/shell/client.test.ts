@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, api, duration, firstOpenable, parseRoute, reconcileStart, routeSearch, routineFile, runBase, startRules, stem } from './client.ts'
+import {
+  ago, api, duration, firstOpenable, forEnv, gitMismatchWarning, matchProjectOnTarget, parseRoute, reconcileStart, remoteResumeCommand, routeSearch, routineFile, runBase, startRules, stem,
+} from './client.ts'
 
 test('useRoute reads and writes the search params', () => {
   assert.deepEqual(parseRoute(''), { view: 'design' })
@@ -122,4 +124,54 @@ test('starting confirms when the ceiling is unknown, unbounded or above $5, and 
 test('a run\'s duration is known only once it has ended', () => {
   assert.equal(duration('2026-12-06T12:00:00Z', '2026-12-06T12:01:05Z'), '1:05')
   assert.equal(duration('2026-12-06T12:00:00Z', undefined), undefined)
+})
+
+test('route encodes non-local env and drops default local env', () => {
+  assert.deepEqual(parseRoute('?env=vps&project=duet&view=runs&run=r1'), { env: 'vps', project: 'duet', view: 'runs', run: 'r1' })
+  assert.deepEqual(parseRoute('?env=local&project=duet'), { project: 'duet', view: 'design' })
+  assert.equal(routeSearch({ env: 'local', project: 'duet', view: 'design' }), '?project=duet')
+  assert.equal(routeSearch({ env: 'vps', project: 'duet', view: 'design' }), '?env=vps&project=duet')
+})
+
+test('forEnv and runBase prefix remote environment calls under /api/env/:id', async () => {
+  assert.equal(runBase('p 1', 'a/b', 'local'), '/api/projects/p%201/runs/a%2Fb/')
+  assert.equal(runBase('p 1', 'a/b', 'vps'), '/api/env/vps/projects/p%201/runs/a%2Fb/')
+  const f = stubFetch({ body: [] })
+  try {
+    await forEnv('local').projects()
+    await forEnv('vps').projects()
+    await forEnv('vps').start('duet', 'loop.json', { harness: 'pi' })
+    await forEnv('vps').harnesses()
+    assert.equal(f.sent[0]!.url, '/api/projects')
+    assert.equal(f.sent[1]!.url, '/api/env/vps/projects')
+    assert.equal(f.sent[2]!.url, '/api/env/vps/projects/duet/runs')
+    assert.equal(f.sent[3]!.url, '/api/env/vps/harnesses')
+  } finally { f.restore() }
+})
+
+test('matchProjectOnTarget matches by git remote across different folder names, then falls back to name', () => {
+  const localLattice = { id: 'graph-wizard-prototype', name: 'graph-wizard-prototype', path: '/mac/gw', missing: false, git: true, gitInfo: { remote: 'github.com/archie-brown3/lattice', head: '75f3fbd', branch: 'main', dirty: false } }
+  const vpsLattice = { id: 'lattice', name: 'lattice', path: '/home/archie/dev/projects/lattice', missing: false, git: true, gitInfo: { remote: 'github.com/archie-brown3/lattice', head: '59b0945', branch: 'main', dirty: false } }
+  const vpsOther = { id: 'graph-wizard-prototype', name: 'graph-wizard-prototype', path: '/home/archie/other', missing: false, git: true, gitInfo: { remote: 'github.com/someone/other' } }
+  assert.equal(matchProjectOnTarget(localLattice, [vpsOther, vpsLattice])?.id, 'lattice')
+
+  const plainLocal = { id: 'notes', name: 'notes', path: '/mac/notes', missing: false, git: false }
+  const plainVps = { id: 'notes', name: 'notes', path: '/vps/notes', missing: false, git: false }
+  assert.equal(matchProjectOnTarget(plainLocal, [plainVps])?.id, 'notes')
+  assert.equal(matchProjectOnTarget(plainLocal, [{ ...plainVps, missing: true }]), undefined)
+})
+
+test('gitMismatchWarning flags dirty trees and differing commits across environments', () => {
+  const base = { id: 'duet', name: 'duet', path: '/p', missing: false, git: true, gitInfo: { remote: 'github.com/a/duet', branch: 'main', head: '0148032', dirty: false } }
+  assert.equal(gitMismatchWarning(base, { ...base }, 'VPS'), undefined)
+  assert.match(gitMismatchWarning({ ...base, gitInfo: { ...base.gitInfo, dirty: true } }, base, 'VPS') ?? '', /uncommitted/i)
+  assert.match(gitMismatchWarning(base, { ...base, gitInfo: { ...base.gitInfo, head: '9f4e924' } }, 'VPS') ?? '', /0148032.*9f4e924/)
+})
+
+test('remoteResumeCommand wraps command in ssh when an environment ssh target is provided', () => {
+  assert.equal(remoteResumeCommand('claude --resume abc', undefined, '/p'), 'claude --resume abc')
+  assert.equal(
+    remoteResumeCommand('claude --resume abc', 'archie@vps.ts.net', '/home/archie/dev/projects/duet'),
+    "ssh archie@vps.ts.net -t 'cd /home/archie/dev/projects/duet && claude --resume abc'",
+  )
 })

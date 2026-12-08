@@ -19,24 +19,50 @@ const modelOptions = (models: ModelOption[]) => {
     : list.map(option)))
 }
 
-/** The harness, model and reasoning pickers, the start button, and its confirmation. Shared by Start run and Run again. */
-function Start({ label, detail, harnesses, onStart }: { label: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]; onStart: (o: StartOptions) => Promise<void> }) {
+export type RunTargetOption = {
+  id: string
+  name: string
+  online: boolean
+  projectId?: string
+  warning?: string
+  hasRoutine?: boolean
+  harnesses?: HarnessInfo[]
+}
+
+/** The environment, harness, model and reasoning pickers, the start button, and its confirmation. Shared by Start run and Run again. */
+function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart }: {
+  label: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]
+  activeEnv?: string; targets?: RunTargetOption[]
+  onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
+}) {
   const [opts, setOpts] = useState<StartOptions>({ harness: 'claude' })
+  const [pickedEnv, setPickedEnv] = useState<string>(activeEnv)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const { canStart, confirm } = startRules(detail)
-  const info = harnesses?.find((h) => h.id === opts.harness)
+
+  const activeTarget = targets?.find((t) => t.id === pickedEnv) ?? targets?.find((t) => t.id === activeEnv)
+  const targetEnvId = activeTarget?.id ?? activeEnv
+  const effectiveHarnesses = activeTarget?.harnesses ?? harnesses
+  const { canStart: baseCanStart, confirm: costConfirm } = startRules(detail)
+  const missingOnTarget = Boolean(activeTarget && activeTarget.id !== activeEnv && activeTarget.hasRoutine === false)
+  const unavailableTarget = Boolean(activeTarget && (!activeTarget.online || !activeTarget.projectId))
+  const canStart = baseCanStart && !missingOnTarget && !unavailableTarget
+  const confirm = [activeTarget?.warning, costConfirm].filter(Boolean).join(' ')
+    || (activeTarget?.warning ? `${activeTarget.warning} Start on ${activeTarget.name}?` : undefined)
+
+  const info = effectiveHarnesses?.find((h) => h.id === opts.harness)
   const efforts = info?.efforts ?? FALLBACK_EFFORTS
 
   const start = async () => {
     setConfirming(false); setBusy(true); setError(undefined)
-    try { await onStart(opts) } catch (e) { setError((e as Error).message); setBusy(false) }
+    try { await onStart(opts, targetEnvId, activeTarget?.projectId) } catch (e) { setError((e as Error).message); setBusy(false) }
   }
 
   return (
     <>
       {error && <span className="note" data-bad role="alert">{error}</span>}
+      {!error && missingOnTarget && activeTarget && <span className="note" data-bad>Routine not on {activeTarget.name} yet</span>}
       {confirming ? (
         <>
           <span className="note">{confirm}</span>
@@ -45,7 +71,27 @@ function Start({ label, detail, harnesses, onStart }: { label: string; detail?: 
         </>
       ) : (
         <>
-          <select className="btn" aria-label="Harness" value={opts.harness} onChange={(e) => setOpts((prev) => reconcileStart(prev, e.target.value as Harness, harnesses))}>
+          {targets && targets.length > 1 && (
+            <select
+              className="btn env-pick"
+              aria-label="Run environment"
+              value={targetEnvId}
+              onChange={(e) => {
+                const nextId = e.target.value
+                setPickedEnv(nextId)
+                setError(undefined)
+                const nextHarnesses = targets.find((t) => t.id === nextId)?.harnesses ?? harnesses
+                setOpts((prev) => reconcileStart(prev, prev.harness, nextHarnesses))
+              }}
+            >
+              {targets.map((t) => {
+                const disabled = !t.online || !t.projectId
+                const suffix = !t.online ? ' (offline)' : !t.projectId ? ' (project not here)' : ''
+                return <option key={t.id} value={t.id} disabled={disabled}>On: {t.name}{suffix}</option>
+              })}
+            </select>
+          )}
+          <select className="btn" aria-label="Harness" value={opts.harness} onChange={(e) => setOpts((prev) => reconcileStart(prev, e.target.value as Harness, effectiveHarnesses))}>
             <option value="claude">Claude</option>
             <option value="agy">agy</option>
             <option value="pi">pi</option>
@@ -66,9 +112,10 @@ function Start({ label, detail, harnesses, onStart }: { label: string; detail?: 
 }
 
 /** The toolbar over a routine: what it is, whether it is sound, what a run may cost, Undo, and Start. */
-export function DesignBar({ name, detail, harnesses, canUndo, onUndo, note, onStart }: {
-  name: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]; canUndo?: boolean; onUndo?: () => void; note?: string
-  onStart: (o: StartOptions) => Promise<void>
+export function DesignBar({ name, detail, harnesses, activeEnv, targets, canUndo, onUndo, note, onStart }: {
+  name: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]; activeEnv?: string; targets?: RunTargetOption[]
+  canUndo?: boolean; onUndo?: () => void; note?: string
+  onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
 }) {
   const errors = detail?.issues.filter((i) => i.level === 'error').length ?? 0
   const warnings = (detail?.issues.length ?? 0) - errors
@@ -84,18 +131,23 @@ export function DesignBar({ name, detail, harnesses, canUndo, onUndo, note, onSt
       <span className="grow" />
       {canUndo && onUndo && <button className="btn" onClick={onUndo} title="Undo last edit (⌘Z)">Undo</button>}
       {detail?.routine && <span className="ceiling">{cost ? (cost.usd === null ? 'No ceiling' : `Ceiling ${money(cost.usd)}`) : ''}</span>}
-      <Start label="Start run" detail={detail} harnesses={harnesses} onStart={onStart} />
+      <Start label="Start run" detail={detail} harnesses={harnesses} activeEnv={activeEnv} targets={targets} onStart={onStart} />
     </header>
   )
 }
 
 /** What a run that is no longer live offers: the routine it came from, to look at or to start again. */
-export type Again = { detail?: RoutineDetail; onStart: (o: StartOptions) => Promise<void>; onOpen: () => void }
+export type Again = {
+  detail?: RoutineDetail
+  targets?: RunTargetOption[]
+  onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
+  onOpen: () => void
+}
 
 /** The toolbar over a run: where it is; Stop while it is live (unless the question strip has its own); after, Run again. */
-export function RunBar({ routine, runId, status, live, usd, took, again, harnesses, onStop }: {
+export function RunBar({ routine, runId, status, live, usd, took, again, harnesses, activeEnv, onStop }: {
   routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; usd: number; took?: string
-  again?: Again; harnesses?: HarnessInfo[]; onStop?: () => Promise<string | undefined>
+  again?: Again; harnesses?: HarnessInfo[]; activeEnv?: string; onStop?: () => Promise<string | undefined>
 }) {
   const [confirming, setConfirming] = useState(false)
   const [note, setNote] = useState<string>()
@@ -110,7 +162,7 @@ export function RunBar({ routine, runId, status, live, usd, took, again, harness
       {!live && again && (
         <>
           <button className="btn" onClick={again.onOpen}>Open in Design</button>
-          <Start label="Run again" detail={again.detail} harnesses={harnesses} onStart={again.onStart} />
+          <Start label="Run again" detail={again.detail} harnesses={harnesses} activeEnv={activeEnv} targets={again.targets} onStart={again.onStart} />
         </>
       )}
       {live && onStop && (confirming ? (

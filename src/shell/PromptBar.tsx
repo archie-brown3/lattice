@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { money } from '../graph.ts'
-import { api } from './client.ts'
+import { forEnv } from './client.ts'
 
 export type Done = { ok: boolean; summary: string; usd: number }
 
@@ -8,8 +8,8 @@ export type Done = { ok: boolean; summary: string; usd: number }
  * One shot, no history: describe a routine or a change, and an agent carries it out with `graph`. Sonnet, 40 turns, $0.50 a prompt.
  * The caller keeps the last result: opening the routine it named remounts this bar.
  */
-export function PromptBar({ project, file, done, setDone, onDone }: {
-  project: string; file?: string; done?: Done; setDone: (done?: Done) => void; onDone: (file?: string) => void
+export function PromptBar({ env, project, file, done, setDone, onDone }: {
+  env?: string; project: string; file?: string; done?: Done; setDone: (done?: Done) => void; onDone: (file?: string) => void
 }) {
   const [text, setText] = useState('')
   const [since, setSince] = useState<number>()
@@ -29,7 +29,7 @@ export function PromptBar({ project, file, done, setDone, onDone }: {
     if (!t || busy) return
     setDone(undefined); setSecs(0); setSince(Date.now())
     let result: Done & { file?: string }
-    try { result = await api.prompt(project, t, file) } catch (err) { result = { ok: false, summary: (err as Error).message, usd: 0 } }
+    try { result = await forEnv(env).prompt(project, t, file) } catch (err) { result = { ok: false, summary: (err as Error).message, usd: 0 } }
     setDone(result) // kept even if the person has moved on: they paid for it
     if (!mounted.current) return
     setSince(undefined)

@@ -1,5 +1,6 @@
 // The project registry and what the app lists off disk. Every function takes the project's path: a project is any
 // folder, git optional, never assumed to be cwd (ADR 0002). Nothing here writes a run's files; `log.jsonl` is the runner's.
+import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -9,7 +10,7 @@ import type { Routine } from '../core/model.ts'
 import type { RunEvent } from '../core/run.ts'
 import { validate, type Issue } from '../core/validate.ts'
 import type {
-  AttemptDetail, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunStatus, RunSummary,
+  AttemptDetail, GitInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunStatus, RunSummary,
 } from '../api-types.ts'
 import { checkRoutine, roleIssues } from './cli.ts'
 import { versionOf } from './edit-file.ts'
@@ -47,9 +48,52 @@ function writeRegistry(dir: string, projects: Entry[]) {
   renameSync(file + '.tmp', file)
 }
 
-const summary = (e: Entry): ProjectSummary => ({
-  id: e.id, name: e.name, path: e.path, missing: !existsSync(e.path), git: existsSync(path.join(e.path, '.git')),
-})
+/** Normalizes HTTPS and SSH git remote URLs to a canonical lowercase `host/owner/repo` key for matching repos across machines. */
+export function normalizeGitRemote(raw: string): string | undefined {
+  const s = raw.trim()
+  if (!s) return undefined
+  let hostPath: string | undefined
+  const scp = s.match(/^(?:[^@]+@)?([^:/\s]+):(.+)$/)
+  if (scp && !/^[a-z]+:\/\//i.test(s)) {
+    hostPath = `${scp[1]}/${scp[2]}`
+  } else {
+    try {
+      const u = new URL(s)
+      hostPath = `${u.hostname}${u.pathname}`
+    } catch { return undefined }
+  }
+  const clean = hostPath.replace(/\/+$/, '').replace(/\.git$/i, '').replace(/\/+$/, '').toLowerCase()
+  return clean || undefined
+}
+
+function gitOut(dir: string, args: string[]): string | undefined {
+  try {
+    return execFileSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch { return undefined }
+}
+
+/** Reads lightweight git metadata for matching projects across environments and warning on unpushed/dirty state. */
+function readGitInfo(dir: string): GitInfo | undefined {
+  const remoteRaw = gitOut(dir, ['remote', 'get-url', 'origin'])
+  const head = gitOut(dir, ['rev-parse', '--short', 'HEAD'])
+  const branch = gitOut(dir, ['symbolic-ref', '--short', 'HEAD'])
+  const status = gitOut(dir, ['status', '--porcelain'])
+  const remote = remoteRaw ? normalizeGitRemote(remoteRaw) : undefined
+  if (!remote && !head && !branch && status === undefined) return undefined
+  return {
+    ...(remote ? { remote } : {}),
+    ...(head ? { head } : {}),
+    ...(branch ? { branch } : {}),
+    ...(status !== undefined ? { dirty: status.length > 0 } : {}),
+  }
+}
+
+const summary = (e: Entry): ProjectSummary => {
+  const missing = !existsSync(e.path)
+  const git = !missing && existsSync(path.join(e.path, '.git'))
+  const gitInfo = git ? readGitInfo(e.path) : undefined
+  return { id: e.id, name: e.name, path: e.path, missing, git, ...(gitInfo ? { gitInfo } : {}) }
+}
 
 export function listProjects(dir = configDir()): ProjectSummary[] {
   return readRegistry(dir).map(summary)

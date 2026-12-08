@@ -2,12 +2,16 @@
 // It never imports a launcher; start, stop and prompt go through the one passed in. Anything it reads lives under a
 // project's `.lattice/`, and every path segment of a request must be a safe name before any route sees it.
 import { execFile } from 'node:child_process'
+import { timingSafeEqual } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
-import { HARNESSES, type Harness, type HarnessInfo, type ApiError, type Launcher, type Reply } from '../api-types.ts'
+import { HARNESSES, type ApiError, type AuthStatus, type Harness, type HarnessInfo, type Launcher, type Reply } from '../api-types.ts'
 import { EFFORTS, type Effort, type Routine } from '../core/model.ts'
 import { newFile, saveFile } from './edit-file.ts'
+import {
+  addEnvironment, getEnvironment, listEnvironmentStatuses, localServerInfo, normalizeEnvUrl, pingEnvironment, removeEnvironment,
+} from './environments.ts'
 import { listHarnesses } from './harnesses.ts'
 import {
   addExample, addProject, attempt, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe, seedRoles,
@@ -22,9 +26,45 @@ type Ctx = { params: Record<string, string>; body: unknown; res: ServerResponse;
 type Route = [method: string, pattern: string[], handler: (c: Ctx) => unknown | Promise<unknown>]
 
 const MAX_BODY = 1_000_000
+const PROXY_TIMEOUT_MS = 180_000
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
+const AUTH_COOKIE = 'lattice_token'
 
-function readBody(req: IncomingMessage): Promise<unknown> {
+function hostNameOf(header: string): string {
+  const trimmed = header.trim().toLowerCase()
+  if (trimmed.startsWith('[')) {
+    const end = trimmed.indexOf(']')
+    return end >= 0 ? trimmed.slice(0, end + 1) : trimmed
+  }
+  return trimmed.split(':', 1)[0] ?? ''
+}
+
+function tokenMatches(candidate: string | undefined, expected: string): boolean {
+  if (!candidate) return false
+  const a = Buffer.from(candidate, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+function cookieValue(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq < 0) continue
+    if (part.slice(0, eq).trim() === name) {
+      try { return decodeURIComponent(part.slice(eq + 1).trim()) } catch { return undefined }
+    }
+  }
+  return undefined
+}
+
+function bearerToken(header: string | undefined): string | undefined {
+  if (!header) return undefined
+  const m = header.match(/^Bearer\s+(.+)$/i)
+  return m?.[1]?.trim()
+}
+
+function readRawBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((done, fail) => {
     let size = 0
     const chunks: Buffer[] = []
@@ -32,17 +72,24 @@ function readBody(req: IncomingMessage): Promise<unknown> {
       size += c.length
       if (size > MAX_BODY) { fail(new HttpError(413, 'body too large')); req.destroy() } else chunks.push(c)
     })
-    req.on('end', () => {
-      const text = Buffer.concat(chunks).toString('utf8')
-      if (!text) return done(undefined)
-      try { done(JSON.parse(text)) } catch { fail(new HttpError(400, 'body is not valid JSON')) }
-    })
+    req.on('end', () => done(Buffer.concat(chunks)))
     req.on('error', fail)
   })
 }
 
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  const buf = await readRawBody(req)
+  const text = buf.toString('utf8')
+  if (!text) return undefined
+  try { return JSON.parse(text) } catch { throw new HttpError(400, 'body is not valid JSON') }
+}
+
 /** The request path as sent. `new URL` would resolve `..` away before the safe-name check could refuse it. */
 const rawPath = (req: IncomingMessage) => (req.url ?? '/').split(/[?#]/, 1)[0]!
+const rawQuery = (req: IncomingMessage) => {
+  const i = (req.url ?? '').indexOf('?')
+  return i >= 0 ? (req.url ?? '').slice(i) : ''
+}
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const field = (body: unknown, key: string): unknown => (isObj(body) ? body[key] : undefined)
@@ -73,10 +120,38 @@ function nativePickFolder(): Promise<{ path: string } | { cancelled: true }> {
   })
 }
 
-export function createApi(o: { launcher?: Launcher; configDir?: string; pickFolder?: FolderPicker; harnesses?: () => Promise<HarnessInfo[]> } = {}): (req: IncomingMessage, res: ServerResponse, next?: () => void) => void {
-  const { launcher, configDir, pickFolder = nativePickFolder } = o
+export type ApiOptions = {
+  launcher?: Launcher
+  configDir?: string
+  pickFolder?: FolderPicker
+  harnesses?: () => Promise<HarnessInfo[]>
+  /** Bearer/cookie token required when exposing the API over Tailscale or another non-localhost interface. */
+  token?: string
+  /** Optional explicit list of allowed Host header hostnames (e.g. Tailscale MagicDNS name) alongside localhost. */
+  allowHosts?: string[]
+  /** Injectable fetch for proxying to remote environments (tests use fakes). */
+  fetch?: typeof fetch
+}
+
+export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: ServerResponse, next?: () => void) => void {
+  const { launcher, configDir, pickFolder = nativePickFolder, token } = o
+  const fetcher = o.fetch ?? fetch
+  const allowedHosts = new Set((o.allowHosts ?? []).map((h) => hostNameOf(h)).filter(Boolean))
   const getHarnesses = o.harnesses ?? (() => listHarnesses())
   const prompting = new Set<string>()
+
+  const isAuthenticated = (req: IncomingMessage): boolean => {
+    if (!token) return true
+    return tokenMatches(bearerToken(req.headers.authorization), token) || tokenMatches(cookieValue(req.headers.cookie, AUTH_COOKIE), token)
+  }
+
+  const hostAllowed = (req: IncomingMessage): boolean => {
+    const host = req.headers.host ?? ''
+    if (LOCAL_HOST.test(host)) return true
+    if (!token) return false
+    if (allowedHosts.size === 0) return Boolean(host.trim())
+    return allowedHosts.has(hostNameOf(host))
+  }
 
   const needLauncher = (): Launcher => {
     if (!launcher) throw new HttpError(501, 'start, stop and prompt need a launcher')
@@ -90,6 +165,31 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
 
   // Segments are literals, or `:name` captures. Order matters only between a literal and a capture at the same place.
   const routes: Route[] = [
+    ['GET', ['info'], () => localServerInfo()],
+    ['GET', ['environments'], () => listEnvironmentStatuses(configDir, fetcher)],
+    ['POST', ['environments'], async ({ body }) => {
+      const name = field(body, 'name')
+      const url = field(body, 'url')
+      const envToken = field(body, 'token')
+      const ssh = field(body, 'ssh')
+      const force = field(body, 'force') === true
+      if (typeof name !== 'string' || !name.trim()) throw bad('name is required')
+      if (typeof url !== 'string' || !url.trim()) throw bad('url is required')
+      if (envToken !== undefined && typeof envToken !== 'string') throw bad('token must be a string')
+      if (ssh !== undefined && typeof ssh !== 'string') throw bad('ssh must be a string')
+      let normalizedUrl: string
+      try { normalizedUrl = normalizeEnvUrl(url) } catch (e) { throw bad((e as Error).message) }
+      const ping = await pingEnvironment({ url: normalizedUrl, token: envToken?.trim() || undefined }, fetcher)
+      if (!ping.online && !force) throw bad(`Could not reach ${normalizedUrl}: ${ping.error ?? 'unreachable'}`)
+      const summary = addEnvironment({ name, url: normalizedUrl, token: envToken, ssh }, configDir)
+      return { ...summary, online: ping.online, ...(ping.info ?? {}), ...(ping.error ? { error: ping.error } : {}) }
+    }],
+    ['DELETE', ['environments', ':id'], ({ params }) => {
+      try { removeEnvironment(params.id!, configDir); return {} } catch (e) {
+        const msg = (e as Error).message
+        throw new HttpError(/no environment/.test(msg) ? 404 : 400, msg)
+      }
+    }],
     ['GET', ['harnesses'], () => getHarnesses()],
     ['GET', ['projects'], () => listProjects(configDir)],
     ['POST', ['projects'], ({ body }) => {
@@ -230,18 +330,74 @@ export function createApi(o: { launcher?: Launcher; configDir?: string; pickFold
     res.end(JSON.stringify(body))
   }
 
+  async function proxyRemote(envId: string, rest: string[], req: IncomingMessage, res: ServerResponse) {
+    const env = getEnvironment(envId, configDir)
+    if (!env) throw new HttpError(404, `no environment ${envId}`)
+    const targetUrl = `${env.url}/api/${rest.map(encodeURIComponent).join('/')}${rawQuery(req)}`
+    const method = req.method ?? 'GET'
+    const rawBody = method === 'POST' || method === 'PUT' ? await readRawBody(req) : undefined
+    const headers: Record<string, string> = {}
+    if (env.token) headers.authorization = `Bearer ${env.token}`
+    if (method === 'POST' || method === 'PUT' || method === 'DELETE') headers['content-type'] = 'application/json'
+
+    let upstream: Response
+    try {
+      upstream = await fetcher(targetUrl, {
+        method,
+        headers,
+        ...(rawBody && rawBody.length > 0 ? { body: new Uint8Array(rawBody) } : {}),
+        signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
+      })
+    } catch (e) {
+      throw new HttpError(502, `Could not reach ${env.name}: ${(e as Error).message}`)
+    }
+    res.statusCode = upstream.status
+    const ct = upstream.headers.get('content-type')
+    if (ct) res.setHeader('content-type', ct)
+    res.end(Buffer.from(await upstream.arrayBuffer()))
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse) {
     // A web page can reach this port from the browser. Host stops DNS rebinding; JSON-only writes stop a cross-site form or text/plain POST.
-    if (!LOCAL_HOST.test(req.headers.host ?? '')) throw new HttpError(403, 'this API answers only on localhost')
+    if (!hostAllowed(req)) throw new HttpError(403, token ? 'host is not allowed' : 'this API answers only on localhost')
     if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE') && !/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
       throw new HttpError(415, 'writes must be sent as application/json')
     }
     const pathname = rawPath(req)
     // Decode each segment on its own, so an encoded slash stays inside one segment and is then refused as unsafe.
-    const segments = pathname.split('/').filter(Boolean).slice(1).map((s) => {
+    const rawSegments = pathname.split('/').filter(Boolean).slice(1).map((s) => {
       try { return decodeURIComponent(s) } catch { throw bad('malformed URL') }
     })
-    for (const s of segments) { try { safe(s) } catch { throw bad(`"${s}" is not a safe name`) } }
+    for (const s of rawSegments) { try { safe(s) } catch { throw bad(`"${s}" is not a safe name`) } }
+
+    // Auth status & login endpoints stay accessible before authentication so browsers on Tailscale can establish an HttpOnly session cookie.
+    if (req.method === 'GET' && rawSegments.length === 2 && rawSegments[0] === 'auth' && rawSegments[1] === 'status') {
+      send(res, 200, { authRequired: Boolean(token), authenticated: isAuthenticated(req) } satisfies AuthStatus)
+      return
+    }
+    if (req.method === 'POST' && rawSegments.length === 2 && rawSegments[0] === 'auth' && rawSegments[1] === 'login') {
+      const body = await readBody(req)
+      const supplied = field(body, 'token')
+      if (!token) { send(res, 200, { ok: true }); return }
+      if (typeof supplied !== 'string' || !tokenMatches(supplied, token)) throw new HttpError(401, 'invalid access token')
+      const secure = String(req.headers['x-forwarded-proto'] ?? '').toLowerCase() === 'https' ? '; Secure' : ''
+      res.setHeader('set-cookie', `${AUTH_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/${secure}`)
+      send(res, 200, { ok: true })
+      return
+    }
+    if (!isAuthenticated(req)) throw new HttpError(401, 'unauthorized: access token required')
+
+    // Environment-scoped routes: `/api/env/local/...` dispatches locally; `/api/env/<remote>/...` proxies over HTTP with bearer auth.
+    let segments = rawSegments
+    if (segments[0] === 'env' && segments.length >= 3) {
+      const envId = segments[1]!
+      const rest = segments.slice(2)
+      if (envId !== 'local') {
+        await proxyRemote(envId, rest, req, res)
+        return
+      }
+      segments = rest
+    }
 
     const route = routes.find(([m, pattern]) => m === req.method && pattern.length === segments.length && pattern.every((p, i) => p.startsWith(':') || p === segments[i]))
     if (!route) throw new HttpError(404, `no route for ${req.method} ${pathname}`)

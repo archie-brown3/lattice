@@ -5,7 +5,7 @@ import { EFFORTS, type Block, type Condition, type Evidence, type Op } from '../
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import type { PaletteKind } from './blocks.ts'
-import { api } from './client.ts'
+import { forEnv, remoteResumeCommand } from './client.ts'
 import type { Editor } from './editor.ts'
 import { inspect, manifestView, money, resumeCommand } from './inspect.ts'
 
@@ -19,8 +19,8 @@ function modelSuggestions(harnesses?: HarnessInfo[]) {
 }
 
 /** The Node Inspector: three levels of one block, over the canvas's right edge. Summary always; Details open in Design; Engineering closed. */
-export function Inspector({ block, live, issues, project, run, editor, harnesses, onClose }: {
-  block: Block; live?: Live; issues?: Issue[]; project: string; run?: string; editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
+export function Inspector({ block, live, issues, env, ssh, projectPath, project, run, editor, harnesses, onClose }: {
+  block: Block; live?: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string; project: string; run?: string; editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
 }) {
   const { summary, details, engineering } = inspect(block, live, issues)
   const problems = engineering.issues
@@ -57,7 +57,7 @@ export function Inspector({ block, live, issues, project, run, editor, harnesses
           <summary>Engineering{engineering.attempts.length > 0 && <span className="tag mono">{engineering.attempts.length} attempt{engineering.attempts.length > 1 ? 's' : ''}</span>}</summary>
           {engineering.attempts.length === 0
             ? <p className="empty">{run ? 'No attempts yet.' : 'Attempts appear once the routine has run.'}</p>
-            : <Attempts key={block.id} step={block.id} attempts={engineering.attempts} project={project} run={run} />}
+            : <Attempts key={block.id} step={block.id} attempts={engineering.attempts} env={env} ssh={ssh} projectPath={projectPath} project={project} run={run} />}
         </details>
       </div>
     </aside>
@@ -317,7 +317,9 @@ function ConditionEditor({ label, value, onChange }: { label: string; value: Con
   )
 }
 
-function Attempts({ step, attempts, project, run }: { step: string; attempts: ReturnType<typeof inspect>['engineering']['attempts']; project: string; run?: string }) {
+function Attempts({ step, attempts, env, ssh, projectPath, project, run }: {
+  step: string; attempts: ReturnType<typeof inspect>['engineering']['attempts']; env?: string; ssh?: string; projectPath?: string; project: string; run?: string
+}) {
   const [open, setOpen] = useState<string>()
   return (
     <>
@@ -331,7 +333,7 @@ function Attempts({ step, attempts, project, run }: { step: string; attempts: Re
               <span className="grow">{a.ended ?? ''}</span>
               <span className="mono" title={a.usd === undefined ? undefined : `$${a.usd.toFixed(4)}`}>{a.usd === undefined ? '' : money(a.usd)}</span>
             </button>
-            {open === key && run && <AttemptView project={project} run={run} step={a.dir ?? step} n={a.n} session={a.session} />}
+            {open === key && run && <AttemptView env={env} ssh={ssh} projectPath={projectPath} project={project} run={run} step={a.dir ?? step} n={a.n} session={a.session} />}
           </li>
           )
         })}
@@ -340,19 +342,22 @@ function Attempts({ step, attempts, project, run }: { step: string; attempts: Re
   )
 }
 
-function AttemptView({ project, run, step, n, session }: { project: string; run: string; step: string; n: number; session?: string }) {
+function AttemptView({ env, ssh, projectPath, project, run, step, n, session }: {
+  env?: string; ssh?: string; projectPath?: string; project: string; run: string; step: string; n: number; session?: string
+}) {
   const [got, setGot] = useState<{ detail?: AttemptDetail; error?: string }>()
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     let alive = true
-    api.attempt(project, run, step, n).then((detail) => alive && setGot({ detail }), (e: Error) => alive && setGot({ error: e.message }))
+    forEnv(env).attempt(project, run, step, n).then((detail) => alive && setGot({ detail }), (e: Error) => alive && setGot({ error: e.message }))
     return () => { alive = false }
-  }, [project, run, step, n])
+  }, [env, project, run, step, n])
   if (!got) return <p className="empty">Loading…</p>
   if (got.error || !got.detail) return <p className="insp-issue" data-level="error">{got.error}</p>
   const { manifest, result, transcriptPath } = got.detail
   const loaded = manifestView(manifest)
-  const command = resumeCommand(manifest, session)
+  const baseCommand = resumeCommand(manifest, session)
+  const command = baseCommand ? remoteResumeCommand(baseCommand, ssh, projectPath) : undefined
   return (
     <div className="attempt-detail">
       {loaded ? (

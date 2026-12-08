@@ -770,3 +770,36 @@ test('graph project add, list, rm and routine ls, delete provide full CRUD', () 
   assert.equal(existsSync(dir), true)
   assert.equal(run(['project', 'rm', proj.id]).status, 1)
 })
+
+test('graph env add, list, rm manages remote environments and ui refuses remote bind without a token', () => {
+  const cfg = mkdtempSync(path.join(tmpdir(), 'lattice-env-cli-'))
+  const env = { ...process.env, LATTICE_CONFIG_DIR: cfg }
+  const run = (args: string[]) => spawnSync('node', [cli, ...args], { cwd: cfg, encoding: 'utf8', env })
+
+  // Starts with local only
+  const init = run(['env', 'list', '--json'])
+  assert.equal(init.status, 0, init.stderr)
+  assert.deepEqual(JSON.parse(init.stdout).map((e: { id: string }) => e.id), ['local'])
+
+  // Add remote environment
+  const added = run(['env', 'add', 'VPS (lon1)', 'https://vps.tail.ts.net/', '--token', 'tok123', '--ssh', 'archie@vps.tail.ts.net', '--json'])
+  assert.equal(added.status, 0, added.stderr)
+  const item = JSON.parse(added.stdout)
+  assert.equal(item.id, 'vps-lon1')
+  assert.equal(item.url, 'https://vps.tail.ts.net')
+  assert.equal(item.hasToken, true)
+  assert.equal('token' in item, false)
+
+  // Cannot remove local; can remove remote
+  assert.equal(run(['env', 'rm', 'local']).status, 1)
+  assert.equal(run(['env', 'rm', 'vps-lon1', '--json']).status, 0)
+  assert.deepEqual(JSON.parse(run(['env', 'list', '--json']).stdout).map((e: { id: string }) => e.id), ['local'])
+
+  // Safety gate: graph ui refuses non-loopback --host or --allow-host without a token
+  const noTokHost = run(['ui', '--host', '0.0.0.0'])
+  assert.equal(noTokHost.status, 1)
+  assert.match(noTokHost.stderr, /token/i)
+  const noTokAllow = run(['ui', '--allow-host', 'vps.tail.ts.net'])
+  assert.equal(noTokAllow.status, 1)
+  assert.match(noTokAllow.stderr, /token/i)
+})

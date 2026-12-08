@@ -1,16 +1,19 @@
 /// <reference lib="dom" />
 // The shell's one door to the server: the HTTP contract in src/api-types.ts, and the URL as the app's state.
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import type { ApiError, AttemptDetail, Harness, HarnessInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, StartOptions } from '../api-types.ts'
+import type {
+  ApiError, AttemptDetail, AuthStatus, EnvironmentStatus, Harness, HarnessInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, ServerInfo, StartOptions,
+} from '../api-types.ts'
 import type { Routine } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { clock } from '../live.ts'
 
 const seg = encodeURIComponent
-const root = (p: string) => `/api/projects/${seg(p)}`
+export const envPrefix = (env?: string) => (!env || env === 'local' ? '/api' : `/api/env/${seg(env)}`)
+const root = (p: string, env?: string) => `${envPrefix(env)}/projects/${seg(p)}`
 
 /** The run's URL prefix, the base `useRunLog` and `fetchRoutine` poll. */
-export const runBase = (p: string, run: string) => `${root(p)}/runs/${seg(run)}/`
+export const runBase = (p: string, run: string, env?: string) => `${root(p, env)}/runs/${seg(run)}/`
 
 async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown): Promise<T> {
   // The server refuses any write that is not application/json (a web page cannot send that cross-site), body or no body.
@@ -22,49 +25,65 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, b
   return json as T
 }
 
-export const api = {
-  harnesses: () => call<HarnessInfo[]>('GET', '/api/harnesses'),
-  projects: () => call<ProjectSummary[]>('GET', '/api/projects'),
-  addProject: (path: string) => call<ProjectSummary>('POST', '/api/projects', { path }),
-  pickFolder: () => call<{ path?: string; cancelled?: boolean }>('POST', '/api/pick-folder'),
-  addExample: () => call<ProjectSummary>('POST', '/api/projects/example'),
-  removeProject: (id: string) => call<void>('DELETE', root(id)),
-  routines: (p: string) => call<RoutineSummary[]>('GET', `${root(p)}/routines`),
-  createRoutine: (p: string, file: string) => call<RoutineDetail>('POST', `${root(p)}/routines`, { file }),
-  routine: (p: string, file: string) => call<RoutineDetail>('GET', `${root(p)}/routines/${seg(file)}`),
-  saveRoutine: (p: string, file: string, body: { base: string; routine: Routine; undo?: boolean }) => call<RoutineDetail>('PUT', `${root(p)}/routines/${seg(file)}`, body),
-  deleteRoutine: (p: string, file: string) => call<void>('DELETE', `${root(p)}/routines/${seg(file)}`),
-  runs: (p: string) => call<RunSummary[]>('GET', `${root(p)}/runs`),
-  start: (p: string, file: string, o: StartOptions | Harness = { harness: 'claude' }) => {
-    const opts = typeof o === 'string' ? { harness: o } : o
-    return call<{ run: string }>('POST', `${root(p)}/runs`, {
-      file, harness: opts.harness,
-      ...(opts.model ? { model: opts.model } : {}),
-      ...(opts.effort ? { effort: opts.effort } : {}),
-    })
-  },
-  stop: (p: string, run: string) => call<{ stopped: boolean; reason?: string }>('POST', `${runBase(p, run)}stop`),
-  questions: (p: string, run: string) => call<QuestionItem[]>('GET', `${runBase(p, run)}questions`),
-  answer: (p: string, run: string, r: Reply) => call<void>('POST', `${runBase(p, run)}answers`, r),
-  attempt: (p: string, run: string, step: string, n: number) => call<AttemptDetail>('GET', `${runBase(p, run)}attempts/${seg(step)}/${n}`),
-  prompt: (p: string, text: string, file?: string) => call<{ ok: boolean; summary: string; file?: string; usd: number }>('POST', `${root(p)}/prompt`, { text, ...(file ? { file } : {}) }),
+export function forEnv(env?: string) {
+  const pre = envPrefix(env)
+  return {
+    info: () => call<ServerInfo>('GET', `${pre}/info`),
+    harnesses: () => call<HarnessInfo[]>('GET', `${pre}/harnesses`),
+    projects: () => call<ProjectSummary[]>('GET', `${pre}/projects`),
+    addProject: (path: string) => call<ProjectSummary>('POST', `${pre}/projects`, { path }),
+    pickFolder: () => call<{ path?: string; cancelled?: boolean }>('POST', `${pre}/pick-folder`),
+    addExample: () => call<ProjectSummary>('POST', `${pre}/projects/example`),
+    removeProject: (id: string) => call<void>('DELETE', root(id, env)),
+    routines: (p: string) => call<RoutineSummary[]>('GET', `${root(p, env)}/routines`),
+    createRoutine: (p: string, file: string) => call<RoutineDetail>('POST', `${root(p, env)}/routines`, { file }),
+    routine: (p: string, file: string) => call<RoutineDetail>('GET', `${root(p, env)}/routines/${seg(file)}`),
+    saveRoutine: (p: string, file: string, body: { base: string; routine: Routine; undo?: boolean }) => call<RoutineDetail>('PUT', `${root(p, env)}/routines/${seg(file)}`, body),
+    deleteRoutine: (p: string, file: string) => call<void>('DELETE', `${root(p, env)}/routines/${seg(file)}`),
+    runs: (p: string) => call<RunSummary[]>('GET', `${root(p, env)}/runs`),
+    start: (p: string, file: string, o: StartOptions | Harness = { harness: 'claude' }) => {
+      const opts = typeof o === 'string' ? { harness: o } : o
+      return call<{ run: string }>('POST', `${root(p, env)}/runs`, {
+        file, harness: opts.harness,
+        ...(opts.model ? { model: opts.model } : {}),
+        ...(opts.effort ? { effort: opts.effort } : {}),
+      })
+    },
+    stop: (p: string, run: string) => call<{ stopped: boolean; reason?: string }>('POST', `${runBase(p, run, env)}stop`),
+    questions: (p: string, run: string) => call<QuestionItem[]>('GET', `${runBase(p, run, env)}questions`),
+    answer: (p: string, run: string, r: Reply) => call<void>('POST', `${runBase(p, run, env)}answers`, r),
+    attempt: (p: string, run: string, step: string, n: number) => call<AttemptDetail>('GET', `${runBase(p, run, env)}attempts/${seg(step)}/${n}`),
+    prompt: (p: string, text: string, file?: string) => call<{ ok: boolean; summary: string; file?: string; usd: number }>('POST', `${root(p, env)}/prompt`, { text, ...(file ? { file } : {}) }),
+  }
 }
 
-// ── URL state: ?project=&view=design|runs&routine=&run=&node= ──────
+export const api = {
+  ...forEnv('local'),
+  authStatus: () => call<AuthStatus>('GET', '/api/auth/status'),
+  login: (token: string) => call<{ ok: boolean }>('POST', '/api/auth/login', { token }),
+  environments: () => call<EnvironmentStatus[]>('GET', '/api/environments'),
+  addEnvironment: (body: { name: string; url: string; token?: string; ssh?: string; force?: boolean }) => call<EnvironmentStatus>('POST', '/api/environments', body),
+  removeEnvironment: (id: string) => call<void>('DELETE', `/api/environments/${seg(id)}`),
+}
 
-export type Route = { project?: string; view: 'design' | 'runs'; routine?: string; run?: string; node?: string }
+// ── URL state: ?env=&project=&view=design|runs&routine=&run=&node= ──
+
+export type Route = { env?: string; project?: string; view: 'design' | 'runs'; routine?: string; run?: string; node?: string }
 const KEYS = ['project', 'routine', 'run', 'node'] as const
 
 export function parseRoute(search: string): Route {
   const q = new URLSearchParams(search)
   const route: Route = { view: q.get('view') === 'runs' ? 'runs' : 'design' }
+  const env = q.get('env')
+  if (env && env !== 'local') route.env = env
   for (const k of KEYS) { const v = q.get(k); if (v) route[k] = v }
   return route
 }
 
-/** `''` for the bare route; the default view is left out. */
+/** `''` for the bare route; the default view and default `local` env are left out. */
 export function routeSearch(r: Route): string {
   const q = new URLSearchParams()
+  if (r.env && r.env !== 'local') q.set('env', r.env)
   if (r.project) q.set('project', r.project)
   if (r.view === 'runs') q.set('view', 'runs')
   for (const k of ['routine', 'run', 'node'] as const) if (r[k]) q.set(k, r[k])
@@ -135,4 +154,41 @@ export function ago(iso: string, now = Date.now()): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
   if (s < 86400 * 14) return `${Math.floor(s / 86400)}d ago`
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+/** Finds the matching project on another environment: normalized git remote first, then exact folder name if remotes don't conflict. */
+export function matchProjectOnTarget(source: ProjectSummary, targetProjects: ProjectSummary[] | undefined): ProjectSummary | undefined {
+  if (!targetProjects) return undefined
+  const present = targetProjects.filter((p) => !p.missing)
+  const srcRemote = source.gitInfo?.remote
+  if (srcRemote) {
+    const byRemote = present.find((p) => p.gitInfo?.remote === srcRemote)
+    if (byRemote) return byRemote
+  }
+  return present.find((p) => p.name === source.name && (!srcRemote || !p.gitInfo?.remote || p.gitInfo.remote === srcRemote))
+}
+
+const gitLabel = (p: ProjectSummary) => {
+  const g = p.gitInfo
+  if (!g?.head) return undefined
+  return g.branch ? `${g.branch}@${g.head}` : g.head
+}
+
+/** Plain-English warning when starting a run on a different environment whose checkout differs from the one you are viewing. */
+export function gitMismatchWarning(source: ProjectSummary, target: ProjectSummary, targetName: string): string | undefined {
+  const parts: string[] = []
+  if (source.gitInfo?.dirty) parts.push(`Current checkout has uncommitted changes that won't be on ${targetName}.`)
+  if (source.gitInfo?.head && target.gitInfo?.head && source.gitInfo.head !== target.gitInfo.head) {
+    parts.push(`Current is ${gitLabel(source)}; ${targetName} is ${gitLabel(target)}.`)
+  }
+  return parts.length > 0 ? parts.join(' ') : undefined
+}
+
+const shellQuote = (s: string) => (/^[A-Za-z0-9_./:@-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`)
+
+/** Wraps a local resume command in `ssh <target> -t 'cd <path> && ...'` when viewing a remote environment with SSH configured. */
+export function remoteResumeCommand(base: string, ssh?: string, projectPath?: string): string {
+  if (!ssh) return base
+  const inner = projectPath ? `cd ${shellQuote(projectPath)} && ${base}` : base
+  return `ssh ${ssh} -t '${inner.replace(/'/g, "'\\''")}'`
 }

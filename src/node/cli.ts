@@ -24,6 +24,7 @@ import type { Host } from './host-claude.ts'
 import { snapshotRoles } from './role-kit.ts'
 import { loadCalls, loadRoutine } from './routines.ts'
 import { createRun } from './run-folder.ts'
+import { addEnvironment, getEnvironment, listEnvironments, pingEnvironment, removeEnvironment } from './environments.ts'
 import { addProject, listProjects, listRoutines, projectPath, removeProject, seedRoles } from './projects.ts'
 
 const CONFIRM_ABOVE_USD = 5 // default, review
@@ -37,7 +38,8 @@ const SKILL_FILE = fileURLToPath(new URL('../../skills/lattice/SKILL.md', import
 const USAGE =
   'usage: graph validate <file> [--json]\n' +
   '       graph run <file> [--yes] [--json] [--inbox] [--harness claude|agy|pi] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>]\n' +
-  '       graph ui [--port 4317]\n' +
+  '       graph ui [--port 4317] [--host 127.0.0.1] [--token <secret>] [--allow-host <host>]\n' +
+  '       graph env list|add|rm|ping ...\n' +
   '       graph project list [--json]\n' +
   '       graph project add [dir] [--json]\n' +
   '       graph project rm <id> [--json]\n' +
@@ -165,6 +167,10 @@ function parse(argv: string[]) {
         yes: { type: 'boolean' },
         inbox: { type: 'boolean' },
         port: { type: 'string' },
+        host: { type: 'string' },
+        token: { type: 'string' },
+        'allow-host': { type: 'string', multiple: true },
+        ssh: { type: 'string' },
         force: { type: 'boolean' },
         unset: { type: 'boolean' },
         in: { type: 'string' },
@@ -197,13 +203,19 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2',
 }
 
-/** Serves the built app (dist/) and the HTTP API on this machine only. Returns once it is listening; the server keeps the process alive. */
-async function ui(port: number): Promise<number> {
+const LOOPBACK = /^(127\.0\.0\.1|localhost|::1)$/i
+
+/** Serves the built app (dist/) and the HTTP API. Non-loopback binds or remote hosts require a token. */
+async function ui(o: { port: number; host: string; token?: string; allowHosts: string[] }): Promise<number> {
+  if ((!LOOPBACK.test(o.host) || o.allowHosts.length > 0) && !o.token) {
+    warn('graph: refusing to expose the API remotely without an access token; pass --token <secret> or set LATTICE_TOKEN')
+    return 1
+  }
   const dist = fileURLToPath(new URL('../../dist/', import.meta.url))
   if (!existsSync(path.join(dist, 'index.html'))) { warn('graph: no built app found, run npm run build first'); return 1 }
   const { createApi } = await import('./api.ts')
   const { launcher } = await import('./launch.ts')
-  const api = createApi({ launcher })
+  const api = createApi({ launcher, token: o.token, allowHosts: o.allowHosts })
   const server = createServer((req, res) => api(req, res, () => {
     // Anything that is not a file in dist/ is a client-side route: serve the app.
     let asked = dist
@@ -213,8 +225,8 @@ async function ui(port: number): Promise<number> {
     res.end(readFileSync(file))
   }))
   return new Promise((done) => {
-    server.on('error', (e) => { warn(`graph: cannot listen on 127.0.0.1:${port}: ${e.message}`); done(1) })
-    server.listen(port, '127.0.0.1', () => { say(`http://127.0.0.1:${port}`); done(0) })
+    server.on('error', (e) => { warn(`graph: cannot listen on ${o.host}:${o.port}: ${e.message}`); done(1) })
+    server.listen(o.port, o.host, () => { say(`http://${o.host}:${o.port}`); done(0) })
   })
 }
 
@@ -394,6 +406,51 @@ function runDelete(rest: string[], json?: boolean): number {
   return 0
 }
 
+async function runEnv(rest: string[], v: Opts): Promise<number> {
+  const [sub, a, b, extra] = rest
+  if (sub === 'list') {
+    if (a !== undefined) { warn(USAGE); return 1 }
+    const list = listEnvironments()
+    if (v.json) say(JSON.stringify(list))
+    else for (const e of list) say(`${e.id}\t${e.name}${e.url ? `\t${e.url}` : '\t(local)'}`)
+    return 0
+  }
+  if (sub === 'add') {
+    if (!a || !b || extra !== undefined) { warn('usage: graph env add <name> <url> [--token <secret>] [--ssh <target>] [--json]'); return 1 }
+    try {
+      const added = addEnvironment({ name: a, url: b, token: v.token, ssh: v.ssh })
+      if (v.json) say(JSON.stringify(added))
+      else say(`added ${added.id} (${added.url})`)
+      return 0
+    } catch (e) { warn(`graph: ${(e as Error).message}`); return 1 }
+  }
+  if (sub === 'rm') {
+    if (!a || b !== undefined) { warn('usage: graph env rm <id> [--json]'); return 1 }
+    try {
+      removeEnvironment(a)
+      if (v.json) say(JSON.stringify({ removed: a }))
+      else say(`removed ${a}`)
+      return 0
+    } catch (e) { warn(`graph: ${(e as Error).message}`); return 1 }
+  }
+  if (sub === 'ping') {
+    if (!a || b !== undefined) { warn('usage: graph env ping <id> [--json]'); return 1 }
+    if (a === 'local') {
+      if (v.json) say(JSON.stringify({ id: 'local', online: true }))
+      else say('local: online')
+      return 0
+    }
+    const found = getEnvironment(a)
+    if (!found) { warn(`graph: no environment "${a}"; run graph env list`); return 1 }
+    const res = await pingEnvironment(found)
+    if (v.json) say(JSON.stringify({ id: a, ...res }))
+    else say(res.online ? `${a}: online (${res.info?.hostname}, ${res.info?.platform})` : `${a}: offline (${res.error})`)
+    return res.online ? 0 : 1
+  }
+  warn(USAGE)
+  return 1
+}
+
 async function main(argv: string[]): Promise<number> {
   const args = parse(argv)
   if (!args) return 1
@@ -402,8 +459,13 @@ async function main(argv: string[]): Promise<number> {
   if (command === 'ui') {
     const port = Number(args.values.port ?? 4317)
     if (!Number.isInteger(port) || port < 0 || port > 65535) { warn(`graph: bad port "${args.values.port}"\n${USAGE}`); return 1 }
-    return ui(port)
+    const host = args.values.host ?? '127.0.0.1'
+    const token = (args.values.token ?? process.env.LATTICE_TOKEN)?.trim() || undefined
+    const envHosts = (process.env.LATTICE_ALLOW_HOSTS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+    const allowHosts = [...(args.values['allow-host'] ?? []).flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean), ...envHosts]
+    return ui({ port, host, token, allowHosts })
   }
+  if (command === 'env') return runEnv(args.positionals.slice(1), args.values)
   if (command === 'project') return runProject(args.positionals.slice(1), json)
   if (command === 'ls') return runLs(args.positionals.slice(1), json)
   if (command === 'delete') return runDelete(args.positionals.slice(1), json)

@@ -327,3 +327,136 @@ test('a run can start on pi with a model and reasoning level', async () => {
   assert.equal((await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', model: 7 })).status, 400)
   assert.deepEqual(calls, [['start', dir, 'tidy.json', { harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' }]])
 })
+
+test('GET /api/info reports hostname, platform, and folder-picker capability', async () => {
+  const res = await call('GET', '/api/info')
+  assert.equal(res.status, 200)
+  const info = res.json()
+  assert.equal(typeof info.hostname, 'string')
+  assert.equal(info.platform, process.platform)
+  assert.equal(info.canPickFolder, process.platform === 'darwin')
+})
+
+test('token-protected API accepts Tailscale Host with Bearer token or login cookie, rejects missing/wrong token and disallowed Host', async () => {
+  const remoteCfg = tmp('remote-cfg')
+  const b = await listen(createApi({
+    launcher: fake,
+    configDir: remoteCfg,
+    token: 'top-secret-token',
+    allowHosts: ['ubuntu-lon1.tail.ts.net'],
+  }))
+  const u = new URL(b)
+  const reqRaw = (method: string, p: string, headers: Record<string, string>, body?: string) =>
+    new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }>((done, fail) => {
+      const r = http.request({ host: u.hostname, port: u.port, path: p, method, headers }, (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => done({ status: res.statusCode!, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }))
+      })
+      r.on('error', fail)
+      if (body) r.write(body)
+      r.end()
+    })
+
+  // Disallowed host still 403 even with valid token
+  const evilHost = await reqRaw('GET', '/api/info', { host: 'evil.example.com', authorization: 'Bearer top-secret-token' })
+  assert.equal(evilHost.status, 403)
+
+  // Allowed Tailscale host without token -> 401
+  const noAuth = await reqRaw('GET', '/api/info', { host: 'ubuntu-lon1.tail.ts.net' })
+  assert.equal(noAuth.status, 401)
+
+  // Auth status is readable without token so the browser knows to show the login gate
+  const authStatus = await reqRaw('GET', '/api/auth/status', { host: 'ubuntu-lon1.tail.ts.net' })
+  assert.equal(authStatus.status, 200)
+  assert.deepEqual(JSON.parse(authStatus.text), { authRequired: true, authenticated: false })
+
+  // Bearer token works on allowed Tailscale host
+  const withBearer = await reqRaw('GET', '/api/info', { host: 'ubuntu-lon1.tail.ts.net:4317', authorization: 'Bearer top-secret-token' })
+  assert.equal(withBearer.status, 200)
+  assert.equal(JSON.parse(withBearer.text).platform, process.platform)
+
+  // Wrong token on login -> 401
+  const badLogin = await reqRaw('POST', '/api/auth/login', { host: 'ubuntu-lon1.tail.ts.net', 'content-type': 'application/json' }, JSON.stringify({ token: 'wrong' }))
+  assert.equal(badLogin.status, 401)
+
+  // Valid login sets HttpOnly cookie that authenticates subsequent API calls
+  const goodLogin = await reqRaw('POST', '/api/auth/login', { host: 'ubuntu-lon1.tail.ts.net', 'content-type': 'application/json' }, JSON.stringify({ token: 'top-secret-token' }))
+  assert.equal(goodLogin.status, 200)
+  const setCookie = String(goodLogin.headers['set-cookie']?.[0] ?? '')
+  assert.match(setCookie, /lattice_token=/)
+  assert.match(setCookie, /HttpOnly/i)
+  const cookie = setCookie.split(';', 1)[0]!
+  const withCookie = await reqRaw('GET', '/api/info', { host: 'ubuntu-lon1.tail.ts.net', cookie })
+  assert.equal(withCookie.status, 200)
+})
+
+test('hub API manages remote environments and proxies /api/env/:id/* with bearer auth and offline 502 handling', async () => {
+  const remoteCfg = tmp('vps-cfg')
+  const remoteDir = path.join(tmp('vps-proj'), 'duet')
+  fs.mkdirSync(remoteDir)
+  const remoteProj = addProject(remoteDir, remoteCfg)
+  fs.writeFileSync(path.join(remoteDir, '.lattice/routines/loop.json'), JSON.stringify(routine))
+
+  const remoteCalls: unknown[][] = []
+  const remoteLauncher: Launcher = {
+    async start(p, f, o) { remoteCalls.push(['start', p, f, o]); return { run: 'remote-r1' } },
+    stop(p, r) { remoteCalls.push(['stop', p, r]); return { stopped: true } },
+    async prompt() { return { ok: true, summary: 'remote', usd: 0 } },
+  }
+  const remoteUrl = await listen(createApi({ launcher: remoteLauncher, configDir: remoteCfg, token: 'vps-secret' }))
+
+  const hubCfg = tmp('hub-cfg')
+  const hubUrl = await listen(createApi({ launcher: fake, configDir: hubCfg }))
+
+  // Add remote environment through hub API
+  const added = await call('POST', '/api/environments', { name: 'VPS', url: remoteUrl, token: 'vps-secret', ssh: 'archie@vps.ts.net' }, hubUrl)
+  assert.equal(added.status, 200)
+  assert.equal(added.json().id, 'vps')
+  assert.equal(added.json().online, true)
+  assert.equal('token' in added.json(), false)
+
+  // GET /api/environments lists local + online VPS
+  const envs = await call('GET', '/api/environments', undefined, hubUrl)
+  assert.equal(envs.status, 200)
+  assert.deepEqual(envs.json().map((e: { id: string; online: boolean }) => [e.id, e.online]), [['local', true], ['vps', true]])
+
+  // Proxy /api/env/local/* hits local directly; /api/env/vps/* hits remote with bearer token
+  const vpsProjects = await call('GET', '/api/env/vps/projects', undefined, hubUrl)
+  assert.equal(vpsProjects.status, 200)
+  assert.equal(vpsProjects.json()[0].id, remoteProj.id)
+
+  // Proxied POST starts run on remote launcher!
+  const started = await call('POST', `/api/env/vps/projects/${remoteProj.id}/runs`, { file: 'loop.json', harness: 'pi', effort: 'high' }, hubUrl)
+  assert.equal(started.status, 200)
+  assert.deepEqual(started.json(), { run: 'remote-r1' })
+  assert.deepEqual(remoteCalls, [['start', remoteDir, 'loop.json', { harness: 'pi', effort: 'high' }]])
+
+  // Proxied log.jsonl preserves text/plain
+  const run = createRun(path.join(remoteDir, '.lattice/runs'), routine)
+  run.append({ type: 'iteration', loop: 'l', n: 1 })
+  const logRes = await fetch(`${hubUrl}/api/env/vps/projects/${remoteProj.id}/runs/${run.id}/log.jsonl`)
+  assert.equal(logRes.status, 200)
+  assert.match(logRes.headers.get('content-type')!, /text\/plain/)
+  assert.ok((await logRes.text()).includes('"iteration"'))
+
+  // Path traversal on proxied path is rejected before forwarding
+  assert.equal((await call('GET', '/api/env/vps/projects/..%2Fetc/routines', undefined, hubUrl)).status, 400)
+
+  // Unknown environment -> 404
+  assert.equal((await call('GET', '/api/env/ghost/projects', undefined, hubUrl)).status, 404)
+
+  // Offline remote returns 502 with readable error
+  const offlineHub = await listen(createApi({
+    launcher: fake,
+    configDir: hubCfg,
+    fetch: (async () => { throw new Error('ECONNREFUSED') }) as typeof fetch,
+  }))
+  const offlineRes = await call('GET', '/api/env/vps/projects', undefined, offlineHub)
+  assert.equal(offlineRes.status, 502)
+  assert.match(offlineRes.json().error, /Could not reach VPS.*ECONNREFUSED/)
+
+  // Removing local is refused; removing remote works
+  assert.equal((await call('DELETE', '/api/environments/local', undefined, hubUrl)).status, 400)
+  assert.equal((await call('DELETE', '/api/environments/vps', undefined, hubUrl)).status, 200)
+})
