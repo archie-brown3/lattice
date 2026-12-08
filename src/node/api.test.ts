@@ -306,6 +306,37 @@ test('POST and PUT /api/projects/:p/routines create, save, detect conflicts, and
   assert.equal((await call('DELETE', `/api/projects/${id}/routines/foo.ts`)).status, 400)
 })
 
+test('DELETE and PUT /api/projects/:p/routines guard the routine file and refuse while a prompt runs', async () => {
+  const { dir, id } = project('routine-guards')
+  const routines = path.join(dir, '.lattice/routines')
+  fs.writeFileSync(path.join(routines, 'tidy.json'), JSON.stringify(routine))
+
+  // A .ts routine runs and shows, but the app neither edits nor deletes it.
+  fs.writeFileSync(path.join(routines, 'typed.ts'), 'export default {}\n')
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/typed.ts`)).status, 400)
+  assert.equal((await call('PUT', `/api/projects/${id}/routines/typed.ts`, { base: 'whatever', routine })).status, 400)
+  assert.ok(fs.existsSync(path.join(routines, 'typed.ts')), 'the .ts file is untouched')
+
+  // A missing routine is 404 on both writes, before anything is written.
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/nope.json`)).status, 404)
+  assert.equal((await call('PUT', `/api/projects/${id}/routines/nope.json`, { base: 'whatever', routine })).status, 404)
+
+  const detail = (await call('GET', `/api/projects/${id}/routines/tidy.json`)).json()
+
+  // While the prompt bar is changing this project, neither write goes through.
+  const pending = call('POST', `/api/projects/${id}/prompt`, { text: 'add a gate', file: 'tidy.json' })
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/tidy.json`)).status, 409)
+  assert.equal((await call('PUT', `/api/projects/${id}/routines/tidy.json`, { base: detail.version, routine })).status, 409)
+  assert.ok(fs.existsSync(path.join(routines, 'tidy.json')), 'a refused write leaves the routine in place')
+  release()
+  assert.equal((await pending).status, 200)
+
+  // A successful delete removes the file.
+  assert.equal((await call('DELETE', `/api/projects/${id}/routines/tidy.json`)).status, 200)
+  assert.equal(fs.existsSync(path.join(routines, 'tidy.json')), false, 'the deleted routine is gone from disk')
+})
+
 test('GET /api/harnesses returns the injected harness list', async () => {
   const list: HarnessInfo[] = [
     { id: 'claude', label: 'Claude', efforts: ['low', 'medium', 'high'], models: [{ id: 'sonnet', label: 'Sonnet' }] },

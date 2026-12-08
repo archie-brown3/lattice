@@ -45,7 +45,7 @@ const USAGE =
   '       graph project rm <id> [--json]\n' +
   '       graph ls [dir | project-id] [--json]\n' +
   '       graph new <file.json> [--name <name>] [--json]\n' +
-  '       graph delete <file.json> [--json]\n' +
+  '       graph delete <file.json> [--json]   (only a routine under .lattice/routines)\n' +
   '       graph show <file> [--json]\n' +
   '       graph add <file> <block-json | -> [--in <id> [--branch <n> | --case <name|else>] | --after <id> | --before <id>] [--force] [--json]\n' +
   '       graph wrap <file> <id,id,...> <block-json | -> [--force] [--json]\n' +
@@ -399,8 +399,16 @@ function runDelete(rest: string[], json?: boolean): number {
   const [file, extra] = rest
   if (!file || extra !== undefined) { warn(USAGE); return 1 }
   if (!file.endsWith('.json')) { warn(`graph: ${file} is not a .json routine; delete only removes editable .json routines`); return 1 }
-  if (!existsSync(file)) { warn(`graph: ${file} does not exist`); return 1 }
-  rmSync(file)
+  const full = path.resolve(file)
+  if (!existsSync(full)) { warn(`graph: ${file} does not exist`); return 1 }
+  // Delete reaches a file on disk, so it only ever touches what the app would edit: a routine under .lattice/routines.
+  const dir = path.dirname(full)
+  if (path.basename(dir) !== 'routines' || path.basename(path.dirname(dir)) !== '.lattice') {
+    warn(`graph: ${file} is not in a .lattice/routines folder; delete only removes routines, and left the file alone`)
+    return 1
+  }
+  if (!editable(full)) { warn(`graph: ${file} is not an editable .json routine; fix it by hand or remove it yourself`); return 1 }
+  rmSync(full)
   if (json) say(JSON.stringify({ deleted: file }))
   else say(`deleted ${file}`)
   return 0
