@@ -10,10 +10,16 @@ export type LogLine = { seq: number; at: string; event: RunEvent }
 export type RunFolder = {
   id: string
   dir: string
+  /** `<dir>/harness.log`: what the outer harness saw, streamed live and readable while the run works. */
+  harnessLog: string
   /** The only way a line reaches `log.jsonl`. The runner is its sole caller. */
   append: (e: RunEvent) => void
+  /** Appends one line to `harness.log`. One writer per line, so a live tail can follow it. */
+  appendHarnessLog: (line: string) => void
   /** `<dir>/<step>/<n>/`, created. Throws on a step id that would leave the run folder. */
   attemptDir: (step: string, n: number) => string
+  /** A command's own log under `<dir>/commands/`: its stream id and the file behind it. */
+  commandLog: (id: string, n: number) => { stream: string; file: string }
 }
 
 const SAFE_ID = /^[A-Za-z0-9][\w.-]*$/
@@ -32,19 +38,31 @@ export function createRun(root: string, routine: Routine): RunFolder {
   writeFileSync(path.join(dir, 'routine.json'), JSON.stringify(routine, null, 2))
 
   const log = path.join(dir, 'log.jsonl')
+  const harnessLog = path.join(dir, 'harness.log')
+  const commandDir = path.join(dir, 'commands')
   let seq = 0
   return {
     id,
     dir,
+    harnessLog,
     append: (event) => {
       const line: LogLine = { seq: seq++, at: new Date().toISOString(), event }
       appendFileSync(log, JSON.stringify(line) + '\n')
+    },
+    appendHarnessLog: (line) => {
+      appendFileSync(harnessLog, line.endsWith('\n') ? line : line + '\n')
     },
     attemptDir: (step, n) => {
       if (!SAFE_ID.test(step) || step.includes('..')) throw new Error(`step id "${step}" is not a safe folder name`)
       const d = path.join(dir, step, String(n))
       mkdirSync(d, { recursive: true })
       return d
+    },
+    commandLog: (rawId, n) => {
+      const slug = rawId.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '') || 'cmd'
+      const name = `${n}-${slug}`
+      mkdirSync(commandDir, { recursive: true })
+      return { stream: `cmd--${name}`, file: path.join(commandDir, `${name}.log`) }
     },
   }
 }

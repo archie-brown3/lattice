@@ -1,14 +1,16 @@
 // The executor: the I/O half of the runner's one seam (`Executor` in core/run.ts). It turns a step
 // into an attempt folder, a headless session and a validated result, snapshots roles once at start,
 // fingerprints pinned paths, forwards escalations, and runs read-only judges with verified citations.
-import { exec } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, createWriteStream, existsSync, globSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { finished } from 'node:stream/promises'
 import { leaves, resolve } from '../core/conditions.ts'
+import { classifyContractFailure, classifyHostFailure, type FailureInfo } from '../core/failures.ts'
 import type { AgentRun, Answer, Citation, Condition, Effort, Escalation, Loop, Result, Routine, Source, Step } from '../core/model.ts'
-import { run, type Attempt, type Executor } from '../core/run.ts'
+import { run, type Attempt, type Executor, type RunEvent } from '../core/run.ts'
 import { walk } from '../core/walk.ts'
 import type { Harness } from '../api-types.ts'
 import type { Host, SessionOutcome, SessionSpec } from './host-claude.ts'
@@ -28,6 +30,8 @@ export type ExecutorDeps = {
   judgeUsd: number
   calls?: Record<string, Routine> // every routine reachable by call, keyed by path.normalize(call.routine); Task F loads it
   kits?: Record<string, RoleKit> // given: reuse these role kits instead of snapshotting (child runs)
+  /** Every chunk an inner harness or a command writes, for a live view. `stream` is the log stream id it belongs to. */
+  onStream?: (e: { stream: string; label: string; kind: 'stdout' | 'stderr' | 'command'; chunk: string }) => void
 }
 
 export const DEFAULT_CONTEXT_TOKENS = 20_000 // default, review
@@ -59,7 +63,8 @@ const JUDGE_SCHEMA = {
 const DEFAULT_JUDGE_RULES =
   'You are a judge. Inspect the allowed evidence read-only and score the work against every criterion from 0 to 1, with a one-sentence reason.\n' +
   'Include at least one exact quote in `citations` copied verbatim from a file or transcript you are allowed to inspect. You never change anything.\n'
-const NAMED_BUDGET: Record<string, string> = { max_turns: 'turn', max_budget: 'dollar', timeout: 'minute' }
+/** A command's output as the run keeps it: the whole thing is on disk under `commands/`. */
+const COMMAND_TAIL = 128 * 1024
 
 type Cut = { source: string; kept: number; of: number }
 
@@ -126,14 +131,56 @@ export function createExecutor(d: ExecutorDeps): Executor {
   const attempts = new Map<string, number>() // per step, across the whole run
   const sessions = new Map<string, string>() // a step's latest session id, per map item (`${key}${step}`)
   let judges = 0
+  let cmdSeq = 0 // every command gets its own log, numbered in the order they ran
 
-  const command = (cmd: string, signal?: AbortSignal) => new Promise<{ code: number; output: string }>((done) => {
-    // `2>&1` makes the shell interleave stdout and stderr in the order they were written.
-    exec(`(${cmd}) 2>&1`, { cwd: d.repo, maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
-      const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0
-      done({ code, output: stdout })
+  /**
+   * Runs a command with its output streamed to `commands/<n>-<label>.log`. Never throws: an abort, a crash
+   * and a missing shell all come back as an exit code. `output` keeps the last 128 KB, and the whole of it is on disk.
+   */
+  const command = (cmd: string, signal?: AbortSignal, meta?: { at?: string; label?: string; emit?: (e: RunEvent) => void }) =>
+    new Promise<{ code: number; output: string; logStream?: string }>((done) => {
+      const label = meta?.label ?? cmd
+      const { stream, file } = d.run.commandLog(meta?.label ?? meta?.at ?? 'cmd', ++cmdSeq)
+      const id = meta?.at ?? stream
+      const emit = meta?.emit
+      emit?.({ type: 'command-log', id, label, stream })
+      const sink = createWriteStream(file)
+      // A log that cannot be written must not fail the run; the tail still reaches the verdict.
+      sink.on('error', () => {})
+      let output = ''
+      let settled = false
+      // detached on posix: the shell leads its own process group, so stopping it stops everything it started.
+      const child = spawn('sh', ['-c', `(${cmd}) 2>&1`], { cwd: d.repo, detached: process.platform !== 'win32' })
+      const stop = () => {
+        if (child.pid === undefined) return
+        if (process.platform !== 'win32') {
+          try { process.kill(-child.pid, 'SIGTERM'); return } catch { /* no group of its own: kill the shell */ }
+        }
+        child.kill('SIGTERM')
+      }
+      const onAbort = () => stop()
+      if (signal?.aborted) stop()
+      else signal?.addEventListener('abort', onAbort, { once: true })
+      const settle = async (code: number) => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener('abort', onAbort)
+        sink.end()
+        await finished(sink).catch(() => {})
+        emit?.({ type: 'command-log', id, label, stream, exitCode: code })
+        done({ code, output, logStream: stream })
+      }
+      child.stdout.on('data', (chunk: Buffer) => {
+        const text = String(chunk)
+        const next = output + text
+        output = next.length > COMMAND_TAIL ? next.slice(-COMMAND_TAIL) : next
+        d.onStream?.({ stream, label, kind: 'command', chunk: text })
+        // A chatty command must not pile the whole log up in memory: let the file take it at its own pace.
+        if (!sink.write(text)) { child.stdout.pause(); sink.once('drain', () => child.stdout.resume()) }
+      })
+      child.on('error', () => { void settle(1) })
+      child.on('close', (code) => { void settle(code ?? 1) })
     })
-  })
 
   async function pin(l: Loop): Promise<Record<string, string>> {
     const hashes: Record<string, string> = {}
@@ -166,13 +213,39 @@ export function createExecutor(d: ExecutorDeps): Executor {
   async function agent(s: Step, a: AgentRun, ctx: Parameters<Executor['step']>[1]) {
     const n = (attempts.get(s.id) ?? 0) + 1
     attempts.set(s.id, n)
-    let spent = 0 // a failed attempt still spent money, so its error carries it
-    const fail = (why: string) => Object.assign(new Error(`step ${s.id} attempt ${n}: ${why}`), { usd: spent })
     const dir = d.run.attemptDir(s.id, n)
-    const rel = (f: string) => path.join(path.relative(d.run.dir, dir), f)
+    const relDir = path.relative(d.run.dir, dir)
+    const rel = (f: string) => path.join(relDir, f)
+    const manifestFile = path.join(dir, 'manifest.json')
+    const model = d.model ?? a.model
+    const effort = d.effort ?? a.effort
+    let spent = 0 // a failed attempt still spent money, so its error carries it
+
+    // Said before anything slow happens, so a live view can follow the attempt folder while it works.
+    ctx.emit?.({ type: 'attempt-start', step: s.id, n, dir: relDir, harness, ...(model ? { model } : {}) })
+
+    /** The failed attempt: its classifier's failure, the spend so far, and whether it left a stderr file. */
+    const failed = (failure: FailureInfo, o: { session?: string; ended?: string; status?: Result['status']; stderr?: boolean } = {}) => {
+      const attempt: Attempt = {
+        n,
+        ...(o.session ? { session: o.session } : {}),
+        usd: spent,
+        dir: relDir,
+        ended: o.ended ?? 'error',
+        ...(o.status ? { status: o.status } : {}),
+        error: failure.summary,
+        failure,
+        ...(o.stderr === false ? {} : { stderrPath: rel('stderr.log') }),
+      }
+      return Object.assign(new Error(failure.summary), { usd: spent, failure, attempt })
+    }
 
     const kit = kits[a.role]
-    if (!kit) throw fail(`role "${a.role}" was not snapshotted`)
+    if (!kit) {
+      const failure = classifyContractFailure({ reason: `role "${a.role}" was not snapshotted`, at: s.id, attempt: n, harness, missingRole: true, logStream: `agent--${s.id}--${n}` })
+      writeFileSync(manifestFile, JSON.stringify({ step: s.id, item: ctx.key || undefined, attempt: n, harness, role: a.role, ended: 'error', usd: 0, error: failure.rawError, failure }, null, 2))
+      throw failed(failure, { stderr: false })
+    }
 
     const settings = a.settings ?? 'isolated'
     const { text, sources, cut } = await assemble(kit, a, s, ctx.outputs, dir, settings, ctx.signal)
@@ -183,13 +256,19 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const prior = a.session === 'resume' ? sessions.get(sessionKey) : undefined // a falsy id means no earlier session: start fresh
     const prompt = promptFor(a, s, ctx.outputs)
     writeFileSync(path.join(dir, 'prompt.md'), prompt)
-    const model = d.model ?? a.model
-    const effort = d.effort ?? a.effort
     const spec: SessionSpec = {
       cwd: d.repo, prompt, instructionsFile, settings,
       pluginDir: settings === 'isolated' ? kit.pluginDir : undefined,
       hooks: settings === 'isolated' && Object.keys(kit.hooksJson).length > 0 ? kit.hooksJson : undefined,
-      model, effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'), signal: ctx.signal,
+      model, effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'),
+      stderrFile: path.join(dir, 'stderr.log'),
+      onOutput: (stream, chunk) => d.onStream?.({
+        stream: `${stream === 'stderr' ? 'stderr' : 'agent'}--${s.id}--${n}`,
+        label: stream === 'stderr' ? `${s.id} #${n} (stderr)` : `${s.id} #${n}`,
+        kind: stream,
+        chunk,
+      }),
+      signal: ctx.signal,
     }
     const out = prior ? await d.host.resume(prior, spec) : await d.host.start(spec)
     if (out.session) sessions.set(sessionKey, out.session)
@@ -211,19 +290,37 @@ export function createExecutor(d: ExecutorDeps): Executor {
       ended: out.ended, usd: out.usd, turns: out.turns,
     }
     // Written before the result is checked, so a failed attempt has a manifest too.
-    writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(baseManifest, null, 2))
+    writeFileSync(manifestFile, JSON.stringify(baseManifest, null, 2))
 
-    if (out.ended !== 'success') throw fail(NAMED_BUDGET[out.ended] ? `hit its ${NAMED_BUDGET[out.ended]} budget` : out.error ?? 'the session failed')
+    /** Records why this attempt failed in its manifest, then throws the failure the runner reports. */
+    const fail = (failure: FailureInfo, o: { ended?: string; status?: Result['status'] } = {}) => {
+      writeFileSync(manifestFile, JSON.stringify({ ...baseManifest, error: failure.rawError, failure }, null, 2))
+      return failed(failure, { session: out.session, ended: o.ended ?? out.ended, ...(o.status ? { status: o.status } : {}) })
+    }
+
+    if (out.ended !== 'success') {
+      throw fail(classifyHostFailure({
+        ended: out.ended, error: out.error, stderr: out.stderr, exitCode: out.exitCode,
+        harness, at: s.id, attempt: n, logStream: `stderr--${s.id}--${n}`,
+      }))
+    }
     const result = readResult(path.join(dir, 'result.json'), s.out ?? [])
-    if (typeof result === 'string') throw fail(result)
+    if (typeof result === 'string') {
+      throw fail(classifyContractFailure({ reason: result, at: s.id, attempt: n, harness, logStream: `agent--${s.id}--${n}` }))
+    }
 
-    const attempt: Attempt = { n, session: out.session || undefined, usd: out.usd, dir: path.relative(d.run.dir, dir), ended: out.ended, status: result.status }
+    const attempt: Attempt = { n, session: out.session || undefined, usd: out.usd, dir: relDir, ended: out.ended, status: result.status, stderrPath: rel('stderr.log') }
     if (result.status === 'escalate') {
       const esc = { reason: result.escalate?.reason ?? result.summary, to: result.escalate?.to }
-      writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...baseManifest, escalation: esc }, null, 2))
+      writeFileSync(manifestFile, JSON.stringify({ ...baseManifest, escalation: esc }, null, 2))
       return { escalate: esc, usd: out.usd, attempt }
     }
-    if (result.status !== 'done') throw fail(`reported ${result.status}: ${result.summary}`)
+    if (result.status !== 'done') {
+      throw fail(
+        classifyContractFailure({ reason: `reported ${result.status}: ${result.summary}`, at: s.id, attempt: n, harness, blocked: result.status === 'blocked', logStream: `agent--${s.id}--${n}` }),
+        { status: result.status },
+      )
+    }
     return { output: result.outputs ?? {}, usd: out.usd, attempt }
   }
 
@@ -301,7 +398,14 @@ export function createExecutor(d: ExecutorDeps): Executor {
       hooks: cond.role && kits[cond.role] && Object.keys(kits[cond.role].hooksJson).length > 0 ? kits[cond.role].hooksJson : undefined,
       addDirs, readonly: { deny },
       budget: { usd: d.judgeUsd }, jsonSchema: JUDGE_SCHEMA, tools: JUDGE_TOOLS,
-      transcript: path.join(dir, 'transcript.jsonl'), signal,
+      transcript: path.join(dir, 'transcript.jsonl'), stderrFile: path.join(dir, 'stderr.log'),
+      onOutput: (stream, chunk) => d.onStream?.({
+        stream: stream === 'stderr' ? `judge-stderr--${n}` : `judge--${n}`,
+        label: stream === 'stderr' ? `judge #${n} (stderr)` : `judge #${n}`,
+        kind: stream,
+        chunk,
+      }),
+      signal,
     })
 
     const raw = verdictOf(out)
@@ -311,6 +415,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       session: out.session, settings: 'safe', harness, tools: JUDGE_TOOLS,
       model: judgeModel, ...(out.loaded?.model ? { loadedModel: out.loaded.model } : {}), budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
       ended: out.ended, usd: out.usd, turns: out.turns, citations: valid, rejected,
+      ...(out.ended !== 'success' && out.error ? { error: out.error } : {}),
     }, null, 2))
     return { score: raw.score, reason: raw.reason, citations: valid, usd: out.usd, judge: { n, ...(out.session ? { session: out.session } : {}), ended: out.ended } }
   }
@@ -334,7 +439,11 @@ export function createExecutor(d: ExecutorDeps): Executor {
     async step(s, ctx) {
       switch (s.run.kind) {
         case 'agent': return agent(s, s.run, ctx)
-        case 'command': return { output: await command(s.run.command, ctx.signal) }
+        case 'command': {
+          // The step's own log is named after it, and the command-log event lets a live view open it.
+          const r = await command(s.run.command, ctx.signal, ctx.emit ? { at: s.id, label: s.id, emit: ctx.emit } : undefined)
+          return { output: { code: r.code, output: r.output } }
+        }
         case 'human': return { output: { approved: await d.ask(`${s.run.who}: ${s.run.ask}`, s.id) } }
       }
     },

@@ -11,6 +11,13 @@ import type { SessionOutcome, SessionSpec } from './host-claude.ts'
 const READONLY_TOOLS = 'read,grep,find,ls'
 const CLAUDE_ALIASES = new Set(['haiku', 'sonnet', 'opus'])
 
+/** A chatty harness must not flood the run log, so the reported tail is capped; the file keeps everything. */
+const MAX_STDERR = 32_768
+const capped = (cur: string, chunk: string, max = MAX_STDERR) => {
+  const next = cur + chunk
+  return next.length > max ? next.slice(-max) : next
+}
+
 export function start(spec: SessionSpec): Promise<SessionOutcome> {
   return session(spec, ['--session-id', randomUUID()])
 }
@@ -85,7 +92,22 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     const child = spawn(spec.bin ?? 'pi', args, { cwd: spec.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     const transcript = child.stdout.pipe(createWriteStream(spec.transcript))
     transcript.on('error', (e) => { failed = e.message; child.kill('SIGTERM') })
-    child.stderr.on('data', (d) => { stderr += d })
+    const stderrStream = spec.stderrFile ? createWriteStream(spec.stderrFile) : undefined
+    // A log that cannot be written must never end the session; its stderr still reaches the run log.
+    stderrStream?.on('error', () => {})
+    const closeStderr = async () => { if (!stderrStream) return; stderrStream.end(); await finished(stderrStream).catch(() => {}) }
+    const settle = (code: number | null) => {
+      out.exitCode = code
+      const tail = stderr.trim()
+      if (tail) out.stderr = tail
+    }
+    child.stdout.on('data', (d: Buffer) => spec.onOutput?.('stdout', String(d)))
+    child.stderr.on('data', (d: Buffer) => {
+      const s = String(d)
+      stderr = capped(stderr, s)
+      stderrStream?.write(s)
+      spec.onOutput?.('stderr', s)
+    })
 
     const handleLine = (line: string) => {
       const text = line.endsWith('\r') ? line.slice(0, -1) : line
@@ -152,11 +174,19 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     const onAbort = () => { cancelled = true; child.kill('SIGTERM') }
     spec.signal?.addEventListener('abort', onAbort, { once: true })
 
-    child.on('error', (e) => { clearTimeout(timer); spec.signal?.removeEventListener('abort', onAbort); done({ ...out, ended: 'error', error: e.message }) })
+    child.on('error', async (e) => {
+      clearTimeout(timer)
+      spec.signal?.removeEventListener('abort', onAbort)
+      await closeStderr()
+      settle(null)
+      done({ ...out, ended: 'error', error: e.message })
+    })
     child.on('close', async (code) => {
       clearTimeout(timer)
       spec.signal?.removeEventListener('abort', onAbort)
       await finished(transcript).catch(() => {})
+      await closeStderr()
+      settle(code)
       if (failed) done({ ...out, ended: 'error', error: failed })
       else if (cancelled) done({ ...out, ended: 'cancelled', error: 'cancelled' })
       else if (timedOut) done({ ...out, ended: 'timeout', error: `hit its ${spec.budget?.minutes} minute budget` })

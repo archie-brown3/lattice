@@ -103,6 +103,17 @@ test('an aborted signal never spawns', async () => {
   assert.deepEqual(out, { session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
 })
 
+test('agy pipes stderr live to stderrFile and reports ENOENT cleanly', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-agy-err-'))
+  const stderrFile = join(dir, 'stderr.log')
+  const out = await start({
+    cwd: dir, prompt: 'hi', instructionsFile: join(dir, 'i.md'), settings: 'isolated',
+    transcript: join(dir, 'transcript.jsonl'), stderrFile, bin: '/nonexistent/agy-bin',
+  })
+  assert.equal(out.ended, 'error')
+  assert.match(out.error ?? '', /ENOENT/)
+})
+
 test('agy omits --effort for off and clamps minimal to low', async () => {
   const off = setup('success', { effort: 'off' })
   await start(off.spec)

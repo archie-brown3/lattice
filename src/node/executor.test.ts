@@ -1,15 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { AgentRun, Answer, Condition, Effort, Escalation, Loop, Routine, Step } from '../core/model.ts'
+import type { FailureInfo } from '../core/failures.ts'
+import type { Attempt } from '../core/run.ts'
 import type { Harness } from '../api-types.ts'
 import { run, type RunEvent } from '../core/run.ts'
 import { evaluate, iterations, judge } from '../core/conditions.ts'
 import { createRun } from './run-folder.ts'
 import type { SessionOutcome, SessionSpec } from './host-claude.ts'
 import { createExecutor, DEFAULT_CONTEXT_TOKENS, referencedRoles } from './executor.ts'
+import type { Host } from './host-claude.ts'
 import type { Call as CallBlock } from '../core/model.ts'
 
 type Call = { kind: 'start' | 'resume'; id?: string; spec: SessionSpec }
@@ -189,7 +192,9 @@ test('a maxTokens on the step raises the cap', async () => {
 async function failure(t: ReturnType<typeof setup>) {
   const r = await t.go()
   const exit = t.events.find((e) => e.type === 'exit' && e.state === 'failed')
-  return { r, reason: exit && exit.type === 'exit' ? exit.reason : '' }
+  const ev = exit?.type === 'exit' ? exit : undefined
+  const system = t.events.find((e) => e.type === 'system' && e.level === 'error')
+  return { r, reason: ev?.reason ?? '', code: ev?.failure?.code, detail: system?.type === 'system' ? system.detail ?? '' : '' }
 }
 
 test('a malformed result fails with a named reason', async () => {
@@ -201,41 +206,48 @@ test('a malformed result fails with a named reason', async () => {
   ]
   for (const result of bad) {
     const t = setup({ script: () => ({ result }) })
-    const { r, reason } = await failure(t)
+    const { r, code } = await failure(t)
     assert.equal(r.state, 'failed')
-    assert.match(reason, /step work attempt 1: /)
+    assert.equal(code, 'result-invalid')
   }
   const t = setup({ script: () => ({ result: { status: 'finished', summary: 's' } }) })
-  assert.match((await failure(t)).reason, /step work attempt 1: .*status/)
+  const last = await failure(t)
+  assert.match(last.detail, /status/, 'the specific reason survives as the failure detail')
 })
 
 test('a missing result.json fails with a named reason, and still leaves a manifest', async () => {
   const t = setup({ script: () => ({}) })
-  const { reason } = await failure(t)
-  assert.match(reason, /step work attempt 1: .*result\.json/)
+  const { reason, code, detail } = await failure(t)
+  assert.equal(code, 'result-missing')
+  assert.match(reason, /without writing result\.json/)
+  assert.match(detail, /no result\.json/)
   assert.equal(JSON.parse(t.read('work', '1', 'manifest.json')).ended, 'success')
+  assert.equal(JSON.parse(t.read('work', '1', 'manifest.json')).failure.code, 'result-missing')
 })
 
 test('a blocked result fails the run with its summary', async () => {
   const t = setup({ script: () => ({ result: { status: 'blocked', summary: 'no network access' } }) })
-  const { r, reason } = await failure(t)
+  const { r, code, detail } = await failure(t)
   assert.equal(r.state, 'failed')
-  assert.match(reason, /step work attempt 1: .*blocked.*no network access/)
+  assert.equal(code, 'agent-blocked')
+  assert.match(detail, /blocked.*no network access/)
 })
 
 test('a turn cap hit fails the step with the budget named', async () => {
   const t = setup({ script: () => ({ outcome: { ended: 'max_turns' } }) })
-  const { reason } = await failure(t)
-  assert.match(reason, /step work attempt 1: hit its turn budget/)
+  const { reason, code } = await failure(t)
+  assert.equal(code, 'harness-budget')
+  assert.match(reason, /turn budget/)
   assert.equal((await t.go()).usd, 0.5, 'the failed attempt still counts as spend')
   assert.equal(JSON.parse(t.read('work', '1', 'manifest.json')).ended, 'max_turns')
 })
 
 test('dollar and minute caps are named too, and a harness error keeps its own text', async () => {
-  assert.match((await failure(setup({ script: () => ({ outcome: { ended: 'max_budget' } }) }))).reason, /hit its dollar budget/)
-  assert.match((await failure(setup({ script: () => ({ outcome: { ended: 'timeout' } }) }))).reason, /hit its minute budget/)
+  assert.match((await failure(setup({ script: () => ({ outcome: { ended: 'max_budget' } }) }))).reason, /dollar budget/)
+  assert.match((await failure(setup({ script: () => ({ outcome: { ended: 'timeout' } }) }))).reason, /minute budget/)
   const e = await failure(setup({ script: () => ({ outcome: { ended: 'error', error: 'Not logged in · Please run /login' } }) }))
-  assert.match(e.reason, /step work attempt 1: Not logged in · Please run \/login/)
+  assert.equal(e.code, 'harness-auth')
+  assert.match(e.detail, /Not logged in · Please run \/login/)
 })
 
 const asJudge = (c: Condition) => c as Extract<Condition, { kind: 'judge' }>
@@ -478,8 +490,10 @@ test('concurrent items of one step get their own result path and session', async
 test('a cancelled session throws cancelled, keeps its spend and was given the signal', async () => {
   const t = setup({ script: () => ({ outcome: { ended: 'cancelled', error: 'cancelled', usd: 0.3 } }) })
   const signal = new AbortController().signal
-  await assert.rejects(t.exec.step(t.work, { iteration: 0, outputs: {}, signal }), (e: Error & { usd?: number }) => {
-    assert.match(e.message, /step work attempt 1: cancelled/)
+  await assert.rejects(t.exec.step(t.work, { iteration: 0, outputs: {}, signal }), (e: Error & { usd?: number; failure?: FailureInfo; attempt?: Attempt }) => {
+    assert.match(e.message, /cancelled/)
+    assert.equal(e.failure?.code, 'harness-cancelled')
+    assert.equal(e.attempt?.ended, 'cancelled')
     assert.equal(e.usd, 0.3)
     return true
   })
@@ -646,4 +660,119 @@ test('a judge manifest records the model requested and the model the host actual
   const m = JSON.parse(t.read('judges', '1', 'manifest.json'))
   assert.equal(m.model, 'openai/gpt-5.4', 'the model actually requested')
   assert.equal(m.loadedModel, 'pi-default-model', 'the model the host reported running, so a dropped alias is visible')
+})
+
+// ── live logs: stderr, attempt-start and streamed command logs ────
+
+test('executor emits attempt-start before host finishes, classifies inner-harness failure, and writes failure to manifest', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-exec-fail-'))
+  mkdirSync(path.join(dir, '.lattice', 'roles'), { recursive: true })
+  writeFileSync(path.join(dir, '.lattice', 'roles', 'builder.md'), 'Be careful.\n')
+  const routine: Routine = {
+    name: 'fail-test',
+    trigger: { kind: 'manual' },
+    blocks: [{ kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'builder', prompt: 'Go.' } }],
+  }
+  const folder = createRun(path.join(dir, '.lattice', 'runs'), routine)
+  const events: RunEvent[] = []
+  let sawStartWhileRunning = false
+  const host: Host = {
+    start: async (spec) => {
+      sawStartWhileRunning = events.some((e) => e.type === 'attempt-start' && e.step === 'work')
+      if (spec.stderrFile) writeFileSync(spec.stderrFile, '401 Unauthorized\n')
+      return { session: '', ended: 'error', usd: 0.01, turns: 0, exitCode: 1, stderr: '401 Unauthorized', error: '401 Unauthorized' }
+    },
+    resume: async () => { throw new Error('unused') },
+  }
+  const exec = createExecutor({ repo: dir, run: folder, routine, host, harness: 'agy', judgeUsd: 0.25, ask: async () => false })
+  const res = await run(routine, exec, (e) => { events.push(e); folder.append(e) })
+  assert.equal(res.state, 'failed')
+  assert.equal(sawStartWhileRunning, true)
+  const failedAttempt = events.find((e) => e.type === 'attempt' && e.step === 'work')
+  assert.ok(failedAttempt && failedAttempt.type === 'attempt')
+  assert.equal(failedAttempt.attempt.failure?.code, 'harness-auth')
+  const exitEv = events.find((e) => e.type === 'exit')
+  assert.ok(exitEv && exitEv.type === 'exit')
+  assert.equal(exitEv.failure?.code, 'harness-auth')
+  const manifest = JSON.parse(readFileSync(path.join(folder.dir, 'work', '1', 'manifest.json'), 'utf8'))
+  assert.equal(manifest.failure.code, 'harness-auth')
+  const start = events.find((e) => e.type === 'attempt-start')
+  assert.ok(start && start.type === 'attempt-start')
+  assert.equal(start.dir, path.join('work', '1'))
+  assert.equal(start.harness, 'agy')
+})
+
+test('executor streams command output to commands/*.log and includes tail in failing tests verdict', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-exec-cmd-'))
+  const routine: Routine = {
+    name: 'cmd-test',
+    trigger: { kind: 'manual' },
+    blocks: [{
+      kind: 'loop', id: 'fix',
+      until: { kind: 'tests', command: 'echo "FAIL: expected 2 got 3"; exit 1', label: 'unit tests' },
+      limits: { iterations: 1 },
+      body: [{ kind: 'step', id: 'noop', run: { kind: 'command', command: 'echo ran' } }],
+    }],
+  }
+  const folder = createRun(path.join(dir, '.lattice', 'runs'), routine)
+  const events: RunEvent[] = []
+  const host: Host = { start: async () => { throw new Error('unused') }, resume: async () => { throw new Error('unused') } }
+  const exec = createExecutor({ repo: dir, run: folder, routine, host, judgeUsd: 0.25, ask: async () => false })
+  const res = await run(routine, exec, (e) => { events.push(e); folder.append(e) })
+  assert.equal(res.state, 'limit')
+  const cmdFiles = readdirSync(path.join(folder.dir, 'commands'))
+  assert.ok(cmdFiles.length >= 2)
+  const combined = cmdFiles.map((f) => readFileSync(path.join(folder.dir, 'commands', f), 'utf8')).join('\n')
+  assert.match(combined, /FAIL: expected 2 got 3/)
+  const v = events.find((e) => e.type === 'verdict' && e.at === 'fix')
+  assert.ok(v && v.type === 'verdict')
+  assert.match(v.verdict.detail, /FAIL: expected 2 got 3/)
+})
+
+test('a command files a command-log event naming its stream, and reports its exit code on close', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-exec-cmdlog-'))
+  const routine: Routine = { name: 'c', trigger: { kind: 'manual' }, blocks: [{ kind: 'step', id: 'work', run: { kind: 'command', command: 'true' } }] }
+  const folder = createRun(path.join(dir, '.lattice', 'runs'), routine)
+  const host: Host = { start: async () => { throw new Error('unused') }, resume: async () => { throw new Error('unused') } }
+  const exec = createExecutor({ repo: dir, run: folder, routine, host, judgeUsd: 0.25, ask: async () => false })
+  const emitted: RunEvent[] = []
+  const r = await exec.command('echo out; exit 2', undefined, { at: 'gate', label: 'Tests pass', emit: (e) => emitted.push(e) })
+  assert.equal(r.code, 2)
+  assert.match(r.output, /out/)
+  assert.equal(r.logStream, 'cmd--1-Tests-pass')
+  assert.deepEqual(emitted, [
+    { type: 'command-log', id: 'gate', label: 'Tests pass', stream: 'cmd--1-Tests-pass' },
+    { type: 'command-log', id: 'gate', label: 'Tests pass', stream: 'cmd--1-Tests-pass', exitCode: 2 },
+  ])
+  assert.equal(readFileSync(path.join(folder.dir, 'commands', '1-Tests-pass.log'), 'utf8'), 'out\n')
+})
+
+test('onStream hears inner-harness and command chunks, named after the log streams they belong to', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-exec-stream-'))
+  mkdirSync(path.join(dir, '.lattice', 'roles'), { recursive: true })
+  writeFileSync(path.join(dir, '.lattice', 'roles', 'builder.md'), 'Be careful.\n')
+  const routine: Routine = {
+    name: 'stream-test',
+    trigger: { kind: 'manual' },
+    blocks: [{ kind: 'step', id: 'work', out: [], run: { kind: 'agent', role: 'builder', prompt: 'Go.' } }],
+  }
+  const folder = createRun(path.join(dir, '.lattice', 'runs'), routine)
+  const seen: { stream: string; label: string; kind: string; chunk: string }[] = []
+  const host: Host = {
+    start: async (spec) => {
+      spec.onOutput?.('stdout', 'hello\n')
+      spec.onOutput?.('stderr', 'careful\n')
+      writeFileSync(path.join(path.dirname(spec.instructionsFile), 'result.json'), JSON.stringify({ status: 'done', summary: 'ok', outputs: {} }))
+      return { session: 'S1', ended: 'success', usd: 0, turns: 1 }
+    },
+    resume: async () => { throw new Error('unused') },
+  }
+  const exec = createExecutor({ repo: dir, run: folder, routine, host, judgeUsd: 0.25, ask: async () => false, onStream: (e) => seen.push(e) })
+  await run(routine, exec, () => {})
+  await exec.command('echo hi', undefined, { at: 'gate', label: 'tests' })
+  assert.deepEqual(seen.slice(0, 2), [
+    { stream: 'agent--work--1', label: 'work #1', kind: 'stdout', chunk: 'hello\n' },
+    { stream: 'stderr--work--1', label: 'work #1 (stderr)', kind: 'stderr', chunk: 'careful\n' },
+  ])
+  assert.deepEqual(seen.at(-1), { stream: 'cmd--1-tests', label: 'tests', kind: 'command', chunk: 'hi\n' })
 })

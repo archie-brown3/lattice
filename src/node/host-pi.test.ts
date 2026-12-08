@@ -136,6 +136,18 @@ test('pi abort kills the session and aborted signal never spawns', { timeout: 50
   assert.deepEqual(pre, { session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
 })
 
+test('pi pipes stderr live to stderrFile and populates exitCode and stderr tail', { timeout: 5000 }, async () => {
+  const { dir, spec } = setup('crash')
+  const stderrFile = join(dir, 'stderr.log')
+  const chunks: string[] = []
+  const out = await start({ ...spec, stderrFile, onOutput: (s, c) => { if (s === 'stderr') chunks.push(c) } })
+  assert.equal(out.ended, 'error')
+  assert.equal(out.exitCode, 1)
+  assert.match(out.stderr ?? '', /fake-pi: boom/)
+  assert.match(readFileSync(stderrFile, 'utf8'), /fake-pi: boom/)
+  assert.match(chunks.join(''), /fake-pi: boom/)
+})
+
 test('pi skips --model for Claude aliases so it falls back to its own default', { timeout: 5000 }, async () => {
   const alias = setup('success', { model: 'haiku' })
   await start(alias.spec)

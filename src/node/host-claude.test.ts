@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -204,6 +204,41 @@ test('an aborted signal never spawns', async () => {
   const { spec } = setup('success', { bin: '/nonexistent-bin' })
   const out = await start({ ...spec, signal: AbortSignal.abort() })
   assert.deepEqual(out, { session: '', ended: 'cancelled', usd: 0, turns: 0, error: 'cancelled' })
+})
+
+test('claude pipes stderr live to stderrFile and populates exitCode and stderr tail', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-claude-err-'))
+  const bin = join(dir, 'fail-claude.mjs')
+  writeFileSync(bin, '#!/usr/bin/env node\nprocess.stderr.write("401 Unauthorized: bad token\\n"); process.exit(2)\n')
+  chmodSync(bin, 0o755)
+  const stderrFile = join(dir, 'stderr.log')
+  const chunks: string[] = []
+  const out = await start({
+    cwd: dir, prompt: 'hi', instructionsFile: join(dir, 'i.md'), settings: 'safe',
+    transcript: join(dir, 'transcript.jsonl'), stderrFile, bin,
+    onOutput: (s, c) => { if (s === 'stderr') chunks.push(c) },
+  })
+  assert.equal(out.ended, 'error')
+  assert.equal(out.exitCode, 2)
+  assert.match(out.stderr ?? '', /401 Unauthorized/)
+  assert.match(readFileSync(stderrFile, 'utf8'), /401 Unauthorized/)
+  assert.match(chunks.join(''), /401 Unauthorized/)
+})
+
+test('claude keeps the whole stderr on disk but caps the reported tail at 32 KB', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-claude-cap-'))
+  const bin = join(dir, 'loud-claude.mjs')
+  writeFileSync(bin, '#!/usr/bin/env node\nimport { writeSync } from "node:fs"\nwriteSync(2, "x".repeat(100000))\nprocess.exit(1)\n')
+  chmodSync(bin, 0o755)
+  const stderrFile = join(dir, 'stderr.log')
+  const out = await start({
+    cwd: dir, prompt: 'hi', instructionsFile: join(dir, 'i.md'), settings: 'safe',
+    transcript: join(dir, 'transcript.jsonl'), stderrFile, bin,
+  })
+  assert.equal(out.ended, 'error')
+  assert.equal(out.exitCode, 1)
+  assert.equal(out.stderr?.length, 32_768, 'the reported tail is capped so a chatty harness cannot flood the run log')
+  assert.equal(readFileSync(stderrFile, 'utf8').length, 100_000, 'the file keeps everything')
 })
 
 test('claude omits --effort for off and clamps minimal to low', async () => {

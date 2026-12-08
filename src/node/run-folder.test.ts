@@ -55,6 +55,24 @@ test('attemptDir creates <dir>/<step>/<n>/', () => {
   assert.equal(path.relative(run.dir, dir), path.join('work', '1'))
 })
 
+test('harnessLog appends one line per call, newline-normalised', () => {
+  const run = createRun(root(), routine)
+  assert.equal(run.harnessLog, path.join(run.dir, 'harness.log'))
+  run.appendHarnessLog('one')
+  run.appendHarnessLog('two\n')
+  assert.equal(fs.readFileSync(run.harnessLog, 'utf8'), 'one\ntwo\n')
+})
+
+test('commandLog names a log after its sequence and a safe slug', () => {
+  const run = createRun(root(), routine)
+  const one = run.commandLog('pnpm test:unit', 1)
+  assert.equal(one.stream, 'cmd--1-pnpm-test-unit')
+  assert.equal(one.file, path.join(run.dir, 'commands', '1-pnpm-test-unit.log'))
+  assert.ok(fs.existsSync(path.join(run.dir, 'commands')), 'the commands folder is created on demand')
+  assert.equal(run.commandLog('a/b', 2).stream, 'cmd--2-a-b')
+  assert.equal(run.commandLog('!!!', 3).stream, 'cmd--3-cmd', 'a slug with nothing safe in it falls back')
+})
+
 test('attemptDir refuses a step id that would leave the run folder', () => {
   const run = createRun(root(), routine)
   for (const id of ['..', 'a/b', '../x', '']) assert.throws(() => run.attemptDir(id, 1), /step id/)

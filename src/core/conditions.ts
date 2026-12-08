@@ -51,8 +51,13 @@ export async function evaluate(c: Condition, ctx: EvalContext): Promise<Verdict>
 async function decide(c: Condition, ctx: EvalContext): Promise<Verdict> {
   switch (c.kind) {
     case 'tests': {
-      const r = await ctx.effects.command(c.command)
-      return { pass: r.code === 0, authority: 'deterministic', detail: r.code === 0 ? `${describe(c)} passed` : `${describe(c)} failed (exit ${r.code})` }
+      const label = describe(c)
+      const r = await ctx.effects.command(c.command, undefined, { label })
+      if (r.code === 0) return { pass: true, authority: 'deterministic', detail: `${label} passed` }
+      // The failing tail is the feedback the next iteration acts on, so hand it over in the verdict itself.
+      const tail = r.output.trim().split('\n').slice(-12).join('\n').slice(-800)
+      const detail = tail ? `${label} failed (exit ${r.code}):\n${tail}` : `${label} failed (exit ${r.code})`
+      return { pass: false, authority: 'deterministic', detail }
     }
     case 'check': {
       const v = resolve(c.ref, ctx.outputs)
