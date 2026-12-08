@@ -549,11 +549,14 @@ async function main(argv: string[]): Promise<number> {
     const lines = ((buffers.get(e.stream) ?? '') + e.chunk).split('\n')
     buffers.set(e.stream, lines.pop() ?? '')
     for (const raw of lines) {
-      const formatted = formatTranscriptLine(raw)
-      if (!formatted) continue
-      const text = `[${e.label}] ${formatted.text}`
+      // Only the agent's own transcript is structured JSON. A command's output and a harness's stderr are the user's
+      // own text: print them verbatim, or a JSON-shaped line from `vitest --reporter=json` or `printf` would vanish
+      // (the formatter returns null for JSON it does not recognise, and relabels shapes it does).
+      const formatted = e.kind === 'stdout' ? formatTranscriptLine(raw) : null
+      const text = formatted ? `[${e.label}] ${formatted.text}` : raw.trim()
+      if (!text) continue
       // A harness's stderr is worth looking at even as a plain line; a command's output is not an error by itself.
-      if (formatted.kind === 'error' || e.kind === 'stderr') warn(text)
+      if (formatted?.kind === 'error' || e.kind === 'stderr') warn(text)
       else say(text)
     }
   }

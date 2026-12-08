@@ -884,3 +884,19 @@ test('a crashed outer harness leaves system, exit and end lines for the app to s
   assert.match(lines[1] ?? '', /exit run state=failed \[runner-crash\]: Outer harness crashed/)
   assert.match(lines[2] ?? '', /run ended: failed/)
 })
+
+test('--verbose prints command output verbatim, including JSON-shaped lines', () => {
+  const t = repo()
+  const file = jsonRoutine(t, 'noise.json', {
+    name: 'noise', ...manual,
+    blocks: [{ kind: 'step', id: 'noise', run: { kind: 'command', command: `printf 'plain line\\n{"type":"result","x":1}\\n'` } }],
+  })
+  const r = t.cliRun(['run', file, '--yes', '--verbose'])
+  assert.equal(r.code, 0, r.stderr)
+  const lines = r.stdout.split('\n')
+  // A command's output is the user's own text: shown as written, neither dropped nor relabelled as a harness result.
+  assert.equal(lines.filter((l) => l === 'plain line').length, 1)
+  assert.equal(lines.filter((l) => l === '{"type":"result","x":1}').length, 1)
+  assert.doesNotMatch(r.stdout, /result \(/)
+  assert.doesNotMatch(r.stdout, /\[noise #1\]/)
+})
