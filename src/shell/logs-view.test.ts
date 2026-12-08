@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { groupStreams, renderLogLines } from './logs-view.ts'
+import { groupStreams, mergeChunk, renderLogLines } from './logs-view.ts'
 
 test('groupStreams organizes streams into Harness, Agents, Commands, and Judges', () => {
   const groups = groupStreams([
@@ -16,9 +16,11 @@ test('groupStreams organizes streams into Harness, Agents, Commands, and Judges'
 test('groupStreams keeps judges in their own section, in reading order, and drops empty ones', () => {
   const groups = groupStreams([
     { id: 'judge--1', label: 'judge #1', kind: 'judge', attempt: 1, size: 10, live: false },
+    { id: 'judge-stderr--1', label: 'judge #1 (stderr)', kind: 'stderr', attempt: 1, size: 4, live: false, error: true },
     { id: 'cmd--1-tests', label: '1-tests', kind: 'command', size: 200, live: false },
   ])
   assert.deepEqual(groups.map((g) => g.title), ['Commands', 'Judges'])
+  assert.deepEqual(groups[1]!.items.map((s) => s.id), ['judge--1', 'judge-stderr--1'])
 })
 
 test('renderLogLines formats agent JSONL when formatted=true and filters errorsOnly', () => {
@@ -55,4 +57,23 @@ test('renderLogLines keeps only the last 5000 lines', () => {
   assert.equal(lines.length, 5000)
   assert.equal(lines[0]!.text, 'line 200')
   assert.equal(lines.at(-1)!.text, 'line 5199')
+})
+
+test('mergeChunk appends an incremental poll and never duplicates a fresh read', () => {
+  const first = mergeChunk({ text: '' }, 'harness', { text: 'one\ntwo\n' })
+  assert.deepEqual(first, { id: 'harness', text: 'one\ntwo\n' })
+
+  const next = mergeChunk(first, 'harness', { from: 8, text: 'three\n' })
+  assert.equal(next.text, 'one\ntwo\nthree\n')
+
+  // A poller that restarts (the run's live flag flips) rereads from the top: the buffer is replaced, not doubled.
+  const restarted = mergeChunk(next, 'harness', { text: 'one\ntwo\nthree\n' })
+  assert.equal(restarted.text, 'one\ntwo\nthree\n')
+
+  // A read for another stream starts again instead of mixing the two.
+  assert.deepEqual(mergeChunk(next, 'agent--work--1', { text: 'other\n' }), { id: 'agent--work--1', text: 'other\n' })
+
+  // A resumed poller (offset kept across the flip) fetches only what is new, so nothing is shown twice.
+  const resumed = mergeChunk(restarted, 'harness', { from: 14, text: 'four\n' })
+  assert.equal(resumed.text, 'one\ntwo\nthree\nfour\n')
 })

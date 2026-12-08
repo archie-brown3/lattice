@@ -166,7 +166,7 @@ export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, er
   const [note, setNote] = useState<string>()
   const stop = async () => { setConfirming(false); setNote(await onStop?.()) }
   return (
-    <header className="bar">
+    <header className="bar run-bar">
       <span className="crumb">Runs <span>/</span> <b>{routine}</b> <span>/</span> <code>{runId}</code></span>
       <span className="status" data-state={status.state}><span className="dot" aria-hidden="true" />{status.text}</span>
       <div className="tabs" role="tablist" aria-label="Run view">

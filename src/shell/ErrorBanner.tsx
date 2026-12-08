@@ -10,6 +10,25 @@ const SOURCE_LABELS: Record<FailureInfo['source'], string> = {
   guardrail: 'Guardrail',
 }
 
+/** The code in words, so the surface reads plain English; the code itself stays in the copied text and the details. */
+const CODE_LABELS: Record<FailureInfo['code'], string> = {
+  'startup-failed': 'Run did not start',
+  'runner-crash': 'Run stopped unexpectedly',
+  'role-missing': 'Missing role',
+  'pin-changed': 'Files changed mid-loop',
+  'limit-reached': 'Limit reached',
+  'harness-not-found': 'Agent not installed',
+  'harness-auth': 'Sign-in problem',
+  'harness-rate-limit': 'Rate limit',
+  'harness-budget': 'Budget reached',
+  'harness-crash': 'Agent stopped',
+  'harness-cancelled': 'Agent cancelled',
+  'result-missing': 'No result written',
+  'result-invalid': 'Unreadable result',
+  'agent-blocked': 'Agent is blocked',
+  'command-failed': 'Command failed',
+}
+
 /**
  * A run's latest failure, in plain English: what broke, what to do, one click to copy it for a bug report, one click
  * to open the exact log stream it came from. The verbatim error and stderr tail stay behind the disclosure.
@@ -29,7 +48,7 @@ export function ErrorBanner({ failure, runId, onOpenLog }: {
   return (
     <section className="err-banner" role="alert" aria-label="Run failure">
       <div className="err-top">
-        <span className="err-pill">{SOURCE_LABELS[failure.source]} · {failure.code}</span>
+        <span className="err-pill">{SOURCE_LABELS[failure.source]} · {CODE_LABELS[failure.code]}</span>
         <p className="err-summary">{failure.summary}</p>
         <span className="grow" />
         {failure.logStream && onOpenLog && (
@@ -40,6 +59,7 @@ export function ErrorBanner({ failure, runId, onOpenLog }: {
       {failure.hint && <p className="err-hint">{failure.hint}</p>}
       <details className="err-detail">
         <summary>Raw error</summary>
+        <p className="err-code">Error code: <code>{failure.code}</code></p>
         <pre>{failure.rawError}</pre>
         {tail && <><h3>Stderr tail</h3><pre>{tail}</pre></>}
       </details>

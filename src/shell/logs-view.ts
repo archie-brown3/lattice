@@ -9,18 +9,17 @@ const MAX_LINES = 5000
 const MAX_CHARS = 1_000_000
 
 // The sections of the stream list, in reading order: what ran the run, the agents (and their stderr), the commands
-// its checks ran, then the judges. An empty section is left out rather than shown as a heading with nothing under it.
-const SECTIONS: { title: string; kinds: LogStream['kind'][] }[] = [
-  { title: 'Harness', kinds: ['harness'] },
-  { title: 'Agents', kinds: ['agent', 'stderr'] },
-  { title: 'Commands', kinds: ['command'] },
-  { title: 'Judges', kinds: ['judge'] },
-]
+// its checks ran, then the judges. A judge's stderr belongs beside the judge, not among the agent attempts, so it is
+// recognised by its id prefix. An empty section is left out rather than shown as a heading with nothing under it.
+const judgeStream = (s: LogStream) => s.kind === 'judge' || s.id.startsWith('judge-stderr--')
 
 export function groupStreams(streams: LogStream[]): { title: string; items: LogStream[] }[] {
-  return SECTIONS
-    .map(({ title, kinds }) => ({ title, items: streams.filter((s) => kinds.includes(s.kind)) }))
-    .filter((g) => g.items.length > 0)
+  return [
+    { title: 'Harness', items: streams.filter((s) => s.kind === 'harness') },
+    { title: 'Agents', items: streams.filter((s) => (s.kind === 'agent' || s.kind === 'stderr') && !judgeStream(s)) },
+    { title: 'Commands', items: streams.filter((s) => s.kind === 'command') },
+    { title: 'Judges', items: streams.filter(judgeStream) },
+  ].filter((g) => g.items.length > 0)
 }
 
 export type LogLine = { kind: string; text: string }
@@ -58,6 +57,18 @@ export function capBuffer(text: string): string {
   return nl === -1 ? cut : cut.slice(nl + 1)
 }
 
+export type LogBuffer = { id?: string; text: string }
+
+/**
+ * Joins one read into a stream's buffer. A read from the top (`from` undefined: the server sent the whole tail) replaces
+ * what was there, so a poller that restarts — on a live flip, say — never doubles the text. An incremental read appends.
+ * A read for another stream starts again rather than mixing the two.
+ */
+export function mergeChunk(buffer: LogBuffer, stream: string, read: { from?: number; text: string }): LogBuffer {
+  const base = buffer.id === stream ? buffer.text : ''
+  return { id: stream, text: capBuffer(read.from === undefined ? read.text : base + read.text) }
+}
+
 /**
  * Copies text, returning whether it worked. The Clipboard API refuses plain-http origins (a Lattice server opened at
  * `http://<machine>:port`), so a hidden textarea and the old execCommand path cover that case.
@@ -69,6 +80,8 @@ export async function copyText(text: string): Promise<boolean> {
       return true
     }
   } catch { /* not available, or refused: fall through to the textarea */ }
+  // The fallback selects a hidden textarea, which moves focus there: put the keyboard back where it was.
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
   try {
     const area = document.createElement('textarea')
     area.value = text
@@ -80,8 +93,10 @@ export async function copyText(text: string): Promise<boolean> {
     area.select()
     const ok = document.execCommand('copy')
     area.remove()
+    focused?.focus()
     return ok
   } catch {
+    focused?.focus()
     return false
   }
 }

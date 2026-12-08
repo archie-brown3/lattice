@@ -463,7 +463,7 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
         }} />
       <Questions env={env} project={project} run={run} live={running} moved={JSON.stringify([rawLive.states, rawLive.finished, Object.keys(rawLive.verdicts), rawLive.usd])} onChange={onChanged} onOpen={(at, kind) => setOpen({ at, kind })} />
       {latestFailure && <ErrorBanner failure={latestFailure} runId={run} onOpenLog={onStream} />}
-      {tab === 'logs' ? <LogsView env={env} project={project} run={run} live={running} selectedStream={stream} onSelectStream={onStream} system={live.system} />
+      {tab === 'logs' ? <LogsView env={env} project={project} run={run} live={running} selectedStream={stream} onSelectStream={onStream} system={live.system} commandLogs={live.commandLogs} />
         : !found ? <Note>Loading run…</Note>
         : 'error' in found ? <Note mono bad>{found.error}</Note>
         : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>

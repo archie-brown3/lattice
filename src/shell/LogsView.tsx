@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LogStream } from '../api-types.ts'
 import type { Live } from '../demo.ts'
 import { forEnv } from './client.ts'
-import { capBuffer, copyText, groupStreams, renderLogLines } from './logs-view.ts'
+import { copyText, groupStreams, mergeChunk, renderLogLines, type LogBuffer } from './logs-view.ts'
 
 const STREAM_MS = 1_000
 const STREAM_SLOW_MS = 10_000
@@ -18,22 +18,24 @@ const sizeLabel = (bytes: number) =>
  * scrolling up holds the place you are reading and offers a jump back to the tail. Agent and judge transcripts are
  * formatted by default, with Raw behind a toggle; commands and stderr are always verbatim.
  */
-export function LogsView({ env, project, run, live, selectedStream, onSelectStream, system }: {
+export function LogsView({ env, project, run, live, selectedStream, onSelectStream, system, commandLogs }: {
   env?: string; project: string; run: string; live: boolean
   selectedStream?: string; onSelectStream: (id: string) => void
-  system: Live['system']
+  system: Live['system']; commandLogs?: Live['commandLogs']
 }) {
   const [streams, setStreams] = useState<LogStream[]>()
   const [streamError, setStreamError] = useState<string>()
   // The buffer, any chunk error and the scroll pin all belong to one stream: keyed by id, so switching stream shows
   // the other one's state instead of needing a reset (which would be a render inside an effect).
-  const [buf, setBuf] = useState<{ id?: string; text: string }>({ text: '' })
+  const [buf, setBuf] = useState<LogBuffer>({ text: '' })
   const [chunk, setChunk] = useState<{ id: string; error?: string }>()
   const [pin, setPin] = useState<{ id?: string; pinned: boolean }>({ pinned: true })
   const [formatted, setFormatted] = useState(true)
   const [errorsOnly, setErrorsOnly] = useState(false)
   const [copied, setCopied] = useState(false)
   const term = useRef<HTMLDivElement>(null)
+  // The byte offset to resume from, kept per stream: ending a run must not reread the whole tail and double the text.
+  const read = useRef<{ id?: string; offset?: number }>({})
 
   const wanted = selectedStream || 'harness'
   const active = streams && !streams.some((s) => s.id === wanted) ? 'harness' : wanted
@@ -42,33 +44,47 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   const text = buf.id === active ? buf.text : ''
   const chunkError = chunk?.id === active ? chunk.error : undefined
   const pinned = pin.id === active ? pin.pinned : true
+  // A command's stream is named after its slug; the command-log event carries the label the person knows it by.
+  const commandLabels = useMemo(() => new Map((commandLogs ?? []).map((c) => [c.stream, c.label])), [commandLogs])
+  const labelOf = (s: LogStream) => (s.kind === 'command' ? commandLabels.get(s.id) ?? s.label : s.label)
 
   // The stream list: what the run folder holds right now. A run that has ended only needs an occasional check.
   useEffect(() => {
     let alive = true
-    const load = () => forEnv(env).logs(project, run).then(
-      (list) => { if (alive) { setStreams(list); setStreamError(undefined) } },
-      (e: Error) => { if (alive) setStreamError(e.message) },
-    )
+    let busy = false
+    const load = async () => {
+      if (busy) return
+      busy = true
+      try {
+        const list = await forEnv(env).logs(project, run)
+        if (alive) { setStreams(list); setStreamError(undefined) }
+      } catch (e) {
+        if (alive) setStreamError((e as Error).message)
+      } finally {
+        busy = false
+      }
+    }
     void load()
     const timer = setInterval(load, live ? STREAM_MS : STREAM_SLOW_MS)
     return () => { alive = false; clearInterval(timer) }
   }, [env, project, run, live])
 
-  // The selected stream's text, from a byte offset so each poll only carries what is new. A live run rereads the tail
-  // from the top when it ends, which recovers anything a poll missed.
+  // The selected stream's text, from a byte offset so each poll only carries what is new. The offset survives a live
+  // flip for the same stream; a read from the top replaces the buffer, a resumed read appends, so nothing is shown twice.
   useEffect(() => {
     let alive = true
     let busy = false
-    let offset: number | undefined
+    let from = read.current.id === active ? read.current.offset : undefined
     const load = async () => {
       if (busy) return
       busy = true
+      const asked = from
       try {
-        const got = await forEnv(env).logChunk(project, run, active, offset)
+        const got = await forEnv(env).logChunk(project, run, active, asked)
         if (!alive) return
-        offset = got.nextOffset
-        if (got.text) setBuf((prev) => ({ id: active, text: capBuffer((prev.id === active ? prev.text : '') + got.text) }))
+        from = got.nextOffset
+        read.current = { id: active, offset: got.nextOffset }
+        if (got.text) setBuf((prev) => mergeChunk(prev, active, { ...(asked === undefined ? {} : { from: asked }), text: got.text }))
         setChunk((prev) => (prev?.id === active && prev.error === undefined ? prev : { id: active }))
       } catch (e) {
         if (alive) setChunk({ id: active, error: (e as Error).message })
@@ -94,7 +110,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
     return () => clearTimeout(timer)
   }, [copied])
 
-  const lines = useMemo(() => renderLogLines(text, { kind: activeKind, formatted, errorsOnly }), [text, activeKind, formatted, errorsOnly])
+  const lines = renderLogLines(text, { kind: activeKind, formatted, errorsOnly })
   const wrongStream = streams !== undefined && wanted !== active
   const expandable = activeKind === 'agent' || activeKind === 'judge'
 
@@ -128,7 +144,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
                 title={s.id}
               >
                 {(s.error || s.live) && <span className="dot" data-state={s.error ? 'failed' : 'running'} aria-hidden="true" />}
-                <span className="logs-name">{s.label}</span>
+                <span className="logs-name">{labelOf(s)}</span>
                 <span className="logs-size">{sizeLabel(s.size)}</span>
               </button>
             ))}
@@ -139,7 +155,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
       </aside>
       <section className="logs-main" aria-label="Log viewer">
         <div className="logs-bar">
-          <span className="logs-title">{activeStream?.label ?? 'Outer harness'}</span>
+          <span className="logs-title">{activeStream ? labelOf(activeStream) : 'Outer harness'}</span>
           {wrongStream && <span className="logs-wrong" title={wanted}>Stream not found, showing the outer harness</span>}
           {expandable && (
             <div className="logs-seg" role="group" aria-label="Transcript format">

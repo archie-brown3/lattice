@@ -273,3 +273,15 @@ select.btn.env-pick { max-width: 145px; }
 @media (prefers-reduced-motion: reduce) {
   .tab, .logs-item, .err-detail > summary, .err-detail > summary::before { transition: none; }
 }
+
+/* A run's toolbar is crowded: the breadcrumb keeps enough width to read the routine and the run id, and the harness,
+   model and reasoning pickers give theirs up first (their text clips before the name does). */
+.run-bar { gap: 10px; }
+.run-bar .crumb { flex: 0 1 auto; min-width: 168px; }
+.run-bar select.btn { flex: 0 3 auto; min-width: 56px; max-width: 120px; text-overflow: ellipsis; }
+.run-bar select.btn.model-pick, .run-bar select.btn.env-pick { max-width: 120px; }
+.run-bar .ceiling { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The failure's code, kept behind the disclosure now that the pill speaks plain English. */
+.err-code { margin: 6px 0 0; font-size: 11.5px; color: var(--t3); }
+.err-code code { color: var(--t2); }
