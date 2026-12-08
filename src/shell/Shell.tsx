@@ -4,6 +4,7 @@ import type {
 } from '../api-types.ts'
 import { Canvas } from '../canvas.tsx'
 import type { Place } from '../core/edit.ts'
+import type { FailureInfo } from '../core/failures.ts'
 import { find } from '../core/walk.ts'
 import { fresh, type Live } from '../demo.ts'
 import { fetchRoutine, markWaiting, runStatus, useRunLog } from '../live.ts'
@@ -14,8 +15,10 @@ import {
   api, duration, firstOpenable, forEnv, gitMismatchWarning, matchProjectOnTarget, routineFile, runBase, useRoute, type Route,
 } from './client.ts'
 import { useEditor, type Editor } from './editor.ts'
+import { ErrorBanner } from './ErrorBanner.tsx'
 import { loadFailure, shapeErrors } from './inspect.ts'
 import { Inspector } from './Inspector.tsx'
+import { LogsView } from './LogsView.tsx'
 import { Palette } from './Palette.tsx'
 import { PromptBar, type Done } from './PromptBar.tsx'
 import { Questions } from './Questions.tsx'
@@ -218,6 +221,8 @@ function AuthedShell() {
       run,
       routine: undefined,
       node: undefined,
+      tab: undefined,
+      stream: undefined,
     })
   }
 
@@ -237,6 +242,9 @@ function AuthedShell() {
       const summary = runs.data?.find((r) => r.id === route.run)
       const runRoutineFile = summary && routineFile(routines.data, summary.routine)
       return <RunView key={base} env={env} ssh={activeEnv.ssh} projectPath={picked.path} project={picked.id} run={route.run} summary={summary} file={runRoutineFile} harnesses={harnesses.data} targets={buildTargets(runRoutineFile)}
+        tab={route.tab ?? 'canvas'} stream={route.stream}
+        onTab={(next) => go({ tab: next === 'canvas' ? undefined : next })}
+        onStream={(stream) => go({ tab: 'logs', stream })}
         selected={route.node} onSelect={(id) => go({ node: id ?? undefined })} onChanged={runs.reload} onDesign={(f) => nav({ routine: f })} onStart={startOn} />
     }
     if (routines.data?.length === 0) return (
@@ -393,9 +401,28 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
   )
 }
 
-function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses, targets, selected, onSelect, onChanged, onDesign, onStart }: {
+/** The latest failure a run reported; older runs (before the failure taxonomy) are read from a failed exit instead. */
+function runFailure(live: Live, summary?: RunSummary): FailureInfo | undefined {
+  const reported = live.failures.at(-1) ?? summary?.failure
+  if (reported) return reported
+  const stopped = (reason: string) => /^stopped (?:from the app|by )|^escalation unanswered/.test(reason)
+  const failed = Object.entries(live.exits).find(([, e]) => e.state === 'failed' && !stopped(e.reason))
+  if (!failed) return undefined
+  const [at, exit] = failed
+  return {
+    code: 'runner-crash',
+    source: 'outer-harness',
+    at,
+    summary: `Step "${at}" did not finish`,
+    rawError: exit.reason,
+    hint: 'Open the logs to see what the step reported before it stopped.',
+  }
+}
+
+function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses, targets, tab, stream, onTab, onStream, selected, onSelect, onChanged, onDesign, onStart }: {
   env: string; ssh?: string; projectPath?: string; project: string; run: string
   summary?: RunSummary; file?: string; harnesses?: HarnessInfo[]; targets?: RunTargetOption[]
+  tab: 'canvas' | 'logs'; stream?: string; onTab: (tab: 'canvas' | 'logs') => void; onStream: (stream: string) => void
   selected?: string; onSelect: (id: string | null) => void
   onChanged: () => void; onDesign: (file: string) => void
   onStart: (file: string, o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
@@ -420,12 +447,14 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
   const stopped = summary?.status === 'stopped' // the server's word: a Stop from the app (either control), or a process that died without ending the log
   const status: { text: string; state: RunState } = stopped ? { text: 'Stopped', state: 'idle' } : runStatus(live, source, Math.max(0, ((summary?.ended ? Date.parse(summary.ended) : now) - (summary ? Date.parse(summary.started) : live.started)) / 1000))
   const name = summary?.routine ?? (found && 'routine' in found ? found.routine.name : run)
+  const latestFailure = runFailure(live, summary)
   // The routine as it is now, which is what Run again starts: not the run's snapshot.
   const current = usePoll(!running && file ? `${env}/${project}/${file}` : undefined, () => forEnv(env).routine(project, file!), SLOW_MS)
 
   return (
     <>
       <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
+        tab={tab} onTab={onTab} errorCount={live.failures.length || (latestFailure ? 1 : 0)}
         harnesses={harnesses}
         activeEnv={env}
         again={file ? { detail: current.data, targets, onOpen: () => onDesign(file), onStart: (o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject) } : undefined}
@@ -433,7 +462,9 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
           try { const r = await forEnv(env).stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
         }} />
       <Questions env={env} project={project} run={run} live={running} moved={JSON.stringify([rawLive.states, rawLive.finished, Object.keys(rawLive.verdicts), rawLive.usd])} onChange={onChanged} onOpen={(at, kind) => setOpen({ at, kind })} />
-      {!found ? <Note>Loading run…</Note>
+      {latestFailure && <ErrorBanner failure={latestFailure} runId={run} onOpenLog={onStream} />}
+      {tab === 'logs' ? <LogsView env={env} project={project} run={run} live={running} selectedStream={stream} onSelectStream={onStream} system={live.system} />
+        : !found ? <Note>Loading run…</Note>
         : 'error' in found ? <Note mono bad>{found.error}</Note>
         : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>
           <Panel routine={found.routine} id={selected} live={live} env={env} ssh={ssh} projectPath={projectPath} project={project} run={run} harnesses={harnesses} onClose={() => onSelect(null)} /></div>}

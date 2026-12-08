@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Harness, HarnessInfo, ModelOption, RoutineDetail, StartOptions } from '../api-types.ts'
 import type { Effort, RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { reconcileStart, startRules } from './client.ts'
+import { copyText } from './logs-view.ts'
 
 /** The reasoning levels shown before the server has said which ones a harness takes. */
 const FALLBACK_EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -40,6 +41,12 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(timer)
+  }, [copied])
 
   const activeTarget = targets?.find((t) => t.id === pickedEnv) ?? targets?.find((t) => t.id === activeEnv)
   const targetEnvId = activeTarget?.id ?? activeEnv
@@ -61,7 +68,12 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
 
   return (
     <>
-      {error && <span className="note" data-bad role="alert">{error}</span>}
+      {error && (
+        <>
+          <span className="note" data-bad role="alert" title={error}>{error}</span>
+          <button className="btn" onClick={async () => { if (await copyText(error)) setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</button>
+        </>
+      )}
       {!error && missingOnTarget && activeTarget && <span className="note" data-bad>Routine not on {activeTarget.name} yet</span>}
       {confirming ? (
         <>
@@ -144,9 +156,10 @@ export type Again = {
   onOpen: () => void
 }
 
-/** The toolbar over a run: where it is; Stop while it is live (unless the question strip has its own); after, Run again. */
-export function RunBar({ routine, runId, status, live, usd, took, again, harnesses, activeEnv, onStop }: {
+/** The run's toolbar: where it is; the Canvas | Logs switch; Stop while it is live (unless the question strip has its own); after, Run again. */
+export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, errorCount, again, harnesses, activeEnv, onStop }: {
   routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; usd: number; took?: string
+  tab: 'canvas' | 'logs'; onTab: (tab: 'canvas' | 'logs') => void; errorCount?: number
   again?: Again; harnesses?: HarnessInfo[]; activeEnv?: string; onStop?: () => Promise<string | undefined>
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -156,6 +169,12 @@ export function RunBar({ routine, runId, status, live, usd, took, again, harness
     <header className="bar">
       <span className="crumb">Runs <span>/</span> <b>{routine}</b> <span>/</span> <code>{runId}</code></span>
       <span className="status" data-state={status.state}><span className="dot" aria-hidden="true" />{status.text}</span>
+      <div className="tabs" role="tablist" aria-label="Run view">
+        <button className="tab" role="tab" aria-selected={tab === 'canvas' ? 'true' : 'false'} onClick={() => onTab('canvas')}>Canvas</button>
+        <button className="tab" role="tab" aria-selected={tab === 'logs' ? 'true' : 'false'} onClick={() => onTab('logs')}>
+          Logs{errorCount ? <span className="tab-badge" aria-label={`${errorCount} error${errorCount === 1 ? '' : 's'}`}>{errorCount}</span> : null}
+        </button>
+      </div>
       <span className="grow" />
       <span className="ceiling" title="Spent so far, judges included once the run ends">Spent {money(usd)}{took && ` · took ${took}`}</span>
       {note && <span className="note" role="status">{note}</span>}

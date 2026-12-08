@@ -209,3 +209,67 @@ select.btn.env-pick { max-width: 145px; }
 .case-add { height: 24px; padding: 0 6px; font-size: 11px; background: var(--s2); border: 1px solid var(--line-2); border-radius: 5px; color: var(--t1); cursor: pointer; }
 .insp-case-list { margin: 0; font-size: 11.5px; color: var(--t2); }
 .insp-actions { display: flex; justify-content: flex-end; padding-top: 4px; }
+
+/* Run-mode Canvas | Logs switch: one segmented control in the run's toolbar. */
+.tabs { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: var(--s0); border: 1px solid var(--line-2); }
+.tab { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 11px; border-radius: 6px; font-size: 12px; color: var(--t3); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.tab:hover { color: var(--t1); }
+.tab[aria-selected='true'] { background: var(--s3); color: var(--t1); }
+.tab:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
+.tab-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--bad); color: #1b1c1e; font: 600 10.5px/16px var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+
+/* A run's failure: high-contrast summary, one click to copy, one click to the stream it came from. */
+.err-banner { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; background: color-mix(in srgb, var(--bad) 8%, var(--s1)); border-bottom: 1px solid color-mix(in srgb, var(--bad) 42%, var(--line)); }
+.err-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.err-pill { flex: none; padding: 2px 8px; border-radius: 999px; font: 11px var(--mono); color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 42%, transparent); white-space: nowrap; }
+.err-summary { margin: 0; color: var(--t1); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.err-hint { margin: 0; font-size: 12px; color: var(--t2); overflow-wrap: anywhere; }
+.err-act { min-height: 26px; padding: 0 10px; font-size: 12px; }
+.err-detail > summary { list-style: none; width: fit-content; display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--t3); cursor: pointer; transition: color 120ms ease-out; }
+.err-detail > summary::-webkit-details-marker { display: none; }
+.err-detail > summary::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 150ms var(--ease); }
+.err-detail[open] > summary::before { transform: rotate(45deg); }
+.err-detail > summary:hover { color: var(--t1); }
+.err-detail h3 { margin: 8px 0 0; font-size: 11px; font-weight: 500; color: var(--t3); }
+.err-detail pre { margin: 6px 0 0; padding: 8px 10px; max-height: 180px; overflow: auto; background: var(--s0); border: 1px solid var(--line); border-radius: var(--r-input); font: 11.5px/1.5 var(--mono); color: var(--t2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The Logs tab: a stream list and a terminal that follows the tail. */
+.logs-layout { flex: 1; min-height: 0; display: flex; }
+.logs-streams { flex: none; width: 220px; min-height: 0; overflow-y: auto; padding: 10px 8px 16px; background: var(--s1); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
+.logs-group { display: flex; flex-direction: column; gap: 1px; }
+.logs-group h2 { margin: 0 8px 4px; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--t3); }
+.logs-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 0 8px; border-radius: 6px; color: var(--t2); font-size: 12px; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.logs-item:hover { background: var(--s2); color: var(--t1); }
+.logs-item[aria-current='true'] { background: var(--s3); color: var(--t1); }
+.logs-item:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
+.logs-item .dot { width: 6px; height: 6px; }
+.logs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logs-size { flex: none; font: 10.5px var(--mono); color: var(--t3); font-variant-numeric: tabular-nums; }
+
+.logs-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--s0); }
+.logs-bar { flex: none; min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--s1); }
+.logs-title { font: 12px var(--mono); color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.logs-wrong { font-size: 11px; color: var(--t3); white-space: nowrap; }
+.logs-seg { flex: none; display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 6px; background: var(--s0); border: 1px solid var(--line-2); }
+.logs-seg button { all: unset; box-sizing: border-box; height: 20px; padding: 0 8px; border-radius: 4px; font-size: 11px; color: var(--t3); cursor: pointer; }
+.logs-seg button:hover { color: var(--t1); }
+.logs-seg button[aria-pressed='true'] { background: var(--s3); color: var(--t1); }
+.logs-seg button:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
+.logs-system { flex: none; margin: 0; padding: 8px 16px; max-height: 84px; overflow-y: auto; list-style: none; display: flex; flex-direction: column; gap: 2px; background: var(--s1); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--t2); }
+.logs-system li[data-level='warn'] { color: var(--wait); }
+.logs-system li[data-level='error'] { color: var(--bad); }
+.logs-system code { font-size: 11px; opacity: 0.8; }
+.logs-term { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 14px 24px; font: 11.5px/1.55 var(--mono); }
+.logs-term:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
+.logs-line { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--t2); }
+.logs-line[data-kind='text'] { color: var(--t1); }
+.logs-line[data-kind='tool'] { color: var(--t3); }
+.logs-line[data-kind='result'] { color: var(--ok); }
+.logs-line[data-kind='error'] { color: var(--bad); }
+.logs-line[data-kind='system'] { color: var(--t3); font-style: italic; }
+.logs-empty { margin: 0; color: var(--t3); }
+.logs-jump { position: absolute; right: 16px; bottom: 16px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tab, .logs-item, .err-detail > summary, .err-detail > summary::before { transition: none; }
+}
