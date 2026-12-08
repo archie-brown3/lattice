@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -110,4 +110,94 @@ test('an attempt stops being live once its attempt event is logged, and stream i
   assert.equal(listLogStreams(folder.dir, true).find((s) => s.id === 'agent--work--1')?.live, true)
   writeFileSync(log, full)
   assert.equal(listLogStreams(folder.dir, true).find((s) => s.id === 'agent--work--1')?.live, false)
+})
+
+// ── follow-up: minors 1, 2, 3 ──
+
+test('a capped incremental read backs off to a whole UTF-8 character', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-utf8-'))
+  const file = path.join(dir, 'harness.log')
+  const text = `${'a'.repeat(11)}—${'b'.repeat(40)}\n`
+  writeFileSync(file, text)
+
+  const chunk = readLogChunk(dir, 'harness', { offset: 0, maxBytes: 12 })
+  assert.ok(chunk)
+  assert.equal(chunk.text, 'a'.repeat(11), 'the split dash is left for the next read')
+  assert.equal(chunk.nextOffset, 11)
+  assert.equal(chunk.truncated, false)
+
+  const rest = readLogChunk(dir, 'harness', { offset: chunk.nextOffset })
+  assert.equal(chunk.text + rest!.text, text, 'nothing is lost and nothing is doubled')
+  assert.ok(!rest!.text.includes('\uFFFD'))
+})
+
+test('a truncated initial window never starts or ends mid-character', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-utf8-window-'))
+  // The last 10 bytes start on the final byte of a dash and end on a whole dash: only the lead-skip matters.
+  writeFileSync(path.join(dir, 'harness.log'), `${'x'.repeat(5)}${'—'.repeat(10)}`)
+  const chunk = readLogChunk(dir, 'harness', { maxBytes: 10 })
+  assert.ok(chunk)
+  assert.equal(chunk.truncated, true)
+  assert.equal(chunk.text, '———', 'three whole dashes, no replacement character')
+  assert.equal(chunk.nextOffset, Buffer.byteLength(`${'x'.repeat(5)}${'—'.repeat(10)}`))
+})
+
+test('a stream whose writer is mid-character returns only the whole characters written so far', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-utf8-partial-'))
+  const file = path.join(dir, 'harness.log')
+  const whole = Buffer.from('ab—', 'utf8')
+  writeFileSync(file, whole.subarray(0, 3)) // 'ab' plus the first byte of the dash
+
+  const first = readLogChunk(dir, 'harness')
+  assert.equal(first?.text, 'ab')
+  assert.equal(first?.nextOffset, 2, 'the incomplete character is not consumed')
+
+  writeFileSync(file, whole)
+  assert.equal(readLogChunk(dir, 'harness', { offset: first!.nextOffset })?.text, '—')
+})
+
+test('reading one stream neither parses log.jsonl nor walks the rest of the run folder', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-one-stream-'))
+  writeFileSync(path.join(dir, 'harness.log'), 'ok\n')
+  // Parsing log.jsonl would throw EISDIR; walking the folder would throw on the dangling symlink.
+  mkdirSync(path.join(dir, 'log.jsonl'))
+  symlinkSync(path.join(dir, 'missing'), path.join(dir, 'dangling'))
+
+  assert.equal(readLogChunk(dir, 'harness')?.text, 'ok\n')
+  assert.deepEqual(listLogStreams(dir, false).map((s) => s.id), ['harness'])
+})
+
+test('symlinked streams are refused, so no log read escapes the run folder', () => {
+  const outside = mkdtempSync(path.join(tmpdir(), 'lattice-outside-'))
+  writeFileSync(path.join(outside, 'secret.txt'), 'TOP SECRET\n')
+  mkdirSync(path.join(outside, '1'), { recursive: true })
+  writeFileSync(path.join(outside, '1', 'transcript.jsonl'), '{"type":"assistant"}\n')
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-symlink-'))
+  writeFileSync(path.join(dir, 'harness.log'), 'ok\n')
+  mkdirSync(path.join(dir, 'work', '1'), { recursive: true })
+  writeFileSync(path.join(dir, 'work', '1', 'transcript.jsonl'), '{"type":"assistant"}\n')
+  mkdirSync(path.join(dir, 'commands'), { recursive: true })
+  symlinkSync(path.join(outside, 'secret.txt'), path.join(dir, 'commands', 'leak.log'))
+  symlinkSync(path.join(outside, 'secret.txt'), path.join(dir, 'work', '1', 'stderr.log'))
+  symlinkSync(outside, path.join(dir, 'evil')) // a step folder pointing outside
+  symlinkSync(path.join(outside, 'missing'), path.join(dir, 'dangling'))
+
+  const streams = listLogStreams(dir, true)
+  assert.deepEqual(streams.map((s) => s.id).sort(), ['agent--work--1', 'harness'])
+  for (const id of ['cmd--leak', 'stderr--work--1', 'agent--evil--1']) {
+    assert.equal(readLogChunk(dir, id), null, id)
+  }
+})
+
+test('a symlinked harness.log reads as the log.jsonl fallback, never the linked file', () => {
+  const outside = mkdtempSync(path.join(tmpdir(), 'lattice-outside-harness-'))
+  writeFileSync(path.join(outside, 'secret.txt'), 'TOP SECRET\n')
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-symlink-harness-'))
+  symlinkSync(path.join(outside, 'secret.txt'), path.join(dir, 'harness.log'))
+
+  const chunk = readLogChunk(dir, 'harness')
+  assert.ok(chunk)
+  assert.equal(chunk.text, '', 'no log.jsonl to synthesise from')
+  assert.ok(!JSON.stringify(listLogStreams(dir, true)).includes('TOP SECRET'))
 })

@@ -270,7 +270,10 @@ function summariseRun(project: string, id: string): RunSummary {
   const events = log.map((l) => l.event)
   const end = events.findLast((e): e is Extract<RunEvent, { type: 'end' }> => e.type === 'end')
   const open = questions(project, id).length
-  const lastFailure = events.findLast((e): e is Extract<RunEvent, { type: 'exit' }> => e.type === 'exit' && e.failure !== undefined)?.failure
+  // Only a run that ended failed shows a failure: a block may exit failed inside a run that still ends done.
+  const lastFailure = end?.state === 'failed'
+    ? events.findLast((e): e is Extract<RunEvent, { type: 'exit' }> => e.type === 'exit' && e.failure !== undefined)?.failure
+    : undefined
   // A Stop from the app (the toolbar, or answering stop to an escalation) ends the log `failed`; it reads as stopped, not as a failure.
   const stoppedByApp = end?.state === 'failed' && events.some((e) => (e.type === 'exit' && e.reason === 'stopped from the app') || (e.type === 'answer' && e.answer?.decision === 'stop'))
   const status: RunStatus = stoppedByApp ? 'stopped' : end ? end.state : isRunAlive(dir) ? (open > 0 ? 'waiting-on-you' : 'running') : 'stopped'

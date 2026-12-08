@@ -153,7 +153,7 @@ test('a routine with a missing role reports it', async () => {
   assert.equal(detail.errors, detail.issues.filter((i) => i.level === 'error').length)
 })
 
-test('a run summary carries the last failure from the log', () => {
+test('a run summary carries the last failure, but only on a run that ended failed', () => {
   const dir = folder('p')
   const failure = { code: 'harness-auth' as const, source: 'inner-harness' as const, summary: 'Authentication failed for claude', rawError: 'Not logged in', hint: 'Sign in.' }
   const failed = runIn(dir, [
@@ -161,9 +161,15 @@ test('a run summary carries the last failure from the log', () => {
     { type: 'exit', at: 'work', state: 'failed', reason: 'second', failure },
     { type: 'end', state: 'failed' },
   ])
+  // A block can exit failed inside a run that still ends done (a tolerated map item, a race, a branch).
+  const tolerated = runIn(dir, [
+    { type: 'exit', at: 'work', state: 'failed', reason: 'tolerated', failure },
+    { type: 'end', state: 'done' },
+  ])
   const plain = runIn(dir, [{ type: 'end', state: 'done' }])
   const byId = Object.fromEntries(listRuns(dir).map((r) => [r.id, r]))
   assert.deepEqual(byId[failed.id]!.failure, failure)
+  assert.equal(byId[tolerated.id]!.failure, undefined, 'a green run shows no failure banner')
   assert.equal(byId[plain.id]!.failure, undefined)
 })
 
