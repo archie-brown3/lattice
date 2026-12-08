@@ -502,3 +502,45 @@ test('hub API manages remote environments and proxies /api/env/:id/* with bearer
   assert.equal((await call('DELETE', '/api/environments/local', undefined, hubUrl)).status, 400)
   assert.equal((await call('DELETE', '/api/environments/vps', undefined, hubUrl)).status, 200)
 })
+
+test('log routes answer 401 without the token and work through /api/env/:id to a remote', async () => {
+  const remoteCfg = tmp('logs-vps-cfg')
+  const remoteDir = path.join(tmp('logs-vps-proj'), 'duet')
+  fs.mkdirSync(remoteDir)
+  const remoteProj = addProject(remoteDir, remoteCfg)
+  const run = createRun(path.join(remoteDir, '.lattice/runs'), routine)
+  fs.writeFileSync(path.join(run.dir, 'harness.log'), '[12:00:00] start work\n')
+  fs.mkdirSync(path.join(run.dir, 'commands'), { recursive: true })
+  fs.writeFileSync(path.join(run.dir, 'commands/1-tests.log'), 'FAIL a.test.ts\n')
+
+  // Both ends need a token: the remote for the proxy's bearer, the hub for its own callers.
+  const remoteUrl = await listen(createApi({ launcher: fake, configDir: remoteCfg, token: 'vps-secret' }))
+  const hubCfg = tmp('logs-hub-cfg')
+  const hubUrl = await listen(createApi({ launcher: fake, configDir: hubCfg, token: 'hub-secret' }))
+  const authed = (p: string, init: RequestInit = {}) =>
+    fetch(hubUrl + p, { ...init, headers: { authorization: 'Bearer hub-secret', ...(init.headers as Record<string, string> | undefined) } })
+
+  // A token-protected hub refuses to even register the remote without its own token.
+  assert.equal((await call('GET', '/api/environments', undefined, hubUrl)).status, 401)
+  const added = await authed('/api/environments', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'VPS', url: remoteUrl, token: 'vps-secret' }),
+  })
+  assert.equal(added.status, 200)
+
+  const logs = `/api/env/vps/projects/${remoteProj.id}/runs/${run.id}/logs`
+  // The log routes sit behind the same auth as every other route, proxied or not: no token, no tail.
+  assert.equal((await call('GET', logs, undefined, hubUrl)).status, 401)
+  assert.equal((await call('GET', `${logs}/harness?offset=0`, undefined, hubUrl)).status, 401)
+
+  // With the hub token the stream list and the tail come through, and the remote's bearer is what makes the hop work.
+  const list = await authed(logs)
+  assert.equal(list.status, 200)
+  assert.deepEqual(((await list.json()) as { id: string }[]).map((s) => s.id), ['harness', 'cmd--1-tests'])
+  const chunk = await authed(`${logs}/harness?offset=0`)
+  assert.equal(chunk.status, 200)
+  assert.equal(((await chunk.json()) as { text: string }).text, '[12:00:00] start work\n')
+  const cmd = await authed(`${logs}/cmd--1-tests?offset=0`)
+  assert.equal(((await cmd.json()) as { text: string }).text, 'FAIL a.test.ts\n')
+})

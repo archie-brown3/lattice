@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { projectOf, recordRunnerCrash } from './cli.ts'
@@ -916,4 +916,163 @@ test('--verbose formats a pi session without printing its raw JSONL noise', () =
   // The events the formatter keeps are still shown, formatted.
   assert.match(r.stdout, /^\[work #1\] session pi id=/m)
   assert.match(r.stdout, /^\[work #1\] done$/m)
+})
+
+// ── Live logs Task 6: end-to-end failure modes and verbose streaming ──
+
+/** A stand-in harness living beside the temp repo: executable by shebang, so spawn runs it by absolute path. */
+const scriptBin = (t: ReturnType<typeof repo>, name: string, body: string) => {
+  const file = path.join(t.dir, name)
+  writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, { mode: 0o755 })
+  return file
+}
+/** The events of a finished run, in order. */
+const eventsOf = (dir: string) => readLog(dir).map((l) => l.event)
+const exitOf = (dir: string) => eventsOf(dir).find((e) => e.type === 'exit')
+const attemptOf = (dir: string) => eventsOf(dir).find((e) => e.type === 'attempt')
+const manifestOf = (dir: string, step = 'work', n = 1) => JSON.parse(readFileSync(path.join(dir, step, String(n), 'manifest.json'), 'utf8'))
+
+test('a missing inner-harness binary fails as harness-not-found for agy and pi', () => {
+  for (const [harness, flag] of [['agy', '--agy-bin'], ['pi', '--pi-bin']] as const) {
+    const t = repo()
+    const r = t.cliRun(['run', fixture('one-step'), '--yes', '--harness', harness, flag, `/nonexistent/${harness}`])
+    assert.equal(r.code, 1, r.stderr)
+    assert.match(r.stderr, /^Failure: harness-not-found \(inner-harness\)$/m, harness)
+    assert.ok(r.stderr.includes(`Hint: Ensure "${harness}" is installed and on PATH, or pass ${flag}.`), r.stderr)
+
+    const dir = folderOf(r.stdout)
+    // The outer harness wrote its own log for the app to tail, and it names the failure code.
+    assert.ok(existsSync(path.join(dir, 'harness.log')))
+    assert.ok(harnessLines(dir).some((l) => /exit work state=failed \[harness-not-found\]/.test(l)), harnessLines(dir).join(' | '))
+
+    const exit = exitOf(dir)
+    assert.equal(exit?.type === 'exit' && exit.failure?.code, 'harness-not-found')
+    assert.equal(exit?.type === 'exit' && exit.failure?.source, 'inner-harness')
+    assert.match(exit?.type === 'exit' ? exit.failure?.rawError ?? '' : '', /ENOENT/)
+    // The attempt's manifest carries the same failure, so the step inspector can explain it cold.
+    const manifest = manifestOf(dir)
+    assert.equal(manifest.failure.code, 'harness-not-found')
+    assert.equal(manifest.ended, 'error')
+    assert.equal(manifest.harness, harness)
+  }
+})
+
+test('a 401 on the inner harness stderr is classified harness-auth and kept in stderr.log', () => {
+  const t = repo()
+  const bin = scriptBin(t, 'unauthorized.mjs', `process.stderr.write('error: 401 Unauthorized\\n'); process.exit(1)`)
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--claude-bin', bin])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /^Failure: harness-auth \(inner-harness\)$/m)
+  assert.ok(r.stderr.includes('Hint: Sign in to "claude"'), r.stderr)
+
+  const dir = folderOf(r.stdout)
+  // The harness's own words survive on disk, where the Logs tab reads them.
+  assert.equal(readFileSync(path.join(dir, 'work/1/stderr.log'), 'utf8').trim(), 'error: 401 Unauthorized')
+  const attempt = attemptOf(dir)
+  assert.equal(attempt?.type === 'attempt' && attempt.attempt.failure?.code, 'harness-auth', 'a failed attempt is still an attempt event')
+  assert.equal(attempt?.type === 'attempt' && attempt.attempt.stderrPath, 'work/1/stderr.log')
+  const exit = exitOf(dir)
+  assert.equal(exit?.type === 'exit' && exit.failure?.code, 'harness-auth')
+  assert.equal(exit?.type === 'exit' && exit.failure?.stderrTail, 'error: 401 Unauthorized')
+  assert.ok(harnessLines(dir).some((l) => /exit work state=failed \[harness-auth\]/.test(l)), harnessLines(dir).join(' | '))
+})
+
+test('an agent that exits 0 without result.json fails as result-missing with a budget hint', () => {
+  const t = repo()
+  const bin = scriptBin(t, 'no-result.mjs', [
+    `process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', session_id: 's1', total_cost_usd: 0.01, num_turns: 1, result: 'done' }) + '\\n')`,
+    'process.exit(0)',
+  ].join('\n'))
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--claude-bin', bin])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /^Failure: result-missing \(agent-contract\)$/m)
+  assert.ok(r.stderr.includes('Hint: Check budget.turns (>= 6)'), r.stderr)
+  assert.match(r.stderr, /^Error:\nthe agent wrote no result\.json$/m)
+
+  const dir = folderOf(r.stdout)
+  const exit = exitOf(dir)
+  assert.equal(exit?.type === 'exit' && exit.failure?.code, 'result-missing')
+  assert.equal(exit?.type === 'exit' && exit.failure?.source, 'agent-contract')
+  const manifest = manifestOf(dir)
+  assert.equal(manifest.failure.code, 'result-missing')
+  assert.equal(manifest.ended, 'success', 'the session itself succeeded; only the contract was broken')
+  assert.ok(!existsSync(path.join(dir, 'work/1/result.json')))
+})
+
+test('a failing tests command logs its output and hands the failing lines to the next iteration', () => {
+  const t = repo()
+  const argvFile = path.join(t.dir, 'agent-argv.json')
+  // The check passes on its second run, so the loop can end on iteration 2 and iteration 1's failure is readable.
+  const check = 'if [ -f ./tests-passed ]; then echo "all tests passed"; else : > ./tests-passed; echo "FAIL src/sum.test.ts"; echo "  expected 1 to be 2"; exit 1; fi'
+  const file = jsonRoutine(t, 'feedback.json', {
+    name: 'feedback', ...manual,
+    blocks: [{
+      kind: 'loop', id: 'fix', limits: { iterations: 3 },
+      until: { kind: 'tests', command: check, label: 'tests' },
+      body: [agentStep('work', { in: ['fix.feedback'], out: ['done'] })],
+    }],
+  })
+  const r = t.cliRun(['run', file, '--yes', '--json', ...withFake], { env: { FAKE_ARGV: argvFile } })
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(JSON.parse(r.stdout.trim()).state, 'done')
+
+  const dir = t.runDir(r.stdout)
+  const events = eventsOf(dir)
+  assert.deepEqual(events.flatMap((e) => (e.type === 'iteration' ? [e.n] : [])), [1, 2])
+  // Each run of the check has its own log, streamed live and pickable from the Logs tab.
+  const commandLogs = readdirSync(path.join(dir, 'commands')).sort()
+  assert.equal(commandLogs.length, 2, commandLogs.join(', '))
+  const failing = readFileSync(path.join(dir, 'commands', commandLogs[0]!), 'utf8')
+  assert.match(failing, /FAIL src\/sum\.test\.ts/)
+  assert.match(failing, /expected 1 to be 2/)
+  assert.match(readFileSync(path.join(dir, 'commands', commandLogs[1]!), 'utf8'), /all tests passed/)
+  assert.ok(events.some((e) => e.type === 'command-log' && e.stream === `cmd--${commandLogs[0]!.slice(0, -4)}`))
+
+  // The failed verdict names the real lines, and that verdict is what reaches the agent on iteration 2.
+  const verdicts = events.filter((e) => e.type === 'verdict' && e.at === 'fix')
+  assert.equal(verdicts.length, 2)
+  assert.equal(verdicts[0]?.type === 'verdict' && verdicts[0].verdict.pass, false)
+  assert.match(verdicts[0]?.type === 'verdict' ? verdicts[0].verdict.detail : '', /FAIL src\/sum\.test\.ts\n {2}expected 1 to be 2/)
+  assert.equal(verdicts[1]?.type === 'verdict' && verdicts[1].verdict.pass, true)
+  const prompt = JSON.parse(readFileSync(argvFile, 'utf8')).join('\n')
+  assert.match(prompt, /FAIL src\/sum\.test\.ts/)
+  assert.match(prompt, /expected 1 to be 2/)
+})
+
+test('--verbose streams live prefixed lines for every command and agent step', () => {
+  const t = repo()
+  const file = jsonRoutine(t, 'verbose.json', {
+    name: 'verbose', ...manual,
+    blocks: [
+      { kind: 'step', id: 'check', run: { kind: 'command', command: `printf 'lint clean\\n{"ok":true}\\n'` } },
+      agentStep('work', { out: ['done'] }),
+    ],
+  })
+  const r = t.cliRun(['run', file, '--yes', '--verbose', ...withFake])
+  assert.equal(r.code, 0, r.stderr)
+  const lines = r.stdout.split('\n')
+  assert.ok(lines.includes('[check] lint clean'), r.stdout)
+  // A command's JSON-shaped line is its own text, not a harness result to hide.
+  assert.ok(lines.includes('[check] {"ok":true}'), r.stdout)
+  assert.ok(lines.includes('[work #1] working'), r.stdout)
+  assert.ok(lines.indexOf('[check] lint clean') < lines.indexOf('[work #1] working'), 'lines arrive in the order the run made them')
+  assert.doesNotMatch(r.stdout, /\[check\] result \(/)
+})
+
+test('--verbose with pi keeps step prefixes and prints no raw JSONL', () => {
+  const t = repo()
+  const fakePiAgent = here('./fixtures/fake-pi-agent.mjs')
+  chmodSync(fakePiAgent, 0o755)
+  const file = jsonRoutine(t, 'verbose-pi.json', {
+    name: 'verbose-pi', ...manual,
+    blocks: [
+      { kind: 'step', id: 'check', run: { kind: 'command', command: `echo 'pi cmd output'` } },
+      agentStep('work', { out: ['done'] }),
+    ],
+  })
+  const r = t.cliRun(['run', file, '--yes', '--verbose', '--harness', 'pi', '--pi-bin', fakePiAgent])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stdout, /^\[check\] pi cmd output$/m)
+  assert.match(r.stdout, /^\[work #1\] session pi id=/m)
+  for (const line of r.stdout.split('\n')) assert.doesNotMatch(line, /^\{/, line)
 })
