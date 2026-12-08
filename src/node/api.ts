@@ -2,7 +2,7 @@
 // It never imports a launcher; start, stop and prompt go through the one passed in. Anything it reads lives under a
 // project's `.lattice/`, and every path segment of a request must be a safe name before any route sees it.
 import { execFile } from 'node:child_process'
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
@@ -27,8 +27,13 @@ type Route = [method: string, pattern: string[], handler: (c: Ctx) => unknown | 
 
 const MAX_BODY = 1_000_000
 const PROXY_TIMEOUT_MS = 180_000
+/** Larger upstream bodies are cut (a remote must not be able to grow this process past its own size). */
+const PROXY_MAX_BYTES = 32 * 1024 * 1024
+/** The only types the proxy relays: a remote cannot hand the local origin a document it would execute. */
+const PROXY_TYPES = /^(application\/json|text\/plain|text\/event-stream)\s*(;|$)/i
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
 const AUTH_COOKIE = 'lattice_token'
+const SESSION_MAX_AGE_S = 2_592_000
 
 function hostNameOf(header: string): string {
   const trimmed = header.trim().toLowerCase()
@@ -129,6 +134,8 @@ export type ApiOptions = {
   token?: string
   /** Optional explicit list of allowed Host header hostnames (e.g. Tailscale MagicDNS name) alongside localhost. */
   allowHosts?: string[]
+  /** The address the server binds to (`--host`), trusted alongside localhost when no `allowHosts` are given. */
+  bindHost?: string
   /** Injectable fetch for proxying to remote environments (tests use fakes). */
   fetch?: typeof fetch
 }
@@ -137,20 +144,27 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
   const { launcher, configDir, pickFolder = nativePickFolder, token } = o
   const fetcher = o.fetch ?? fetch
   const allowedHosts = new Set((o.allowHosts ?? []).map((h) => hostNameOf(h)).filter(Boolean))
+  const bindHost = o.bindHost ? hostNameOf(o.bindHost) : ''
   const getHarnesses = o.harnesses ?? (() => listHarnesses())
   const prompting = new Set<string>()
+  // Logins hand out a random session id, so the access token never leaves in a cookie a sibling service could read.
+  const sessions = new Set<string>()
 
   const isAuthenticated = (req: IncomingMessage): boolean => {
     if (!token) return true
-    return tokenMatches(bearerToken(req.headers.authorization), token) || tokenMatches(cookieValue(req.headers.cookie, AUTH_COOKIE), token)
+    if (tokenMatches(bearerToken(req.headers.authorization), token)) return true
+    const session = cookieValue(req.headers.cookie, AUTH_COOKIE)
+    return session !== undefined && sessions.has(session)
   }
 
   const hostAllowed = (req: IncomingMessage): boolean => {
     const host = req.headers.host ?? ''
     if (LOCAL_HOST.test(host)) return true
     if (!token) return false
-    if (allowedHosts.size === 0) return Boolean(host.trim())
-    return allowedHosts.has(hostNameOf(host))
+    const name = hostNameOf(host)
+    if (allowedHosts.has(name)) return true
+    // No explicit list: trust only the address this server was told to listen on (the VPS's tailnet IP).
+    return Boolean(bindHost) && name === bindHost
   }
 
   const needLauncher = (): Launcher => {
@@ -331,6 +345,11 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
   }
 
   async function proxyRemote(envId: string, rest: string[], req: IncomingMessage, res: ServerResponse) {
+    /** Ends the upstream response before refusing, so a refused body does not hold a socket open. */
+    const refuse = async (message: string, upstream?: Response): Promise<never> => {
+      await upstream?.body?.cancel().catch(() => {})
+      throw new HttpError(502, message)
+    }
     const env = getEnvironment(envId, configDir)
     if (!env) throw new HttpError(404, `no environment ${envId}`)
     const targetUrl = `${env.url}/api/${rest.map(encodeURIComponent).join('/')}${rawQuery(req)}`
@@ -340,21 +359,47 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
     if (env.token) headers.authorization = `Bearer ${env.token}`
     if (method === 'POST' || method === 'PUT' || method === 'DELETE') headers['content-type'] = 'application/json'
 
+    // A redirect would replay this request (body included) anywhere the remote names, this API's loopback included.
+    const hangUp = new AbortController()
+    const onClose = () => hangUp.abort()
+    res.once('close', onClose)
     let upstream: Response
     try {
       upstream = await fetcher(targetUrl, {
         method,
         headers,
+        redirect: 'manual',
         ...(rawBody && rawBody.length > 0 ? { body: new Uint8Array(rawBody) } : {}),
-        signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
+        signal: AbortSignal.any([AbortSignal.timeout(PROXY_TIMEOUT_MS), hangUp.signal]),
       })
+      if (upstream.status >= 300 && upstream.status < 400) await refuse('remote redirected; refusing', upstream)
+      const type = upstream.headers.get('content-type')
+      if (type && !PROXY_TYPES.test(type)) await refuse('remote returned an unsupported content type', upstream)
+      const declared = Number(upstream.headers.get('content-length') ?? NaN)
+      if (Number.isFinite(declared) && declared > PROXY_MAX_BYTES) await refuse(`remote returned more than ${PROXY_MAX_BYTES} bytes`, upstream)
+      res.statusCode = upstream.status
+      if (type) res.setHeader('content-type', type)
+      res.setHeader('content-security-policy', "sandbox; default-src 'none'")
+      if (!upstream.body) return res.end()
+      // Stream, so a long response or an event stream arrives as it happens instead of after it ends.
+      const reader = upstream.body.getReader()
+      let sent = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        sent += value.length
+        if (sent > PROXY_MAX_BYTES) { await reader.cancel().catch(() => {}); return res.destroy() }
+        if (!res.write(value)) await new Promise<void>((drain) => res.once('drain', drain))
+        if (res.destroyed) { await reader.cancel().catch(() => {}); return }
+      }
+      res.end()
     } catch (e) {
+      if (e instanceof HttpError) throw e
+      if (res.destroyed || res.writableEnded) return
       throw new HttpError(502, `Could not reach ${env.name}: ${(e as Error).message}`)
+    } finally {
+      res.off('close', onClose)
     }
-    res.statusCode = upstream.status
-    const ct = upstream.headers.get('content-type')
-    if (ct) res.setHeader('content-type', ct)
-    res.end(Buffer.from(await upstream.arrayBuffer()))
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -381,7 +426,9 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
       if (!token) { send(res, 200, { ok: true }); return }
       if (typeof supplied !== 'string' || !tokenMatches(supplied, token)) throw new HttpError(401, 'invalid access token')
       const secure = String(req.headers['x-forwarded-proto'] ?? '').toLowerCase() === 'https' ? '; Secure' : ''
-      res.setHeader('set-cookie', `${AUTH_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/${secure}`)
+      const session = randomBytes(32).toString('hex')
+      sessions.add(session)
+      res.setHeader('set-cookie', `${AUTH_COOKIE}=${session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure}`)
       send(res, 200, { ok: true })
       return
     }
@@ -422,6 +469,8 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
       if (next) return next()
       return send(res, 404, { error: 'not found' } satisfies ApiError)
     }
+    // Nothing this API serves should ever be sniffed into something a browser will execute.
+    res.setHeader('x-content-type-options', 'nosniff')
     handle(req, res).catch((e: unknown) => {
       const message = (e as Error).message
       // projects.ts speaks in messages: an unsafe name is the caller's mistake, a missing folder is a missing resource.

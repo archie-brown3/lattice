@@ -215,7 +215,7 @@ async function ui(o: { port: number; host: string; token?: string; allowHosts: s
   if (!existsSync(path.join(dist, 'index.html'))) { warn('graph: no built app found, run npm run build first'); return 1 }
   const { createApi } = await import('./api.ts')
   const { launcher } = await import('./launch.ts')
-  const api = createApi({ launcher, token: o.token, allowHosts: o.allowHosts })
+  const api = createApi({ launcher, token: o.token, allowHosts: o.allowHosts, bindHost: o.host })
   const server = createServer((req, res) => api(req, res, () => {
     // Anything that is not a file in dist/ is a client-side route: serve the app.
     let asked = dist

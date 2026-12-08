@@ -135,6 +135,26 @@ Run it with `npm run dev`, or `npm run build && npm run graph -- ui` (serves on 
 - **Prompt bar.** Describe a routine, or a change to the open one, in plain words. One Sonnet agent carries it out with the `graph` editing commands, at most 40 turns and $0.50 a prompt, with no conversation history.
 - **Legacy routes.** `?demo` plays the scripted demo, and `?run=<id>` opens the old single-run view of `/.lattice/runs/<id>/`. The bare URL opens the app.
 
+## Remote environments
+
+A remote is another machine's `graph ui`, reached through this one's `/api/env/<id>/`, so one window works on runs on your Mac and on a VPS. Entries live in `~/.config/lattice/environments.json` (mode 0600, because they hold bearer tokens).
+
+```bash
+# on the remote: serve the API on its tailnet address, behind a token
+graph ui --host 100.95.96.20 --token <secret> --allow-host <magicdns-name>
+
+# on this machine: register it, check it, remove it
+graph env add <name> <url> [--token <secret>] [--ssh <target>] [--json]
+graph env list [--json]
+graph env ping <id> [--json]
+graph env rm <id> [--json]
+```
+
+- **Prefer the environment over the argument.** `graph ui` and `graph env add` read `LATTICE_TOKEN` and `LATTICE_ALLOW_HOSTS` (comma-separated), so a token does not have to sit in shell history or `ps`.
+- **The Host gate.** With a token set and no `--allow-host`, only localhost names and the address the server was told to bind answer; anything else is 403. Pass `--allow-host` (or `LATTICE_ALLOW_HOSTS`) for the name a browser will actually use, such as the machine's MagicDNS name.
+- **What the proxy relays.** Only `application/json`, `text/plain` and `text/event-stream`, under `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`; a 3xx from a remote is refused rather than followed (a redirect could replay a write into the local API), and a body over 32 MB is cut.
+- Logging in hands the browser a random session id, not the access token, so a sibling service on the same tailnet host reading cookies learns nothing.
+
 ## Editing a routine
 
 ```bash
