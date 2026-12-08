@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -775,4 +776,50 @@ test('onStream hears inner-harness and command chunks, named after the log strea
     { stream: 'stderr--work--1', label: 'work #1 (stderr)', kind: 'stderr', chunk: 'careful\n' },
   ])
   assert.deepEqual(seen.at(-1), { stream: 'cmd--1-tests', label: 'tests', kind: 'command', chunk: 'hi\n' })
+})
+
+/** Polls until `check` holds, so a test never races a process starting or dying. */
+async function until(check: () => boolean, ms = 5000) {
+  const t0 = Date.now()
+  while (!check()) {
+    if (Date.now() - t0 > ms) throw new Error(`timed out after ${ms} ms`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); return true } catch { return false }
+}
+
+test('killing the run takes a running command and its grandchildren with it', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-exec-orphan-'))
+  const pidFile = path.join(dir, 'grandchild.pid')
+  const victim = new URL('./fixtures/command-victim.mjs', import.meta.url).pathname
+  const child = spawn('node', [victim, pidFile], { stdio: ['ignore', 'pipe', 'pipe'] })
+  try {
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '')
+    const grandchild = Number(readFileSync(pidFile, 'utf8'))
+    assert.ok(alive(grandchild), 'the command and its child are running before the kill')
+    child.kill('SIGINT') // Ctrl-C: a detached command would otherwise outlive the run
+    await until(() => !alive(grandchild), 5000)
+  } finally {
+    child.kill('SIGKILL')
+  }
+})
+
+test('a command log keeps a multi-byte character split across two writes', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-exec-utf8-'))
+  const routine: Routine = { name: 'u', trigger: { kind: 'manual' }, blocks: [] }
+  const folder = createRun(path.join(dir, '.lattice', 'runs'), routine)
+  const host: Host = { start: async () => { throw new Error('unused') }, resume: async () => { throw new Error('unused') } }
+  const exec = createExecutor({ repo: dir, run: folder, routine, host, judgeUsd: 0.25, ask: async () => false })
+  // One ✔ (e2 9c 94) written as two chunks: the decoder must carry the partial character over.
+  const r = await exec.command(
+    'node -e "process.stdout.write(Buffer.from([0xe2,0x9c])); setTimeout(() => process.stdout.write(Buffer.from([0x94])), 120)"',
+    undefined,
+    { at: 'glyph', label: 'glyph check' },
+  )
+  assert.equal(r.code, 0)
+  assert.equal(r.output, '✔', 'the tail the verdict sees is whole')
+  assert.equal(readFileSync(path.join(folder.dir, 'commands', '1-glyph-check.log'), 'utf8'), '✔', 'and so is the log on disk')
 })

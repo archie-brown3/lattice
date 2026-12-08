@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { AgentRun, Budget } from '../core/model.ts'
+import { captureStderr } from './host-io.ts'
 
 export type SessionSpec = {
   cwd: string; prompt: string; instructionsFile: string; settings: 'isolated' | 'inherit' | 'safe' // safe: --safe-mode, none of the personal setup (judges)
@@ -52,13 +53,6 @@ const ENDED: Record<string, SessionOutcome['ended']> = {
   success: 'success', error_max_turns: 'max_turns', error_max_budget_usd: 'max_budget',
 }
 
-/** A chatty harness must not flood the run log, so the reported tail is capped; the file keeps everything. */
-const MAX_STDERR = 32_768
-const capped = (cur: string, chunk: string, max = MAX_STDERR) => {
-  const next = cur + chunk
-  return next.length > max ? next.slice(-max) : next
-}
-
 function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   const args = ['-p', spec.prompt, '--output-format', 'stream-json', '--verbose', '--include-hook-events',
     '--append-system-prompt-file', spec.instructionsFile, ...which]
@@ -95,27 +89,11 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     let timedOut = false
     let cancelled = false
     let failed: string | undefined // a failure on our side: spawn or transcript
-    let stderr = ''
 
     const child = spawn(spec.bin ?? 'claude', args, { cwd: spec.cwd })
     const transcript = child.stdout.pipe(createWriteStream(spec.transcript))
     transcript.on('error', (e) => { failed = e.message; child.kill('SIGTERM') })
-    const stderrStream = spec.stderrFile ? createWriteStream(spec.stderrFile) : undefined
-    // A log that cannot be written must never end the session; its stderr still reaches the run log.
-    stderrStream?.on('error', () => {})
-    const closeStderr = async () => { if (!stderrStream) return; stderrStream.end(); await finished(stderrStream).catch(() => {}) }
-    const settle = (code: number | null) => {
-      out.exitCode = code
-      const tail = stderr.trim()
-      if (tail) out.stderr = tail
-    }
-    child.stdout.on('data', (d: Buffer) => spec.onOutput?.('stdout', String(d)))
-    child.stderr.on('data', (d: Buffer) => {
-      const s = String(d)
-      stderr = capped(stderr, s)
-      stderrStream?.write(s)
-      spec.onOutput?.('stderr', s)
-    })
+    const io = captureStderr(child, spec)
 
     createInterface({ input: child.stdout }).on('line', (text) => {
       let m: any
@@ -149,20 +127,20 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     child.on('error', async (e) => {
       clearTimeout(timer)
       spec.signal?.removeEventListener('abort', onAbort)
-      await closeStderr()
-      settle(null)
+      await io.close()
+      io.settle(out, null)
       done({ ...out, ended: 'error', error: e.message })
     })
     child.on('close', async (code) => {
       clearTimeout(timer)
       spec.signal?.removeEventListener('abort', onAbort)
       await finished(transcript).catch(() => {})
-      await closeStderr()
-      settle(code)
+      await io.close()
+      io.settle(out, code)
       if (failed) done({ ...out, ended: 'error', error: failed })
       else if (cancelled) done({ ...out, ended: 'cancelled', error: 'cancelled' })
       else if (timedOut) done({ ...out, ended: 'timeout', error: `hit its ${spec.budget?.minutes} minute budget` })
-      else if (!seenResult) done({ ...out, error: stderr.trim() || `claude exited with code ${code} and no result` })
+      else if (!seenResult) done({ ...out, error: out.stderr || `claude exited with code ${code} and no result` })
       else done(out)
     })
   })

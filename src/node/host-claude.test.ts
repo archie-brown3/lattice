@@ -241,6 +241,27 @@ test('claude keeps the whole stderr on disk but caps the reported tail at 32 KB'
   assert.equal(readFileSync(stderrFile, 'utf8').length, 100_000, 'the file keeps everything')
 })
 
+test('claude decodes a multi-byte character split across two stderr and stdout chunks', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-claude-utf8-'))
+  const bin = join(dir, 'split-claude.mjs')
+  writeFileSync(bin, '#!/usr/bin/env node\nimport { writeSync } from "node:fs"\n' +
+    'writeSync(2, Buffer.from([0xe2, 0x9c]))\nwriteSync(1, Buffer.from([0xe2, 0x9c]))\n' +
+    'setTimeout(() => { writeSync(2, Buffer.from([0x94])); writeSync(1, Buffer.from([0x94])); process.exit(3) }, 120)\n')
+  chmodSync(bin, 0o755)
+  const stderrFile = join(dir, 'stderr.log')
+  const stdout: string[] = []
+  const out = await start({
+    cwd: dir, prompt: 'hi', instructionsFile: join(dir, 'i.md'), settings: 'safe',
+    transcript: join(dir, 'transcript.jsonl'), stderrFile, bin,
+    onOutput: (s, c) => { if (s === 'stdout') stdout.push(c) },
+  })
+  assert.equal(out.ended, 'error')
+  assert.equal(out.exitCode, 3)
+  assert.equal(out.stderr, '✔', 'the reported tail is whole, not two replacement characters')
+  assert.equal(readFileSync(stderrFile, 'utf8'), '✔', 'and so is the stderr on disk')
+  assert.equal(stdout.join(''), '✔', 'the live view sees it whole too')
+})
+
 test('claude omits --effort for off and clamps minimal to low', async () => {
   const off = setup('success', { effort: 'off' })
   await start(off.spec)

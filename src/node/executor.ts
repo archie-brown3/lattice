@@ -66,6 +66,47 @@ const DEFAULT_JUDGE_RULES =
 /** A command's output as the run keeps it: the whole thing is on disk under `commands/`. */
 const COMMAND_TAIL = 128 * 1024
 
+/**
+ * Process groups of the commands still running. They are detached so an abort can stop a whole tree, which also
+ * means nothing else would stop them: Ctrl-C, a SIGTERM or a crash of the run must take them with it.
+ */
+const liveCommands = new Set<number>()
+let watched = false
+
+const signalGroup = (pid: number) => {
+  if (process.platform !== 'win32') {
+    try { process.kill(-pid, 'SIGTERM'); return } catch { /* no group of its own: kill the process itself */ }
+  }
+  try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ }
+}
+
+const stopLiveCommands = () => {
+  for (const pid of liveCommands) signalGroup(pid)
+  liveCommands.clear()
+}
+
+/**
+ * A signal with no other handler would kill the run and leave its commands behind, so stop them first and then
+ * re-raise the signal with its default disposition. When something else does handle it (the app's Stop installs
+ * its own SIGTERM handler), the run is winding down already: leave the decision to that handler.
+ */
+const onSignal = (sig: 'SIGINT' | 'SIGTERM') => {
+  stopLiveCommands()
+  if (process.listenerCount(sig) > 1) return
+  process.removeListener(sig, handlers[sig])
+  process.kill(process.pid, sig)
+}
+const handlers = { SIGINT: () => onSignal('SIGINT'), SIGTERM: () => onSignal('SIGTERM') }
+
+/** Watches the process the first time a command runs: a run must never leave work behind it. */
+function watchCommands() {
+  if (watched) return
+  watched = true
+  process.on('exit', stopLiveCommands)
+  process.on('SIGINT', handlers.SIGINT)
+  process.on('SIGTERM', handlers.SIGTERM)
+}
+
 type Cut = { source: string; kept: number; of: number }
 
 /** Every unique role name referenced by agent steps and judge conditions in a routine. */
@@ -151,12 +192,16 @@ export function createExecutor(d: ExecutorDeps): Executor {
       let settled = false
       // detached on posix: the shell leads its own process group, so stopping it stops everything it started.
       const child = spawn('sh', ['-c', `(${cmd}) 2>&1`], { cwd: d.repo, detached: process.platform !== 'win32' })
+      const pid = child.pid
+      if (pid !== undefined) {
+        watchCommands()
+        liveCommands.add(pid)
+      }
+      // Decode once, here: a pipe read can split a multi-byte character, and the log must not keep the pieces.
+      child.stdout.setEncoding('utf8')
       const stop = () => {
-        if (child.pid === undefined) return
-        if (process.platform !== 'win32') {
-          try { process.kill(-child.pid, 'SIGTERM'); return } catch { /* no group of its own: kill the shell */ }
-        }
-        child.kill('SIGTERM')
+        if (pid === undefined) return
+        signalGroup(pid)
       }
       const onAbort = () => stop()
       if (signal?.aborted) stop()
@@ -165,13 +210,13 @@ export function createExecutor(d: ExecutorDeps): Executor {
         if (settled) return
         settled = true
         signal?.removeEventListener('abort', onAbort)
+        if (pid !== undefined) liveCommands.delete(pid)
         sink.end()
         await finished(sink).catch(() => {})
         emit?.({ type: 'command-log', id, label, stream, exitCode: code })
         done({ code, output, logStream: stream })
       }
-      child.stdout.on('data', (chunk: Buffer) => {
-        const text = String(chunk)
+      child.stdout.on('data', (text: string) => {
         const next = output + text
         output = next.length > COMMAND_TAIL ? next.slice(-COMMAND_TAIL) : next
         d.onStream?.({ stream, label, kind: 'command', chunk: text })
