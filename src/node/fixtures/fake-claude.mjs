@@ -46,6 +46,28 @@ line({ type: 'assistant', session_id: session,
 
 if (scenario === 'success') {
   result('success', flag('--json-schema') ? { structured_output: { score: 0.9, reason: 'ok' } } : { result: 'done' })
+} else if (scenario === 'rich') {
+  line({
+    type: 'assistant',
+    session_id: session,
+    message: {
+      id: 'msg_2',
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: 'Checking src/slugify.js before editing.' },
+        { type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'src/slugify.js' } },
+      ],
+    },
+  })
+  line({
+    type: 'user',
+    session_id: session,
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'export function slugify(s) { return s }' }],
+    },
+  })
+  result('success', { result: 'done' })
 } else if (scenario === 'hooks') {
   line({ type: 'system', subtype: 'hook_started', session_id: session, hook_name: 'SessionStart:x', hook_event: 'SessionStart' })
   line({ type: 'system', subtype: 'hook_response', session_id: session, hook_name: 'SessionStart:x', hook_event: 'SessionStart', stdout: 'hi', stderr: '', exit_code: 0, outcome: 'success' })

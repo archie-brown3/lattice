@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatRunEventLine, formatTranscriptLine } from './log-format.ts'
+import { formatRunEventLine, formatTranscriptEntries, formatTranscriptLine } from './log-format.ts'
 import type { RunEvent } from './run.ts'
 
 test('formatTranscriptLine formats claude, agy, pi, and raw lines', () => {
@@ -104,6 +104,126 @@ test('formatTranscriptLine skips blanks, tolerates arrays and truncated JSON, an
   const long = formatTranscriptLine(JSON.stringify({ type: 'tool_execution_start', toolName: 'bash', args: { command: 'x'.repeat(400) } }))
   assert.ok((long?.text.length ?? 0) < 200, `shortened: ${long?.text.length}`)
   assert.match(long?.text ?? '', /…$/)
+})
+
+test('formatTranscriptEntries emits full untruncated thinking, text, tool calls, and tool results for claude, pi, and agy', () => {
+  const big = 'payload-'.repeat(60) // 480 chars, well past old 140/160/240 limits
+
+  // Claude assistant with thinking + text + tool_use
+  const claudeAssistant = formatTranscriptEntries(JSON.stringify({
+    type: 'assistant',
+    message: {
+      content: [
+        { type: 'thinking', thinking: `Plan:\n${big}` },
+        { type: 'text', text: `Running check: ${big}` },
+        { type: 'tool_use', name: 'Read', input: { file_path: 'src/slugify.js', note: big } },
+      ],
+    },
+  }))
+  assert.equal(claudeAssistant.length, 3)
+  assert.equal(claudeAssistant[0]!.kind, 'thinking')
+  assert.ok(claudeAssistant[0]!.text.includes(big), 'thinking is not truncated')
+  assert.equal(claudeAssistant[1]!.kind, 'text')
+  assert.ok(claudeAssistant[1]!.text.includes(big), 'text is not truncated')
+  assert.equal(claudeAssistant[2]!.kind, 'tool')
+  assert.ok(claudeAssistant[2]!.text.includes(big), 'tool input is not truncated')
+
+  // Claude user message carrying tool_result blocks (string, content array, and error)
+  const claudeResults = formatTranscriptEntries(JSON.stringify({
+    type: 'user',
+    message: {
+      content: [
+        { type: 'tool_result', tool_use_id: 't1', content: `output:\n${big}` },
+        { type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: `err:\n${big}` }], is_error: true },
+      ],
+    },
+  }))
+  assert.equal(claudeResults.length, 2)
+  assert.equal(claudeResults[0]!.kind, 'result')
+  assert.ok(claudeResults[0]!.text.includes(big), 'tool_result string is not truncated')
+  assert.equal(claudeResults[1]!.kind, 'error')
+  assert.ok(claudeResults[1]!.text.includes(big), 'tool_result error content array is not truncated')
+  // Plain Claude user prompt without tool_result is skipped
+  assert.deepEqual(formatTranscriptEntries(JSON.stringify({ type: 'user', message: { content: 'Fix tests' } })), [])
+
+  // pi assistant message_end emits thinking and text, skips toolCall (emitted by tool_execution_start)
+  const piAssistant = formatTranscriptEntries(JSON.stringify({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: `Pi thought:\n${big}` },
+        { type: 'text', text: `Pi says: ${big}` },
+        { type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'ls' } },
+      ],
+    },
+  }))
+  assert.equal(piAssistant.length, 2)
+  assert.equal(piAssistant[0]!.kind, 'thinking')
+  assert.ok(piAssistant[0]!.text.includes(big))
+  assert.equal(piAssistant[1]!.kind, 'text')
+  assert.ok(piAssistant[1]!.text.includes(big))
+
+  // pi tool_execution_start and tool_execution_end are untruncated; pi content[].text is unwrapped cleanly
+  const piToolStart = formatTranscriptEntries(JSON.stringify({
+    type: 'tool_execution_start', toolCallId: 'c1', toolName: 'bash', args: { command: big },
+  }))
+  assert.equal(piToolStart.length, 1)
+  assert.equal(piToolStart[0]!.kind, 'tool')
+  assert.ok(piToolStart[0]!.text.includes(big))
+
+  const piToolEnd = formatTranscriptEntries(JSON.stringify({
+    type: 'tool_execution_end',
+    toolCallId: 'c1',
+    toolName: 'bash',
+    result: { content: [{ type: 'text', text: `line1\n${big}` }], structuredContent: { output: `line1\n${big}` } },
+    isError: false,
+  }))
+  assert.equal(piToolEnd.length, 1)
+  assert.equal(piToolEnd[0]!.kind, 'result')
+  assert.ok(piToolEnd[0]!.text.includes(`line1\n${big}`), 'pi tool result unwraps content text with real newlines and no truncation')
+  assert.ok(!piToolEnd[0]!.text.includes('structuredContent'), 'does not duplicate structuredContent JSON')
+
+  // pi message_end for system/user/toolResult is skipped to avoid noise and duplication
+  assert.deepEqual(formatTranscriptEntries(JSON.stringify({ type: 'message_end', message: { role: 'toolResult', content: [{ type: 'text', text: 'dup' }] } })), [])
+  assert.deepEqual(formatTranscriptEntries(JSON.stringify({ type: 'message_end', message: { role: 'system', content: 'huge' } })), [])
+
+  // agy thinking, tool_use, and tool_result are untruncated
+  const agyThink = formatTranscriptEntries(JSON.stringify({ event: 'thinking', text: `Agy thought: ${big}` }))
+  assert.equal(agyThink.length, 1)
+  assert.equal(agyThink[0]!.kind, 'thinking')
+  assert.ok(agyThink[0]!.text.includes(big))
+
+  const agyToolUse = formatTranscriptEntries(JSON.stringify({ event: 'tool_use', tool: 'run_command', input: { command: big } }))
+  assert.equal(agyToolUse.length, 1)
+  assert.ok(agyToolUse[0]!.text.includes(big))
+
+  const agyToolRes = formatTranscriptEntries(JSON.stringify({ event: 'tool_result', tool: 'run_command', output: `out:\n${big}`, is_error: false }))
+  assert.equal(agyToolRes.length, 1)
+  assert.equal(agyToolRes[0]!.kind, 'result')
+  assert.ok(agyToolRes[0]!.text.includes(big))
+})
+
+test('formatTranscriptLine stays one compact line per event and adds thinking lines', () => {
+  const big = 'thought '.repeat(50)
+  const piThink = formatTranscriptLine(JSON.stringify({
+    type: 'message_end',
+    message: { role: 'assistant', content: [{ type: 'thinking', thinking: `Line 1\n${big}` }] },
+  }))
+  assert.equal(piThink?.kind, 'thinking')
+  assert.ok(!piThink?.text.includes('\n'), 'stays single line for terminal')
+  assert.match(piThink?.text ?? '', /^thinking: Line 1/)
+  assert.match(piThink?.text ?? '', /…$/)
+
+  const claudeThinkAndText = formatTranscriptLine(JSON.stringify({
+    type: 'assistant',
+    message: { content: [{ type: 'thinking', thinking: 'Check slugify' }, { type: 'text', text: 'Fixing it now.' }] },
+  }))
+  assert.equal(claudeThinkAndText?.kind, 'text')
+  assert.equal(claudeThinkAndText?.text, 'thinking: Check slugify | Fixing it now.')
+
+  const agyThink = formatTranscriptLine(JSON.stringify({ event: 'thinking', text: 'Inspecting files' }))
+  assert.deepEqual(agyThink, { kind: 'thinking', text: 'thinking: Inspecting files' })
 })
 
 test('formatRunEventLine formats system, attempt-start, verdict, and failed exit events', () => {

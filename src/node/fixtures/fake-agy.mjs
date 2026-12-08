@@ -55,6 +55,12 @@ if (scenario === 'success') {
       ...(flag('--json-schema') ? { structured_output: { score: 0.9, reason: 'ok', citations: [] } } : {}),
     },
   })
+} else if (scenario === 'rich') {
+  line({ event: 'thinking', conversation_id: conv, text: 'Planning file read in agy.' })
+  line({ event: 'tool_use', conversation_id: conv, tool: 'view_file', input: { path: 'src/slugify.js' } })
+  line({ event: 'tool_result', conversation_id: conv, tool: 'view_file', output: 'export function slugify(s) { return s }', is_error: false })
+  line({ event: 'message', conversation_id: conv, text: 'Updated slugify.' })
+  line({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: 'done', num_turns: 2 } })
 } else if (scenario === 'error') {
   line({
     event: 'result',

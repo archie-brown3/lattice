@@ -884,6 +884,22 @@ test('--verbose (and -v) stream formatted inner-harness transcript lines', () =>
   assert.equal(json.code, 0, json.stderr)
   assert.equal(json.stdout.trim().split('\n').length, 1)
   assert.equal(JSON.parse(json.stdout).state, 'done')
+
+  // Rich transcripts stream thinking and tool result lines under --verbose across claude, agy, and pi.
+  const claudeRich = t.cliRun(['run', fixture('one-step'), '--yes', '--verbose', ...withFake], { env: { FAKE_SCENARIO: 'rich' } })
+  assert.equal(claudeRich.code, 0, claudeRich.stderr)
+  assert.match(claudeRich.stdout, /^\[work #1\] thinking: Checking src\/slugify\.js/m)
+  assert.match(claudeRich.stdout, /^\[work #1\] tool result: export function slugify/m)
+
+  const piRich = t.cliRun(['run', fixture('one-step'), '--yes', '--verbose', '--harness', 'pi', '--pi-bin', here('./fixtures/fake-pi-agent.mjs')], { env: { FAKE_SCENARIO: 'rich' } })
+  assert.equal(piRich.code, 0, piRich.stderr)
+  assert.match(piRich.stdout, /^\[work #1\] thinking: Inspecting failing tests in pi\./m)
+  assert.match(piRich.stdout, /^\[work #1\] tool bash done: ok 4\/4 tests passed$/m)
+
+  const agyRich = t.cliRun(['run', fixture('one-step'), '--yes', '--verbose', '--harness', 'agy', '--agy-bin', here('./fixtures/fake-agy-agent.mjs')], { env: { FAKE_SCENARIO: 'rich' } })
+  assert.equal(agyRich.code, 0, agyRich.stderr)
+  assert.match(agyRich.stdout, /^\[work #1\] thinking: Planning file read in agy\.$/m)
+  assert.match(agyRich.stdout, /^\[work #1\] tool view_file done: export function slugify/m)
 })
 
 test('a classified failure prints the copyable report and logs it', () => {

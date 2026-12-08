@@ -265,12 +265,17 @@ select.btn.env-pick { max-width: 145px; }
 .logs-system code { font-size: 11px; opacity: 0.8; }
 .logs-term { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 14px 24px; font: 11.5px/1.55 var(--mono); }
 .logs-term:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
-.logs-line { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--t2); }
+.logs-line { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--t2); padding: 1px 0; }
+.logs-line[data-kind='thinking'] { color: var(--t3); font-style: italic; border-left: 2px solid var(--line-2); padding-left: 8px; margin: 2px 0; }
 .logs-line[data-kind='text'] { color: var(--t1); }
 .logs-line[data-kind='tool'] { color: var(--t3); }
 .logs-line[data-kind='result'] { color: var(--ok); }
 .logs-line[data-kind='error'] { color: var(--bad); }
 .logs-line[data-kind='system'] { color: var(--t3); font-style: italic; }
+.logs-long:not([data-expanded]) .logs-line-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; cursor: pointer; }
+.logs-toggle { all: unset; display: inline-block; margin-top: 2px; font: 11px var(--sans); font-style: normal; color: var(--t3); cursor: pointer; }
+.logs-toggle:hover { color: var(--t1); text-decoration: underline; }
+.logs-toggle:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; border-radius: 3px; }
 .logs-empty { margin: 0; color: var(--t3); }
 .logs-jump { position: absolute; right: 16px; bottom: 16px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
 

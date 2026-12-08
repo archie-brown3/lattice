@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { groupStreams, mergeChunk, renderLogLines } from './logs-view.ts'
+import { groupStreams, isLongLine, mergeChunk, renderLogLines, toggleExpanded } from './logs-view.ts'
 
 test('groupStreams organizes streams into Harness, Agents, Commands, and Judges', () => {
   const groups = groupStreams([
@@ -76,4 +76,45 @@ test('mergeChunk appends an incremental poll and never duplicates a fresh read',
   // A resumed poller (offset kept across the flip) fetches only what is new, so nothing is shown twice.
   const resumed = mergeChunk(restarted, 'harness', { from: 14, text: 'four\n' })
   assert.equal(resumed.text, 'one\ntwo\nthree\nfour\n')
+})
+
+test('renderLogLines expands multi-block transcript events without truncation', () => {
+  const longText = 'detail-'.repeat(80)
+  const raw = [
+    JSON.stringify({
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'thinking', thinking: `Reasoning: ${longText}` },
+          { type: 'text', text: 'Calling Read' },
+          { type: 'tool_use', name: 'Read', input: { path: 'a.ts', extra: longText } },
+        ],
+      },
+    }),
+    JSON.stringify({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: '1', content: `file-body:\n${longText}` }] },
+    }),
+  ].join('\n')
+
+  const lines = renderLogLines(raw, { kind: 'agent', formatted: true, errorsOnly: false })
+  assert.equal(lines.length, 4)
+  assert.deepEqual(lines.map((l) => l.kind), ['thinking', 'text', 'tool', 'result'])
+  assert.ok(lines[0]!.text.includes(longText))
+  assert.ok(lines[2]!.text.includes(longText))
+  assert.ok(lines[3]!.text.includes(longText))
+})
+
+test('isLongLine and toggleExpanded drive clamp/expand across every stream', () => {
+  assert.equal(isLongLine('short single line'), false)
+  assert.equal(isLongLine('a\nb\nc\nd'), false)
+  assert.equal(isLongLine('a\nb\nc\nd\ne'), true, 'more than 4 lines is clamped')
+  assert.equal(isLongLine('x'.repeat(321)), true, 'over 320 chars is clamped')
+
+  const empty = new Set<number>()
+  const opened = toggleExpanded(empty, 3)
+  assert.equal(empty.has(3), false, 'does not mutate input set')
+  assert.equal(opened.has(3), true)
+  const closed = toggleExpanded(opened, 3)
+  assert.equal(closed.has(3), false)
 })

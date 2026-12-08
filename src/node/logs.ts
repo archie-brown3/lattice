@@ -9,7 +9,7 @@ import { readLog } from './run-folder.ts'
 
 const SAFE = /^[A-Za-z0-9][\w.-]*$/
 const DIGITS = /^[1-9]\d*$/
-const DEFAULT_MAX_BYTES = 256 * 1024
+const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 const RESERVED_DIRS = new Set(['roles', 'judges', 'commands'])
 
 /** What a stream id resolves to: the file behind it, and its size (`null`: not a readable regular file). */

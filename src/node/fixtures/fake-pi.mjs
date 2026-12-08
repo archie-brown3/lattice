@@ -56,6 +56,22 @@ if (scenario === 'success') {
   line({ type: 'turn_end', message: msg, toolResults: [] })
   line({ type: 'agent_end', messages: [msg], willRetry: false })
   line({ type: 'agent_settled', aborted: false })
+} else if (scenario === 'rich') {
+  const msg = {
+    ...assistant('', 0.015),
+    content: [
+      { type: 'thinking', thinking: 'Inspecting failing tests in pi.' },
+      { type: 'text', text: 'Running node --test now.' },
+      { type: 'toolCall', id: 'tc_1', name: 'bash', arguments: { command: 'node --test' } },
+    ],
+  }
+  line({ type: 'turn_start' })
+  line({ type: 'message_end', message: msg })
+  line({ type: 'tool_execution_start', toolCallId: 'tc_1', toolName: 'bash', args: { command: 'node --test' } })
+  line({ type: 'tool_execution_end', toolCallId: 'tc_1', toolName: 'bash', result: { content: [{ type: 'text', text: 'ok 4/4 tests passed' }] }, isError: false })
+  line({ type: 'turn_end', message: msg, toolResults: [] })
+  line({ type: 'agent_end', messages: [msg], willRetry: false })
+  line({ type: 'agent_settled', aborted: false })
 } else if (scenario === 'fenced-json') {
   const msg = assistant('```json\n{"score":0.92,"reason":"solid","citations":[]}\n```', 0.008)
   line({ type: 'turn_start' })
