@@ -274,14 +274,34 @@ select.btn.env-pick { max-width: 145px; }
   .tab, .logs-item, .err-detail > summary, .err-detail > summary::before { transition: none; }
 }
 
-/* A run's toolbar is crowded: the breadcrumb keeps enough width to read the routine and the run id, and the harness,
-   model and reasoning pickers give theirs up first (their text clips before the name does). */
+/* A run's toolbar: the breadcrumb keeps enough width to read the routine and the run id, and the spend line can clip
+   rather than push the controls out. The start pickers live in the Run again disclosure below, not in the bar. */
 .run-bar { gap: 10px; }
 .run-bar .crumb { flex: 0 1 auto; min-width: 168px; }
-.run-bar select.btn { flex: 0 3 auto; min-width: 56px; max-width: 120px; text-overflow: ellipsis; }
-.run-bar select.btn.model-pick, .run-bar select.btn.env-pick { max-width: 120px; }
 .run-bar .ceiling { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Run again's options: a native disclosure under the button, so the bar shows one control instead of four pickers. */
+.run-opts { position: relative; flex: none; }
+.run-opts > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+.run-opts > summary::-webkit-details-marker { display: none; }
+.run-opts > summary:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
+.run-opts-caret { font-size: 10px; color: var(--t3); transition: transform 140ms var(--ease); }
+.run-opts[open] .run-opts-caret { transform: rotate(180deg); }
+.run-opts-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; width: 252px; display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  background: var(--s1); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 14px 34px rgb(0 0 0 / 0.45); }
+.run-opts-title { margin: 0; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--t3); }
+.run-opts-panel .note[data-bad] { white-space: normal; max-width: none; }
+.run-opts-field { display: flex; flex-direction: column; gap: 3px; }
+.run-opts-field > span { font-size: 11px; color: var(--t3); }
+.run-opts-field select.btn { width: 100%; max-width: none; min-width: 0; }
+.run-opts-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.run-opts-actions .btn.accent { flex: 1; }
+.run-opts-actions .note { flex-basis: 100%; font-size: 11.5px; color: var(--t2); }
 
 /* The failure's code, kept behind the disclosure now that the pill speaks plain English. */
 .err-code { margin: 6px 0 0; font-size: 11.5px; color: var(--t3); }
 .err-code code { color: var(--t2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .run-opts-caret { transition: none; }
+}

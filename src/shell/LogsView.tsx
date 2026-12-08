@@ -110,7 +110,10 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
     return () => clearTimeout(timer)
   }, [copied])
 
-  const lines = renderLogLines(text, { kind: activeKind, formatted, errorsOnly })
+  // The compiler cannot prove renderLogLines leaves its inputs alone and warns that the memo cannot be preserved; the
+  // memo is sound (every input is a primitive), so keep it and silence that one diagnostic.
+  // eslint-disable-next-line react/preserve-manual-memoization
+  const lines = useMemo(() => renderLogLines(text, { kind: activeKind, formatted, errorsOnly }), [text, activeKind, formatted, errorsOnly])
   const wrongStream = streams !== undefined && wanted !== active
   const expandable = activeKind === 'agent' || activeKind === 'judge'
 

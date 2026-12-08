@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Harness, HarnessInfo, ModelOption, RoutineDetail, StartOptions } from '../api-types.ts'
 import type { Effort, RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
@@ -30,11 +30,16 @@ export type RunTargetOption = {
   harnesses?: HarnessInfo[]
 }
 
-/** The environment, harness, model and reasoning pickers, the start button, and its confirmation. Shared by Start run and Run again. */
-function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart }: {
+/**
+ * The environment, harness, model and reasoning pickers, the start button, and its confirmation. Shared by Design's
+ * Start run (inline) and a run's Run again (behind a small disclosure, so a crowded run bar stays readable).
+ */
+function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart, inPopover }: {
   label: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]
   activeEnv?: string; targets?: RunTargetOption[]
   onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
+  /** Put the pickers in a native disclosure under `label` instead of inline in the bar. */
+  inPopover?: boolean
 }) {
   const [opts, setOpts] = useState<StartOptions>({ harness: 'claude' })
   const [pickedEnv, setPickedEnv] = useState<string>(activeEnv)
@@ -66,7 +71,62 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
     try { await onStart(opts, targetEnvId, activeTarget?.projectId) } catch (e) { setError((e as Error).message); setBusy(false) }
   }
 
-  return (
+  const envPicker = targets && targets.length > 1 ? (
+    <select
+      className="btn env-pick"
+      aria-label="Run environment"
+      value={targetEnvId}
+      onChange={(e) => {
+        const nextId = e.target.value
+        setPickedEnv(nextId)
+        setError(undefined)
+        const nextHarnesses = targets.find((t) => t.id === nextId)?.harnesses ?? harnesses
+        setOpts((prev) => reconcileStart(prev, prev.harness, nextHarnesses))
+      }}
+    >
+      {targets.map((t) => {
+        const disabled = !t.online || !t.projectId
+        const suffix = !t.online ? ' (offline)' : !t.projectId ? ' (project not here)' : ''
+        return <option key={t.id} value={t.id} disabled={disabled}>{inPopover ? '' : 'On: '}{t.name}{suffix}</option>
+      })}
+    </select>
+  ) : null
+  const harnessPicker = (
+    <select className="btn" aria-label="Harness" value={opts.harness} onChange={(e) => setOpts((prev) => reconcileStart(prev, e.target.value as Harness, effectiveHarnesses))}>
+      <option value="claude">Claude</option>
+      <option value="agy">agy</option>
+      <option value="pi">pi</option>
+    </select>
+  )
+  const modelPicker = (
+    <select className="btn model-pick" aria-label="Model" value={opts.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, model: e.target.value || undefined }))}>
+      <option value="">Model: default</option>
+      {modelOptions(info?.models ?? [])}
+    </select>
+  )
+  const effortPicker = (
+    <select className="btn" aria-label="Reasoning" value={opts.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, effort: (e.target.value || undefined) as Effort | undefined }))}>
+      <option value="">Reasoning: default</option>
+      {efforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
+    </select>
+  )
+
+  /** The pickers inline, or each one under a plain-English label when they sit in the disclosure. */
+  const pickers = (labelled: boolean) => {
+    const field = (name: string, control: ReactNode) => (labelled
+      ? <label className="run-opts-field"><span>{name}</span>{control}</label>
+      : control)
+    return (
+      <>
+        {envPicker && field('Run on', envPicker)}
+        {field('Harness', harnessPicker)}
+        {field('Model', modelPicker)}
+        {field('Reasoning', effortPicker)}
+      </>
+    )
+  }
+
+  const notices = (
     <>
       {error && (
         <>
@@ -75,50 +135,48 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
         </>
       )}
       {!error && missingOnTarget && activeTarget && <span className="note" data-bad>Routine not on {activeTarget.name} yet</span>}
+    </>
+  )
+
+  const actions = (
+    <>
+      {confirming && <span className="note">{confirm}</span>}
       {confirming ? (
         <>
-          <span className="note">{confirm}</span>
           <button className="btn accent" onClick={start}>Start</button>
           <button className="btn" onClick={() => setConfirming(false)}>Cancel</button>
         </>
       ) : (
-        <>
-          {targets && targets.length > 1 && (
-            <select
-              className="btn env-pick"
-              aria-label="Run environment"
-              value={targetEnvId}
-              onChange={(e) => {
-                const nextId = e.target.value
-                setPickedEnv(nextId)
-                setError(undefined)
-                const nextHarnesses = targets.find((t) => t.id === nextId)?.harnesses ?? harnesses
-                setOpts((prev) => reconcileStart(prev, prev.harness, nextHarnesses))
-              }}
-            >
-              {targets.map((t) => {
-                const disabled = !t.online || !t.projectId
-                const suffix = !t.online ? ' (offline)' : !t.projectId ? ' (project not here)' : ''
-                return <option key={t.id} value={t.id} disabled={disabled}>On: {t.name}{suffix}</option>
-              })}
-            </select>
-          )}
-          <select className="btn" aria-label="Harness" value={opts.harness} onChange={(e) => setOpts((prev) => reconcileStart(prev, e.target.value as Harness, effectiveHarnesses))}>
-            <option value="claude">Claude</option>
-            <option value="agy">agy</option>
-            <option value="pi">pi</option>
-          </select>
-          <select className="btn model-pick" aria-label="Model" value={opts.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, model: e.target.value || undefined }))}>
-            <option value="">Model: default</option>
-            {modelOptions(info?.models ?? [])}
-          </select>
-          <select className="btn" aria-label="Reasoning" value={opts.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...prev, effort: (e.target.value || undefined) as Effort | undefined }))}>
-            <option value="">Reasoning: default</option>
-            {efforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
-          </select>
-          <button className="btn accent" disabled={!canStart || busy} onClick={() => (confirm ? setConfirming(true) : void start())}>{busy ? 'Starting…' : label}</button>
-        </>
+        <button className="btn accent" disabled={!canStart || busy} onClick={() => (confirm ? setConfirming(true) : void start())}>{busy ? 'Starting…' : label}</button>
       )}
+    </>
+  )
+
+  if (inPopover) {
+    return (
+      <details
+        className="run-opts"
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return
+          e.currentTarget.open = false
+          e.currentTarget.querySelector('summary')?.focus()
+        }}
+      >
+        <summary className="btn run-opts-btn">{label}<span className="run-opts-caret" aria-hidden="true">▾</span></summary>
+        <div className="run-opts-panel">
+          <p className="run-opts-title">{label} with…</p>
+          {notices}
+          {pickers(true)}
+          <div className="run-opts-actions">{actions}</div>
+        </div>
+      </details>
+    )
+  }
+
+  return (
+    <>
+      {notices}
+      {confirming ? actions : <>{pickers(false)}{actions}</>}
     </>
   )
 }
@@ -181,7 +239,7 @@ export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, er
       {!live && again && (
         <>
           <button className="btn" onClick={again.onOpen}>Open in Design</button>
-          <Start label="Run again" detail={again.detail} harnesses={harnesses} activeEnv={activeEnv} targets={again.targets} onStart={again.onStart} />
+          <Start label="Run again" detail={again.detail} harnesses={harnesses} activeEnv={activeEnv} targets={again.targets} onStart={again.onStart} inPopover />
         </>
       )}
       {live && onStop && (confirming ? (
