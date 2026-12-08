@@ -4,8 +4,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { projectOf } from './cli.ts'
-import { readLog } from './run-folder.ts'
+import { projectOf, recordRunnerCrash } from './cli.ts'
+import { createRun, readLog } from './run-folder.ts'
 
 const here = (p: string) => new URL(p, import.meta.url).pathname
 const cli = here('./cli.ts')
@@ -802,4 +802,85 @@ test('graph env add, list, rm manages remote environments and ui refuses remote 
   const noTokAllow = run(['ui', '--allow-host', 'vps.tail.ts.net'])
   assert.equal(noTokAllow.status, 1)
   assert.match(noTokAllow.stderr, /token/i)
+})
+
+// ── Live logs Task 3: live progress, --verbose streaming, harness.log, crashes ──
+
+const folderOf = (stdout: string) => /^Folder (.+)$/m.exec(stdout)?.[1] ?? ''
+
+/** Every line of a run folder's harness.log. */
+const harnessLines = (dir: string) => readFileSync(path.join(dir, 'harness.log'), 'utf8').split('\n').filter(Boolean)
+
+test('graph run prints formatted progress lines and keeps them in harness.log', () => {
+  const t = repo()
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', ...withFake])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stdout, /^\[\d{2}:\d{2}:\d{2}\] start work #1 \[claude\]$/m)
+  assert.match(r.stdout, /^\[\d{2}:\d{2}:\d{2}\] step work → running$/m)
+  assert.match(r.stdout, /^\[\d{2}:\d{2}:\d{2}\] run ended: done \(\$0\.\d{4}\)$/m)
+  // Without --verbose the inner-harness transcript stays out of the terminal.
+  assert.doesNotMatch(r.stdout, /working/)
+
+  const lines = harnessLines(folderOf(r.stdout))
+  assert.ok(lines.length >= 4, `harness.log has the run's events: ${lines.join(' | ')}`)
+  for (const line of lines) assert.match(line, /^\[\d{2}:\d{2}:\d{2}\] /, line)
+  assert.ok(lines.some((l) => /start work #1/.test(l)))
+  assert.ok(lines.some((l) => /step work → running/.test(l)))
+  assert.ok(lines.some((l) => /attempt work #1 ended=success/.test(l)))
+  assert.ok(lines.some((l) => /run ended: done/.test(l)))
+})
+
+test('--verbose (and -v) stream formatted inner-harness transcript lines', () => {
+  const t = repo()
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--verbose', ...withFake])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stdout, /^\[work #1\] init model=claude-fake-1/m)
+  assert.match(r.stdout, /^\[work #1\] working$/m)
+  assert.match(r.stdout, /^\[work #1\] result \(success\): done$/m)
+
+  const short = t.cliRun(['run', fixture('one-step'), '--yes', '-v', ...withFake])
+  assert.equal(short.code, 0, short.stderr)
+  assert.match(short.stdout, /^\[work #1\] working$/m)
+
+  // --json keeps stdout to one line, verbose or not: the app parses it.
+  const json = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--verbose', ...withFake])
+  assert.equal(json.code, 0, json.stderr)
+  assert.equal(json.stdout.trim().split('\n').length, 1)
+  assert.equal(JSON.parse(json.stdout).state, 'done')
+})
+
+test('a classified failure prints the copyable report and logs it', () => {
+  const t = repo()
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', ...withFake], { env: { FAKE_SCENARIO: 'not_logged_in' } })
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /^Failure: harness-auth \(inner-harness\)$/m)
+  assert.match(r.stderr, /^Summary: Authentication failed for claude$/m)
+  assert.match(r.stderr, /^Hint: Sign in to "claude"/m)
+  assert.match(r.stderr, /^Folder: .*\.lattice\/runs\//m)
+  assert.match(r.stderr, /^Error:/m)
+  const lines = harnessLines(folderOf(r.stdout))
+  assert.ok(lines.some((l) => /exit work state=failed \[harness-auth\]/.test(l)), lines.join(' | '))
+})
+
+test('a crashed outer harness leaves system, exit and end lines for the app to show', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lattice-crash-'))
+  const folder = createRun(path.join(dir, '.lattice/runs'), { name: 'crashy', trigger: { kind: 'manual' }, blocks: [] })
+  recordRunnerCrash(folder, new Error('boom'))
+
+  const log = readLog(folder.dir).map((l) => l.event)
+  assert.equal(log.length, 3)
+  assert.partialDeepStrictEqual(log[0], { type: 'system', level: 'error', code: 'runner-crash', message: 'The outer harness crashed' })
+  assert.partialDeepStrictEqual(log[1], {
+    type: 'exit', at: 'run', state: 'failed',
+    failure: { code: 'runner-crash', source: 'outer-harness', summary: 'Outer harness crashed' },
+  })
+  const exit = log[1]
+  assert.ok(exit?.type === 'exit' && exit.failure?.rawError.includes('boom'))
+  assert.partialDeepStrictEqual(log[2], { type: 'end', state: 'failed' })
+
+  const lines = harnessLines(folder.dir)
+  assert.equal(lines.length, 3)
+  assert.match(lines[0] ?? '', /ERROR \[runner-crash\]: The outer harness crashed/)
+  assert.match(lines[1] ?? '', /exit run state=failed \[runner-crash\]: Outer harness crashed/)
+  assert.match(lines[2] ?? '', /run ended: failed/)
 })

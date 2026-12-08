@@ -161,3 +161,18 @@ test('start forwards the harness, model and effort to graph run', async () => {
     process.env.PATH = old.path
   }
 })
+
+test('prompt keeps the last 20 lines of a failure, so a whole startup error can be copied', async () => {
+  const dir = project()
+  const bin = path.join(dir, 'fake-claude')
+  writeFileSync(bin, `#!/usr/bin/env node
+for (let i = 1; i <= 25; i++) process.stderr.write('error-line-' + String(i).padStart(2, '0') + '\\n')
+`)
+  chmodSync(bin, 0o755)
+  const out = await createLauncher({ claudeBin: bin }).prompt(dir, 'x')
+  assert.equal(out.ok, false)
+  const lines = out.summary.split('\n')
+  assert.equal(lines.length, 20)
+  assert.equal(lines[0], 'error-line-06')
+  assert.equal(lines.at(-1), 'error-line-25')
+})

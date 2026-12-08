@@ -11,7 +11,7 @@ const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
 const START_TIMEOUT_MS = 10_000
 const SAFE = /^[A-Za-z0-9][\w.-]*$/ // a file or run id, never a path
 
-const tail = (s: string) => s.trim().split('\n').slice(-5).join('\n')
+const tail = (s: string) => s.trim().split('\n').slice(-20).join('\n')
 
 /** `claudeBin`, `agyBin` and `piBin` point the run and the prompt agent at other binaries; tests use fakes. */
 export function createLauncher(o: { claudeBin?: string; agyBin?: string; piBin?: string } = {}): Launcher {

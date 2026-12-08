@@ -11,6 +11,8 @@ import { parseArgs } from 'node:util'
 import { ceiling } from '../core/ceiling.ts'
 import { HARNESSES, type Harness, type QuestionItem, type Reply } from '../api-types.ts'
 import { EFFORTS, type Effort } from '../core/model.ts'
+import { formatFailureForCopy, type FailureInfo } from '../core/failures.ts'
+import { formatRunEventLine, formatTranscriptLine } from '../core/log-format.ts'
 import type { Edit, Place } from '../core/edit.ts'
 import type { Answer, Block, Escalation, Routine } from '../core/model.ts'
 import { run, type RunEvent } from '../core/run.ts'
@@ -23,7 +25,7 @@ import * as piHost from './host-pi.ts'
 import type { Host } from './host-claude.ts'
 import { snapshotRoles } from './role-kit.ts'
 import { loadCalls, loadRoutine } from './routines.ts'
-import { createRun } from './run-folder.ts'
+import { createRun, type RunFolder } from './run-folder.ts'
 import { addEnvironment, getEnvironment, listEnvironments, pingEnvironment, removeEnvironment } from './environments.ts'
 import { addProject, listProjects, listRoutines, projectPath, removeProject, seedRoles } from './projects.ts'
 
@@ -37,7 +39,7 @@ const README_FILE = fileURLToPath(new URL('../../README.md', import.meta.url))
 const SKILL_FILE = fileURLToPath(new URL('../../skills/lattice/SKILL.md', import.meta.url))
 const USAGE =
   'usage: graph validate <file> [--json]\n' +
-  '       graph run <file> [--yes] [--json] [--inbox] [--harness claude|agy|pi] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>]\n' +
+  '       graph run <file> [--yes] [--json] [--inbox] [--verbose] [--harness claude|agy|pi] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>]\n' +
   '       graph ui [--port 4317] [--host 127.0.0.1] [--token <secret>] [--allow-host <host>]\n' +
   '       graph env list|add|rm|ping ...\n' +
   '       graph project list [--json]\n' +
@@ -158,12 +160,33 @@ export function projectOf(file: string): string {
   }
 }
 
+/**
+ * The last words of a crashed outer harness: a `system`, an `exit` carrying the failure and an `end`,
+ * so the app shows a failure banner and a copyable error instead of a run that looks stuck.
+ */
+export function recordRunnerCrash(folder: RunFolder, e: unknown): void {
+  const rawError = (e as Error)?.stack || String(e)
+  const failure: FailureInfo = { code: 'runner-crash', source: 'outer-harness', summary: 'Outer harness crashed', rawError }
+  const events: RunEvent[] = [
+    { type: 'system', level: 'error', message: 'The outer harness crashed', code: 'runner-crash', detail: rawError },
+    { type: 'exit', at: 'run', state: 'failed', reason: failure.summary, failure },
+    { type: 'end', state: 'failed' },
+  ]
+  for (const event of events) {
+    try {
+      folder.append(event)
+      folder.appendHarnessLog(formatRunEventLine({ at: new Date().toISOString(), event }).text)
+    } catch { /* the run folder itself is unwritable, so nothing more can be said */ }
+  }
+}
+
 function parse(argv: string[]) {
   try {
     return parseArgs({
       args: argv, allowPositionals: true,
       options: {
         json: { type: 'boolean' },
+        verbose: { type: 'boolean', short: 'v' },
         yes: { type: 'boolean' },
         inbox: { type: 'boolean' },
         port: { type: 'string' },
@@ -491,6 +514,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const effort = rawEffort as Effort | undefined
   const model = args.values.model?.trim() || undefined
+  const verbose = args.values.verbose ?? false
 
   let routine: Routine
   try { routine = await loadRoutine(file) } catch (e) { warn(`graph: cannot load ${file}: ${(e as Error).message}`); return 1 }
@@ -517,7 +541,23 @@ async function main(argv: string[]): Promise<number> {
   const folder = createRun(path.join(repo, '.lattice/runs'), routine)
   const host = pickHost(harness, { claude: args.values['claude-bin'], agy: args.values['agy-bin'], pi: args.values['pi-bin'] })
   const { ask, answer } = useInbox ? inbox(folder.dir) : terminalIo
-  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls })
+  // Under --verbose the agent's and the commands' own output streams to the terminal, one formatted line at a time.
+  // Chunks split anywhere, so each stream keeps its unfinished tail until the newline arrives.
+  const buffers = new Map<string, string>()
+  const onStream = (e: { stream: string; label: string; kind: 'stdout' | 'stderr' | 'command'; chunk: string }) => {
+    if (!verbose || json) return
+    const lines = ((buffers.get(e.stream) ?? '') + e.chunk).split('\n')
+    buffers.set(e.stream, lines.pop() ?? '')
+    for (const raw of lines) {
+      const formatted = formatTranscriptLine(raw)
+      if (!formatted) continue
+      const text = `[${e.label}] ${formatted.text}`
+      // A harness's stderr is worth looking at even as a plain line; a command's output is not an error by itself.
+      if (formatted.kind === 'error' || e.kind === 'stderr') warn(text)
+      else say(text)
+    }
+  }
+  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream })
   // What the run has spent so far, failed attempts and judges included, so a Stop can still say it.
   let spent = 0
   const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)
@@ -541,10 +581,22 @@ async function main(argv: string[]): Promise<number> {
   let lastEscalation: { at: string; reason: string } | undefined
   let stopping = false // Stop from the app: the signal is aborted and the runner is winding down
   let stopped = false // the stop lines are written; nothing more reaches the log
+  /** Writes one event to log.jsonl and the same words to harness.log; returns the line the terminal shows. */
+  const record = (e: RunEvent) => {
+    folder.append(e)
+    const line = formatRunEventLine({ at: new Date().toISOString(), event: e })
+    folder.appendHarnessLog(line.text)
+    return line
+  }
   const emit = (e: RunEvent) => {
     if (stopped || (stopping && e.type === 'end')) return // the stop writes its own last two lines
     if (e.type === 'escalation') lastEscalation = { at: e.at, reason: e.reason }
-    folder.append(e)
+    const line = record(e)
+    if (json) return
+    if (line.level === 'error') warn(line.text)
+    else say(line.text)
+    // One copyable block: code, summary, step, harness, run folder, the error and its stderr tail.
+    if (e.type === 'exit' && e.failure) warn(formatFailureForCopy(e.failure, { runId: folder.id, runDir: folder.dir }))
   }
   const stop = new AbortController()
   let stopNow!: () => void
@@ -563,8 +615,8 @@ async function main(argv: string[]): Promise<number> {
     const result = await Promise.race([running, grace.then(() => undefined)])
     if (stopping) {
       stopped = true
-      folder.append({ type: 'exit', at: routine.name, state: 'failed', reason: 'stopped from the app' })
-      folder.append({ type: 'end', state: 'failed', usd: Math.round(spent * 1e6) / 1e6 })
+      record({ type: 'exit', at: routine.name, state: 'failed', reason: 'stopped from the app' })
+      record({ type: 'end', state: 'failed', usd: Math.round(spent * 1e6) / 1e6 })
       try { process.kill(-process.pid, 'SIGTERM') } catch { /* not a group leader: no sessions to take with us */ }
       process.exit(EXIT.failed)
     }
@@ -579,6 +631,8 @@ async function main(argv: string[]): Promise<number> {
     }
     return EXIT[result.state]
   } catch (e) {
+    // The app reads the log: without these three lines a crashed runner looks like a run that never ended.
+    recordRunnerCrash(folder, e)
     warn(`graph: the run crashed: ${(e as Error).message}`)
     return 1
   } finally { close() }
