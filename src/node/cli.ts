@@ -547,7 +547,13 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const folder = createRun(path.join(repo, '.lattice/runs'), routine)
-  const host = pickHost(harness, { claude: args.values['claude-bin'], agy: args.values['agy-bin'], pi: args.values['pi-bin'] })
+  const bins = { claude: args.values['claude-bin'], agy: args.values['agy-bin'], pi: args.values['pi-bin'] }
+  const hosts: Record<Harness, Host> = {
+    claude: pickHost('claude', bins),
+    agy: pickHost('agy', bins),
+    pi: pickHost('pi', bins),
+  }
+  const host = hosts[harness]
   const { ask, answer } = useInbox ? inbox(folder.dir) : terminalIo
   // Under --verbose the agent's and the commands' own output streams to the terminal, one formatted line at a time.
   // Chunks split anywhere, so each stream keeps its unfinished tail until the newline arrives.
@@ -577,7 +583,7 @@ async function main(argv: string[]): Promise<number> {
       else say(line)
     }
   }
-  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream })
+  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, hosts, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream })
   // What the run has spent so far, failed attempts and judges included, so a Stop can still say it.
   let spent = 0
   const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)

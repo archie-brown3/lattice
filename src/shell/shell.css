@@ -201,8 +201,13 @@ select.btn.env-pick { max-width: 145px; }
 .insp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .insp-field span { font-size: 11px; color: var(--t3); }
 .insp-field :is(input, select, textarea) { width: 100%; background: var(--s0); border: 1px solid var(--line-2); border-radius: var(--r-input); padding: 6px 8px; font: 12.5px var(--sans); color: var(--t1); }
+.insp-field input:disabled { opacity: 0.55; cursor: not-allowed; color: var(--t3); }
 .insp-field input[data-mono] { font-family: var(--mono); font-size: 12px; }
 .insp-field textarea { min-height: 78px; resize: vertical; line-height: 1.45; }
+.insp-turns { display: flex; align-items: stretch; gap: 6px; }
+.insp-turns input { flex: 1; min-width: 0; }
+.insp-nolimit { flex: none; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.insp-nolimit[aria-pressed='true'] { background: var(--s3); border-color: var(--line-3); color: var(--t1); font-weight: 500; }
 .insp-cond { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 8px; background: var(--s0); border: 1px solid var(--line); }
 .insp-cases { display: flex; flex-direction: column; gap: 6px; }
 .insp-sub { font-size: 11px; color: var(--t3); }

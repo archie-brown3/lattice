@@ -34,6 +34,9 @@ export type Step = Base & {
   out?: string[]
 }
 
+export const HARNESSES = ['claude', 'agy', 'pi'] as const
+export type Harness = (typeof HARNESSES)[number]
+
 export const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
 
@@ -42,6 +45,8 @@ export type AgentRun = {
   /** A role file in .lattice/roles/: operating rules, skills, hooks. */
   role: string
   prompt?: string
+  /** Optional inner harness for this step; omits to use the run's default harness. */
+  harness?: Harness
   model?: string
   effort?: Effort
   /** Sources beyond the role, within a token budget. */

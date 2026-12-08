@@ -1,5 +1,6 @@
 // What the Node Inspector says about one block, as data, so the three disclosure levels can be tested without rendering.
-import type { Block, Condition, RunState, Verdict } from '../core/model.ts'
+import type { HarnessInfo } from '../api-types.ts'
+import { EFFORTS, type Block, type Condition, type Effort, type Harness, type RunState, type Verdict } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import { describe } from '../core/conditions.ts'
@@ -59,7 +60,7 @@ function detailsOf(b: Block): [string, string][] {
     const r = b.run
     if (r.kind === 'agent') {
       const budget = [r.budget?.usd !== undefined && money(r.budget.usd), r.budget?.turns !== undefined && `${r.budget.turns} turns`, r.budget?.minutes !== undefined && `${r.budget.minutes} min`].filter(Boolean).join(', ')
-      rows.push(['Role', r.role], ['Model', r.model ?? 'default'], ['Effort', r.effort ?? 'default'], ['Session', r.session ?? 'fresh'], ['Budget', budget || 'none'], ['Prompt', r.prompt ?? ''])
+      rows.push(['Role', r.role], ['Harness', r.harness ?? 'run default'], ['Model', r.model ?? 'default'], ['Effort', r.effort ?? 'default'], ['Session', r.session ?? 'fresh'], ['Budget', budget || 'none'], ['Prompt', r.prompt ?? ''])
     } else if (r.kind === 'command') rows.push(['Command', r.command])
     else rows.push(['Who', r.who], ['Asks', r.ask])
     rows.push(['Reads', (b.in ?? []).join(', ')], ['Writes', (b.out ?? []).join(', ')])
@@ -127,4 +128,29 @@ export function resumeCommand(manifest: unknown, session?: string): string | und
   if (m?.harness === 'pi') return `pi --session ${sid}`
   if (m?.harness === 'agy') return `agy --resume ${sid}`
   return `claude --resume ${sid}`
+}
+
+/** Model suggestions and reasoning levels for an agent step's chosen harness (or all harnesses when blank / run default). */
+export function stepHarnessOptions(harness: Harness | undefined, harnesses?: HarnessInfo[]): {
+  models: { id: string; label: string }[]
+  efforts: readonly Effort[]
+} {
+  if (harness) {
+    const info = harnesses?.find((h) => h.id === harness)
+    if (info) return { models: info.models.map((m) => ({ id: m.id, label: m.label })), efforts: info.efforts }
+    return { models: [], efforts: EFFORTS }
+  }
+  const seen = new Map<string, string>()
+  for (const h of harnesses ?? []) for (const m of h.models) if (!seen.has(m.id)) seen.set(m.id, m.label)
+  return { models: [...seen].map(([id, label]) => ({ id, label })), efforts: EFFORTS }
+}
+
+/** Whether Max turns currently shows "No limit" as active. */
+export const maxTurnsNoLimit = (turns: number | undefined, editingCustom: boolean): boolean =>
+  turns === undefined && !editingCustom
+
+/** Next UI state when clicking the Max turns "No limit" toggle: turns off to allow typing, or turns on and unsets budget.turns. */
+export function toggleMaxTurnsNoLimit(turns: number | undefined, editingCustom: boolean): { editingCustom: boolean; unset: boolean } {
+  if (maxTurnsNoLimit(turns, editingCustom)) return { editingCustom: true, unset: false }
+  return { editingCustom: false, unset: turns !== undefined }
 }

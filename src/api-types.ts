@@ -1,6 +1,6 @@
 // The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types only, so both sides import it
 // and a future daemon implements exactly this. No UI module imports `src/node/*`.
-import type { Effort, Escalation, Routine } from './core/model.ts'
+import { HARNESSES, type Effort, type Escalation, type Harness, type Routine } from './core/model.ts'
 import type { FailureInfo } from './core/failures.ts'
 import type { Issue } from './core/validate.ts'
 
@@ -45,8 +45,7 @@ export type Reply =
 export type AttemptDetail = { step: string; n: number; manifest?: unknown; result?: unknown; transcriptPath: string }
 export type ApiError = { error: string }
 
-export const HARNESSES = ['claude', 'agy', 'pi'] as const
-export type Harness = (typeof HARNESSES)[number]
+export { HARNESSES, type Harness }
 export type ModelOption = { id: string; label: string; provider?: string; thinking?: boolean }
 export type HarnessInfo = { id: Harness; label: string; efforts: Effort[]; models: ModelOption[] }
 export type StartOptions = { harness: Harness; model?: string; effort?: Effort }

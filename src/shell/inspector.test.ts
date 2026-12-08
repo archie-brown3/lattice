@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Gate, Step } from '../core/model.ts'
 import { fresh, reduce } from '../demo.ts'
-import { inspect, loadFailure, manifestView, money, resumeCommand, shapeErrors } from './inspect.ts'
+import { inspect, loadFailure, manifestView, maxTurnsNoLimit, money, resumeCommand, shapeErrors, stepHarnessOptions, toggleMaxTurnsNoLimit } from './inspect.ts'
 
 const agent: Step = { kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder', model: 'haiku', budget: { usd: 0.1, turns: 3 }, prompt: 'Write notes.md' }, in: ['plan'], out: ['file'] }
 const gate: Gate = { kind: 'gate', id: 'review', pass: { kind: 'tests', command: 'npm test' } }
@@ -119,4 +119,39 @@ test('a failed step shows its reason in the summary', () => {
   const live = { ...fresh(), states: { work: 'failed' as const }, exits: { work: { state: 'failed', reason: 'Error: step work attempt 1: hit its turn budget' } } }
   assert.equal(inspect(agent, live).summary.reason, 'hit its turn budget')
   assert.equal(inspect(agent, live).summary.line, undefined) // not the bare role name under the reason
+})
+
+test('details show step harness or run default, and stepHarnessOptions follows the chosen harness', () => {
+  assert.equal(Object.fromEntries(inspect(agent).details).Harness, 'run default')
+  const piStep: Step = { ...agent, run: { ...agent.run, harness: 'pi' } as Step['run'] }
+  assert.equal(Object.fromEntries(inspect(piStep).details).Harness, 'pi')
+
+  const harnesses = [
+    { id: 'claude' as const, label: 'Claude', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] as const, models: [{ id: 'haiku', label: 'Haiku' }] },
+    { id: 'pi' as const, label: 'pi', efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const, models: [{ id: 'opencode-go/deepseek-v4.1-flash', label: 'deepseek-v4.1-flash', provider: 'opencode-go' }] },
+  ]
+  const forPi = stepHarnessOptions('pi', harnesses as never)
+  assert.deepEqual(forPi.models.map((m) => m.id), ['opencode-go/deepseek-v4.1-flash'])
+  assert.ok(forPi.efforts.includes('off'))
+
+  const forClaude = stepHarnessOptions('claude', harnesses as never)
+  assert.deepEqual(forClaude.models.map((m) => m.id), ['haiku'])
+  assert.ok(!forClaude.efforts.includes('off'))
+
+  const forDefault = stepHarnessOptions(undefined, harnesses as never)
+  assert.deepEqual(forDefault.models.map((m) => m.id), ['haiku', 'opencode-go/deepseek-v4.1-flash'])
+  assert.ok(forDefault.efforts.includes('off'))
+})
+
+test('Max turns "No limit" toggle starts on when unset and unsets budget.turns when switched on', () => {
+  assert.equal(maxTurnsNoLimit(undefined, false), true)
+  assert.equal(maxTurnsNoLimit(undefined, true), false)
+  assert.equal(maxTurnsNoLimit(10, false), false)
+
+  // Turning off from unset lets the user type a number without saving yet
+  assert.deepEqual(toggleMaxTurnsNoLimit(undefined, false), { editingCustom: true, unset: false })
+  // Turning back on while editing with no saved value returns to No limit on without a redundant save
+  assert.deepEqual(toggleMaxTurnsNoLimit(undefined, true), { editingCustom: false, unset: false })
+  // Turning on when a turn cap is set unsets budget.turns
+  assert.deepEqual(toggleMaxTurnsNoLimit(10, false), { editingCustom: false, unset: true })
 })

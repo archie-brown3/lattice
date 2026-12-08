@@ -612,27 +612,68 @@ test('a citation by absolute path inside the project counts, kept relative', asy
   assert.deepEqual(r.citations.map((c) => c.path), ['hello.txt'])
 })
 
-test('run-level model and effort apply to agent steps; judges keep their own model and no run-level effort', async () => {
-  const work: Step = { kind: 'step', id: 'work', out: ['done'], run: { kind: 'agent', role: 'work', model: 'haiku', effort: 'low', prompt: 'go' } }
-  const cond = judge(['good'], ['files'], ['work'])
-  const t = setup({
-    routine: { blocks: [work] },
-    deps: { harness: 'pi', model: 'openai/gpt-5.4', effort: 'xhigh' },
-    script: () => ({ result: ok({ done: true }), outcome: { structured: { score: 1, reason: 'ok', citations: [] } } }),
+test('step harness, model and effort win over run-level defaults; run-level fills in when unset; judges keep their rules', async () => {
+  const custom: Step = {
+    kind: 'step', id: 'custom', out: ['done'],
+    run: { kind: 'agent', role: 'work', harness: 'claude', model: 'haiku', effort: 'low', prompt: 'go' },
+  }
+  const fallback: Step = {
+    kind: 'step', id: 'fallback', out: ['done'],
+    run: { kind: 'agent', role: 'work', prompt: 'go' },
+  }
+  const cond = judge(['good'], ['files'], ['custom'])
+  const routed: string[] = []
+  const makeHost = (name: Harness): Host => ({
+    start: async (spec) => {
+      routed.push(`${name}:${spec.model ?? ''}:${spec.effort ?? ''}`)
+      writeFileSync(spec.transcript, '{"type":"assistant","text":"ok"}\n')
+      if (!spec.jsonSchema) writeFileSync(path.join(path.dirname(spec.instructionsFile), 'result.json'), JSON.stringify(ok({ done: true })))
+      return { session: `${name}-1`, ended: 'success', usd: 0.01, turns: 1, structured: spec.jsonSchema ? { score: 1, reason: 'ok', citations: [] } : undefined }
+    },
+    resume: async () => { throw new Error('unused') },
   })
-  await t.exec.step(work, { iteration: 1, outputs: {} })
-  await t.exec.judge(asJudge(cond), {})
+  const repo = mkdtempSync(path.join(tmpdir(), 'lattice-exec-prec-'))
+  mkdirSync(path.join(repo, '.lattice/roles'), { recursive: true })
+  writeFileSync(path.join(repo, '.lattice/roles/work.md'), 'Work well.\n')
+  const routine: Routine = { name: 'prec', trigger: { kind: 'manual' }, blocks: [custom, fallback] }
+  const folder = createRun(path.join(repo, '.lattice/runs'), routine)
+  const starts: Array<{ step: string; harness?: string; model?: string }> = []
+  const exec = createExecutor({
+    repo, run: folder, routine,
+    host: makeHost('pi'),
+    hosts: { claude: makeHost('claude'), agy: makeHost('agy'), pi: makeHost('pi') },
+    harness: 'pi', model: 'openai/gpt-5.4', effort: 'xhigh',
+    judgeUsd: 0.25, ask: async () => true,
+  })
+  const emit = (e: { type: string; step?: string; harness?: string; model?: string }) => {
+    if (e.type === 'attempt-start') starts.push({ step: e.step!, harness: e.harness, model: e.model })
+  }
+  await exec.step(custom, { iteration: 1, outputs: {}, emit: emit as never })
+  await exec.step(fallback, { iteration: 1, outputs: {}, emit: emit as never })
+  await exec.judge(asJudge(cond), {})
 
-  assert.equal(t.calls[0].spec.model, 'openai/gpt-5.4', 'the run-level model beats the step model')
-  assert.equal(t.calls[0].spec.effort, 'xhigh', 'the run-level effort beats the step effort')
-  assert.equal(t.calls[1].spec.model, 'openai/gpt-5.4', 'pi drops the Claude `haiku` alias, so the run-level model replaces the judge default')
-  assert.equal(t.calls[1].spec.effort, undefined, 'a judge never inherits the run-level effort')
+  assert.deepEqual(routed, [
+    'claude:haiku:low',
+    'pi:openai/gpt-5.4:xhigh',
+    'pi:openai/gpt-5.4:',
+  ])
+  assert.deepEqual(starts, [
+    { step: 'custom', harness: 'claude', model: 'haiku' },
+    { step: 'fallback', harness: 'pi', model: 'openai/gpt-5.4' },
+  ])
 
-  const agentManifest = JSON.parse(t.read('work', '1', 'manifest.json'))
-  assert.equal(agentManifest.harness, 'pi')
-  assert.equal(agentManifest.model, 'openai/gpt-5.4')
-  assert.equal(agentManifest.effort, 'xhigh')
-  const judgeManifest = JSON.parse(t.read('judges', '1', 'manifest.json'))
+  const customManifest = JSON.parse(readFileSync(path.join(folder.dir, 'custom', '1', 'manifest.json'), 'utf8'))
+  assert.equal(customManifest.harness, 'claude')
+  assert.equal(customManifest.model, 'haiku')
+  assert.equal(customManifest.effort, 'low')
+
+  const fallbackManifest = JSON.parse(readFileSync(path.join(folder.dir, 'fallback', '1', 'manifest.json'), 'utf8'))
+  assert.equal(fallbackManifest.harness, 'pi')
+  assert.equal(fallbackManifest.model, 'openai/gpt-5.4')
+  assert.equal(fallbackManifest.effort, 'xhigh')
+
+  const judgeManifest = JSON.parse(readFileSync(path.join(folder.dir, 'judges', '1', 'manifest.json'), 'utf8'))
+  assert.equal(judgeManifest.harness, 'pi')
   assert.equal(judgeManifest.model, 'openai/gpt-5.4')
   assert.equal(judgeManifest.effort, undefined)
 })

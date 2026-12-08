@@ -19,7 +19,9 @@ import { createRun, type RunFolder } from './run-folder.ts'
 
 export type ExecutorDeps = {
   repo: string; run: RunFolder; routine: Routine
-  host: Host // the real host (claude or agy), or a fake in tests
+  host: Host // fallback host (claude, agy or pi, or a single fake in tests)
+  /** Optional per-harness hosts so each agent step routes to its resolved harness. */
+  hosts?: Partial<Record<Harness, Host>>
   /** `at` is the block asking, so the question can be shown against it. */
   ask: (question: string, at?: string) => Promise<boolean>
   answer?: (q: { at: string; key?: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
@@ -163,7 +165,8 @@ function inside(root: string, candidate: string): boolean {
 export function createExecutor(d: ExecutorDeps): Executor {
   const home = d.home ?? homedir()
   const answer = d.answer ?? (async () => undefined)
-  const harness = d.harness ?? 'claude'
+  const defaultHarness: Harness = d.harness ?? 'claude'
+  const hostFor = (h: Harness): Host => d.hosts?.[h] ?? d.host
   // Snapshot every referenced role (with its skills and hooks) once at run start.
   const callees = d.calls ?? {}
   const kits = d.kits ?? snapshotRoles({ repo: d.repo, home, runDir: d.run.dir, roles: [d.routine, ...Object.values(callees)].flatMap(referencedRoles) })
@@ -263,12 +266,15 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const relDir = path.relative(d.run.dir, dir)
     const rel = (f: string) => path.join(relDir, f)
     const manifestFile = path.join(dir, 'manifest.json')
-    const model = d.model ?? a.model
-    const effort = d.effort ?? a.effort
+    // Step choices win over run-level defaults; each step routes to its resolved host.
+    const stepHarness: Harness = a.harness ?? defaultHarness
+    const stepHost = hostFor(stepHarness)
+    const model = a.model ?? d.model
+    const effort = a.effort ?? d.effort
     let spent = 0 // a failed attempt still spent money, so its error carries it
 
     // Said before anything slow happens, so a live view can follow the attempt folder while it works.
-    ctx.emit?.({ type: 'attempt-start', step: s.id, n, dir: relDir, harness, ...(model ? { model } : {}) })
+    ctx.emit?.({ type: 'attempt-start', step: s.id, n, dir: relDir, harness: stepHarness, ...(model ? { model } : {}) })
 
     /** The failed attempt: its classifier's failure, the spend so far, and whether it left a stderr file. */
     const failed = (failure: FailureInfo, o: { session?: string; ended?: string; status?: Result['status']; stderr?: boolean } = {}) => {
@@ -288,8 +294,8 @@ export function createExecutor(d: ExecutorDeps): Executor {
 
     const kit = kits[a.role]
     if (!kit) {
-      const failure = classifyContractFailure({ reason: `role "${a.role}" was not snapshotted`, at: s.id, attempt: n, harness, missingRole: true, logStream: `agent--${s.id}--${n}` })
-      writeFileSync(manifestFile, JSON.stringify({ step: s.id, item: ctx.key || undefined, attempt: n, harness, role: a.role, ended: 'error', usd: 0, error: failure.rawError, failure }, null, 2))
+      const failure = classifyContractFailure({ reason: `role "${a.role}" was not snapshotted`, at: s.id, attempt: n, harness: stepHarness, missingRole: true, logStream: `agent--${s.id}--${n}` })
+      writeFileSync(manifestFile, JSON.stringify({ step: s.id, item: ctx.key || undefined, attempt: n, harness: stepHarness, role: a.role, ended: 'error', usd: 0, error: failure.rawError, failure }, null, 2))
       throw failed(failure, { stderr: false })
     }
 
@@ -316,7 +322,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       }),
       signal: ctx.signal,
     }
-    const out = prior ? await d.host.resume(prior, spec) : await d.host.start(spec)
+    const out = prior ? await stepHost.resume(prior, spec) : await stepHost.start(spec)
     if (out.session) sessions.set(sessionKey, out.session)
     spent = out.usd
 
@@ -328,7 +334,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     }
 
     const baseManifest = {
-      step: s.id, item: ctx.key || undefined, attempt: n, session: out.session, resumed: Boolean(prior), settings, harness,
+      step: s.id, item: ctx.key || undefined, attempt: n, session: out.session, resumed: Boolean(prior), settings, harness: stepHarness,
       role: kit.name, pluginDir: spec.pluginDir, skills: kit.skills, hooks: kit.hooks,
       hookEvents: out.hooks ?? [], unexpected,
       instructionsFile: rel('instructions.md'), sources, cut,
@@ -347,12 +353,12 @@ export function createExecutor(d: ExecutorDeps): Executor {
     if (out.ended !== 'success') {
       throw fail(classifyHostFailure({
         ended: out.ended, error: out.error, stderr: out.stderr, exitCode: out.exitCode,
-        harness, at: s.id, attempt: n, logStream: `stderr--${s.id}--${n}`,
+        harness: stepHarness, at: s.id, attempt: n, logStream: `stderr--${s.id}--${n}`,
       }))
     }
     const result = readResult(path.join(dir, 'result.json'), s.out ?? [])
     if (typeof result === 'string') {
-      throw fail(classifyContractFailure({ reason: result, at: s.id, attempt: n, harness, logStream: `agent--${s.id}--${n}` }))
+      throw fail(classifyContractFailure({ reason: result, at: s.id, attempt: n, harness: stepHarness, logStream: `agent--${s.id}--${n}` }))
     }
 
     const attempt: Attempt = { n, session: out.session || undefined, usd: out.usd, dir: relDir, ended: out.ended, status: result.status, stderrPath: rel('stderr.log') }
@@ -363,7 +369,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     }
     if (result.status !== 'done') {
       throw fail(
-        classifyContractFailure({ reason: `reported ${result.status}: ${result.summary}`, at: s.id, attempt: n, harness, blocked: result.status === 'blocked', logStream: `agent--${s.id}--${n}` }),
+        classifyContractFailure({ reason: `reported ${result.status}: ${result.summary}`, at: s.id, attempt: n, harness: stepHarness, blocked: result.status === 'blocked', logStream: `agent--${s.id}--${n}` }),
         { status: result.status },
       )
     }
@@ -435,8 +441,8 @@ export function createExecutor(d: ExecutorDeps): Executor {
 
     // A judge's own model wins. Otherwise only a harness that cannot take the Claude `haiku` alias (pi drops it)
     // runs the run-level model. The run-level effort is never a judge's: reasoning level is the author's per-judge choice.
-    const judgeModel = cond.model ?? ((harness === 'pi' || harness === 'agy' ? d.model : undefined) ?? JUDGE_MODEL)
-    const out = await d.host.start({
+    const judgeModel = cond.model ?? ((defaultHarness === 'pi' || defaultHarness === 'agy' ? d.model : undefined) ?? JUDGE_MODEL)
+    const out = await hostFor(defaultHarness).start({
       // A judge needs only what it inspects: safe mode drops the personal plugins, skills and MCP servers (a
       // ~130k-token prefix, and a way round `inspects`); deny rules and the instructions file still apply.
       cwd, prompt, instructionsFile, settings: 'safe', model: judgeModel,
@@ -458,7 +464,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const { valid, rejected } = verifyCitations(raw.citations, { repo: d.repo, evidenceDir, wantsFiles, wantsTranscript })
     writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       judge: n, criteria: cond.criteria, inspects, cwd, addDirs, deny,
-      session: out.session, settings: 'safe', harness, tools: JUDGE_TOOLS,
+      session: out.session, settings: 'safe', harness: defaultHarness, tools: JUDGE_TOOLS,
       model: judgeModel, ...(out.loaded?.model ? { loadedModel: out.loaded.model } : {}), budget: { usd: d.judgeUsd }, loaded: out.loaded, hookEvents: out.hooks ?? [],
       ended: out.ended, usd: out.usd, turns: out.turns, citations: valid, rejected,
       ...(out.ended !== 'success' && out.error ? { error: out.error } : {}),

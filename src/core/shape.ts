@@ -1,3 +1,4 @@
+import { HARNESSES } from './model.ts'
 import type { Issue } from './validate.ts'
 
 /** The known keys per kind. Later phases that add a stored field add it here, or `graph show` warns `unknown-field`. */
@@ -10,7 +11,7 @@ export const FIELDS: Record<string, string[]> = {
   branch: ['id', 'title', 'kind', 'on', 'cases', 'else'],
   map: ['id', 'title', 'kind', 'over', 'as', 'body', 'max', 'concurrency', 'join'],
   call: ['id', 'title', 'kind', 'routine', 'with'],
-  'run.agent': ['kind', 'role', 'prompt', 'model', 'effort', 'context', 'session', 'budget', 'settings', 'readonly', 'workers'],
+  'run.agent': ['kind', 'role', 'prompt', 'harness', 'model', 'effort', 'context', 'session', 'budget', 'settings', 'readonly', 'workers'],
   'run.command': ['kind', 'command'],
   'run.human': ['kind', 'who', 'ask'],
   'condition.tests': ['kind', 'command', 'label'],
@@ -137,8 +138,12 @@ export function shapeIssues(r: unknown): Issue[] {
     if (!isObj(x)) return add('error', 'shape', at, `${who}: run must be an object`)
     if (!isStr(x.kind) || !RUNS.includes(x.kind)) return bad('kind', `one of ${RUNS.join(', ')}`)
     const need = (field: string) => isStr(x[field]) || bad(field, 'a string')
-    if (x.kind === 'agent') need('role')
-    else if (x.kind === 'command') need('command')
+    if (x.kind === 'agent') {
+      need('role')
+      if (x.harness !== undefined && (!isStr(x.harness) || !(HARNESSES as readonly string[]).includes(x.harness))) {
+        bad('harness', `one of ${HARNESSES.join(', ')}`)
+      }
+    } else if (x.kind === 'command') need('command')
     else { need('who'); need('ask') }
     unknownKeys(x, `run.${x.kind}`, at, who)
   }

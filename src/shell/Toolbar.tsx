@@ -106,19 +106,19 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
     </select>
   ) : null
   const harnessPicker = (
-    <select className="btn" aria-label="Harness" value={chosen.harness} onChange={(e) => setOpts((prev) => reconcileStart(reconcileTarget(prev, effectiveHarnesses), e.target.value as Harness, effectiveHarnesses))}>
-      {harnessOptions(effectiveHarnesses).map((h) => <option key={h.id} value={h.id} disabled={!h.available}>{h.available ? h.label : `${h.label} (not on ${activeTarget?.name ?? 'this machine'})`}</option>)}
+    <select className="btn" aria-label="Default harness" title="Default harness for steps that do not set their own" value={chosen.harness} onChange={(e) => setOpts((prev) => reconcileStart(reconcileTarget(prev, effectiveHarnesses), e.target.value as Harness, effectiveHarnesses))}>
+      {harnessOptions(effectiveHarnesses).map((h) => <option key={h.id} value={h.id} disabled={!h.available}>{inPopover ? '' : 'Default: '}{h.available ? h.label : `${h.label} (not on ${activeTarget?.name ?? 'this machine'})`}</option>)}
     </select>
   )
   const modelPicker = (
-    <select className="btn model-pick" aria-label="Model" value={chosen.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), model: e.target.value || undefined }))}>
-      <option value="">Model: default</option>
+    <select className="btn model-pick" aria-label="Default model" title="Default model for steps that do not set their own" value={chosen.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), model: e.target.value || undefined }))}>
+      <option value="">{inPopover ? 'Harness default' : 'Default model'}</option>
       {modelOptions(info?.models ?? [])}
     </select>
   )
   const effortPicker = (
-    <select className="btn" aria-label="Reasoning" value={chosen.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), effort: (e.target.value || undefined) as Effort | undefined }))}>
-      <option value="">Reasoning: default</option>
+    <select className="btn" aria-label="Default reasoning" title="Default reasoning level for steps that do not set their own" value={chosen.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), effort: (e.target.value || undefined) as Effort | undefined }))}>
+      <option value="">{inPopover ? 'Harness default' : 'Default reasoning'}</option>
       {efforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
     </select>
   )
@@ -131,9 +131,9 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart
     return (
       <>
         {envPicker && field('Run on', envPicker)}
-        {field('Harness', harnessPicker)}
-        {field('Model', modelPicker)}
-        {field('Reasoning', effortPicker)}
+        {field('Default harness', harnessPicker)}
+        {field('Default model', modelPicker)}
+        {field('Default reasoning', effortPicker)}
       </>
     )
   }

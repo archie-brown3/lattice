@@ -1,22 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AttemptDetail, HarnessInfo } from '../api-types.ts'
 import { describe } from '../core/conditions.ts'
-import { EFFORTS, type Block, type Condition, type Evidence, type Op } from '../core/model.ts'
+import { HARNESSES, type Block, type Condition, type Evidence, type Harness, type Op } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import type { PaletteKind } from './blocks.ts'
 import { forEnv, remoteResumeCommand } from './client.ts'
 import type { Editor } from './editor.ts'
-import { inspect, manifestView, money, resumeCommand } from './inspect.ts'
+import { inspect, manifestView, maxTurnsNoLimit, money, resumeCommand, stepHarnessOptions, toggleMaxTurnsNoLimit } from './inspect.ts'
 
 const WORD = { idle: 'Not started', running: 'Running', waiting: 'Waiting on you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit its limit', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled' } as const
-
-/** Every model any harness offers, once each, as type-ahead suggestions for a Model field. */
-function modelSuggestions(harnesses?: HarnessInfo[]) {
-  const seen = new Map<string, string>()
-  for (const h of harnesses ?? []) for (const m of h.models) if (!seen.has(m.id)) seen.set(m.id, m.label)
-  return [...seen].map(([id, label]) => ({ id, label }))
-}
+const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
 
 /** The Node Inspector: three levels of one block, over the canvas's right edge. Summary always; Details open in Design; Engineering closed. */
 export function Inspector({ block, live, issues, env, ssh, projectPath, project, run, editor, harnesses, onClose }: {
@@ -103,41 +97,126 @@ function NumberField({ label, value, step, min, onSave }: {
   )
 }
 
+function MaxTurnsField({ value, onSave }: { value: number | undefined; onSave: (v: number | undefined) => void }) {
+  const str = value === undefined ? '' : String(value)
+  const [edit, setEdit] = useState<{ base: string; draft: string }>({ base: str, draft: str })
+  const [editingCustom, setEditingCustom] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const draft = edit.base === str ? edit.draft : str
+  const setDraft = (next: string) => setEdit({ base: str, draft: next })
+  const noLimit = maxTurnsNoLimit(value, editingCustom)
+
+  const commit = () => {
+    const trimmed = draft.trim()
+    if (!trimmed) {
+      setEditingCustom(false)
+      if (value !== undefined) onSave(undefined)
+      return
+    }
+    const n = Number(trimmed)
+    if (!Number.isNaN(n) && n >= 1) {
+      const rounded = Math.round(n)
+      setEditingCustom(false)
+      if (rounded !== value) onSave(rounded)
+    }
+  }
+
+  const onToggle = () => {
+    const next = toggleMaxTurnsNoLimit(value, editingCustom)
+    setEditingCustom(next.editingCustom)
+    if (next.unset) {
+      setDraft('')
+      onSave(undefined)
+    } else if (next.editingCustom) {
+      queueMicrotask(() => inputRef.current?.focus())
+    }
+  }
+
+  return (
+    <div className="insp-field">
+      <span>Max turns</span>
+      <div className="insp-turns">
+        <input
+          ref={inputRef}
+          type="number"
+          step={1}
+          min={1}
+          aria-label="Max turns"
+          disabled={noLimit}
+          placeholder={noLimit ? 'No limit' : 'e.g. 10'}
+          value={noLimit ? '' : draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+            if (e.key === 'Escape') { setDraft(str); setEditingCustom(false); e.currentTarget.blur() }
+          }}
+        />
+        <button
+          type="button"
+          className="btn insp-nolimit"
+          aria-pressed={noLimit}
+          onClick={onToggle}
+        >
+          No limit
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function EditFields({ block, editor, harnesses, onRemoved }: { block: Block; editor: Editor; harnesses?: HarnessInfo[]; onRemoved: () => void }) {
   const set = (path: string, value: unknown) => { void editor.setField(block.id, path, value) }
-  const models = modelSuggestions(harnesses)
+  const allModels = stepHarnessOptions(undefined, harnesses).models
+  const agentRun = block.kind === 'step' && block.run.kind === 'agent' ? block.run : undefined
+  const stepOpts = stepHarnessOptions(agentRun?.harness, harnesses)
+  const stepEfforts = agentRun?.effort && !stepOpts.efforts.includes(agentRun.effort)
+    ? [...stepOpts.efforts, agentRun.effort]
+    : stepOpts.efforts
   return (
     <div className="insp-form">
-      {models.length > 0 && (
+      {allModels.length > 0 && (
         <datalist id="lattice-models">
-          {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          {allModels.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        </datalist>
+      )}
+      {agentRun && stepOpts.models.length > 0 && (
+        <datalist id="lattice-step-models">
+          {stepOpts.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
         </datalist>
       )}
       <TextField label="Name" value={block.title ?? ''} onSave={(v) => set('title', v.trim() || undefined)} />
 
-      {block.kind === 'step' && block.run.kind === 'agent' && (
+      {agentRun && (
         <>
           <div className="insp-row">
             <label className="insp-field">
               <span>Role</span>
-              <select value={block.run.role} onChange={(e) => set('run.role', e.target.value)}>
-                {[...new Set([block.run.role, ...editor.roles])].map((r) => <option key={r} value={r}>{r}</option>)}
+              <select value={agentRun.role} onChange={(e) => set('run.role', e.target.value)}>
+                {[...new Set([agentRun.role, ...editor.roles])].map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
             </label>
-            <TextField label="Model" value={block.run.model ?? ''} mono list="lattice-models" onSave={(v) => set('run.model', v.trim() || undefined)} />
+            <label className="insp-field">
+              <span>Reasoning</span>
+              <select value={agentRun.effort ?? ''} onChange={(e) => set('run.effort', e.target.value || undefined)}>
+                <option value="">Run default</option>
+                {stepEfforts.map((level) => <option key={level} value={level}>{level}</option>)}
+              </select>
+            </label>
           </div>
-          <label className="insp-field">
-            <span>Reasoning</span>
-            <select value={block.run.effort ?? ''} onChange={(e) => set('run.effort', e.target.value || undefined)}>
-              <option value="">Default</option>
-              {EFFORTS.map((level) => <option key={level} value={level}>{level}</option>)}
-            </select>
-          </label>
           <div className="insp-row">
-            <NumberField label="Spending cap ($)" value={block.run.budget?.usd} step={0.05} min={0.01} onSave={(v) => set('run.budget.usd', v)} />
-            <NumberField label="Max turns" value={block.run.budget?.turns} step={1} min={1} onSave={(v) => set('run.budget.turns', v)} />
+            <label className="insp-field">
+              <span>Harness</span>
+              <select value={agentRun.harness ?? ''} onChange={(e) => set('run.harness', e.target.value || undefined)}>
+                <option value="">Run default</option>
+                {HARNESSES.map((id) => <option key={id} value={id}>{HARNESS_LABELS[id]}</option>)}
+              </select>
+            </label>
+            <TextField label="Model" value={agentRun.model ?? ''} mono list="lattice-step-models" onSave={(v) => set('run.model', v.trim() || undefined)} />
           </div>
-          <TextField label="Instructions" value={block.run.prompt ?? ''} multi onSave={(v) => set('run.prompt', v)} />
+          <NumberField label="Spending cap ($)" value={agentRun.budget?.usd} step={0.05} min={0.01} onSave={(v) => set('run.budget.usd', v)} />
+          <MaxTurnsField value={agentRun.budget?.turns} onSave={(v) => set('run.budget.turns', v)} />
+          <TextField label="Instructions" value={agentRun.prompt ?? ''} multi onSave={(v) => set('run.prompt', v)} />
         </>
       )}
 

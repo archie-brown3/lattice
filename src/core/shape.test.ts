@@ -80,6 +80,22 @@ test('each block kind reports its own required fields', () => {
   assert.match(msgs({ kind: 'loop', id: 'l', body: [], limits: 3 }), /limits/)
 })
 
+test('run.harness accepts claude, agy, pi and rejects any other value', () => {
+  for (const harness of ['claude', 'agy', 'pi']) {
+    const r = routine([{ kind: 'step', id: 's', run: { kind: 'agent', role: 'builder', harness } }])
+    assert.deepEqual(validate(r), [], harness)
+  }
+  for (const bad of ['codex', '', 42, null]) {
+    const r = routine([{ kind: 'step', id: 's', run: { kind: 'agent', role: 'builder', harness: bad } }])
+    const issues = validate(r)
+    assert.equal(issues.length, 1, String(bad))
+    assert.equal(issues[0]!.level, 'error')
+    assert.equal(issues[0]!.rule, 'shape')
+    assert.equal(issues[0]!.at, 's')
+    assert.match(issues[0]!.message, /run\.harness/)
+  }
+})
+
 test('children of parallel, branch and map are checked recursively', () => {
   const bad = { kind: 'step', id: 'bad' }
   assert.ok(shapeIssues(routine([{ kind: 'parallel', id: 'p', branches: [[agent], [bad]] }])).some((i) => i.at === 'bad'))

@@ -218,6 +218,50 @@ test('graph run supports --harness pi, --model, and --effort', () => {
   assert.match(badHarness.stderr, /unknown harness/)
 })
 
+test('graph set run.harness sets/unsets and mixed-harness routines route each step to its own host', () => {
+  const fakeClaude = here('./fixtures/fake-agent.mjs')
+  const fakePi = here('./fixtures/fake-pi-agent.mjs')
+  const t = repo()
+  mkdirSync(path.join(t.dir, '.lattice/routines'), { recursive: true })
+  const file = path.join(t.dir, '.lattice/routines/mixed.json')
+  writeFileSync(file, JSON.stringify({
+    name: 'mixed',
+    trigger: { kind: 'manual' },
+    blocks: [
+      { id: 'draft', kind: 'step', out: ['done'], run: { kind: 'agent', role: 'example', model: 'opencode-go/deepseek-v4.1-flash', effort: 'medium', prompt: 'hi', budget: { usd: 0.1 } } },
+      { id: 'check', kind: 'step', out: ['done'], run: { kind: 'agent', role: 'example', model: 'haiku', prompt: 'hi', budget: { usd: 0.1 } } },
+    ],
+  }))
+
+  // graph set run.harness works, rejects invalid values, and --unset clears it
+  assert.equal(t.cliRun(['set', file, 'draft', 'run.harness', 'pi']).code, 0)
+  assert.equal(t.cliRun(['set', file, 'check', 'run.harness', 'claude']).code, 0)
+  const bad = t.cliRun(['set', file, 'check', 'run.harness', 'bogus'])
+  assert.equal(bad.code, 1)
+  assert.match(bad.stdout + bad.stderr, /run\.harness/)
+  assert.equal(t.cliRun(['set', file, 'check', 'run.harness', '--unset']).code, 0)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).blocks[1].run.harness, undefined)
+  assert.equal(t.cliRun(['set', file, 'check', 'run.harness', 'claude']).code, 0)
+
+  // Run with NO --harness flag: draft routes to pi, check routes to claude, and step models win over run default --model
+  const r = t.cliRun([
+    'run', file, '--yes', '--claude-bin', fakeClaude, '--pi-bin', fakePi, '--model', 'sonnet', '--effort', 'high',
+  ])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stdout, /start draft #1 \[pi\/opencode-go\/deepseek-v4\.1-flash\]/)
+  assert.match(r.stdout, /start check #1 \[claude\/haiku\]/)
+
+  const dir = folderOf(r.stdout)
+  const draftManifest = JSON.parse(readFileSync(path.join(dir, 'draft/1/manifest.json'), 'utf8'))
+  const checkManifest = JSON.parse(readFileSync(path.join(dir, 'check/1/manifest.json'), 'utf8'))
+  assert.equal(draftManifest.harness, 'pi')
+  assert.equal(draftManifest.model, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(draftManifest.effort, 'medium')
+  assert.equal(checkManifest.harness, 'claude')
+  assert.equal(checkManifest.model, 'haiku')
+  assert.equal(checkManifest.effort, 'high', 'step omitted effort so it inherited the run default')
+})
+
 // ── App Shell Task C: --inbox, the pid file, stopping ─────────────
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
