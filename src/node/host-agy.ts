@@ -45,7 +45,8 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     let cancelled = false
     let failed: string | undefined // a failure on our side: spawn or transcript
 
-    const child = spawn(spec.bin ?? 'agy', args, { cwd: spec.cwd })
+    // stdin is /dev/null, not a pipe: a harness that reads stdin must not wait on the runner to close one.
+    const child = spawn(spec.bin ?? 'agy', args, { cwd: spec.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     const transcript = child.stdout.pipe(createWriteStream(spec.transcript))
     transcript.on('error', (e) => { failed = e.message; child.kill('SIGTERM') })
     const io = captureStderr(child, spec)

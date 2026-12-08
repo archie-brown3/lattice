@@ -511,6 +511,20 @@ test('an aborted command step stops its process', async () => {
   assert.ok(Date.now() - began < 2000, `took ${Date.now() - began} ms`)
 })
 
+test('a command gets no stdin, so one that reads it ends instead of waiting forever', async () => {
+  const t = setup()
+  // `cat` copies stdin to stdout: with an open pipe it waits until something closes it, and commands have no timeout.
+  // The abort is only a backstop so a regression fails in seconds instead of hanging the suite; the fix ends cat at once.
+  const ctrl = new AbortController()
+  const backstop = setTimeout(() => ctrl.abort(), 3000)
+  const began = Date.now()
+  const r = await t.exec.command('cat', ctrl.signal)
+  clearTimeout(backstop)
+  assert.equal(r.code, 0, 'cat saw EOF on stdin')
+  assert.equal(r.output, '')
+  assert.ok(Date.now() - began < 2000, `took ${Date.now() - began} ms`)
+})
+
 const callee = (): Routine => ({
   name: 'child', trigger: { kind: 'manual' }, inputs: ['topic'],
   blocks: [{ kind: 'step', id: 'work', in: ['topic'], out: ['line'], run: { kind: 'agent', role: 'work', prompt: 'write a line' } }],

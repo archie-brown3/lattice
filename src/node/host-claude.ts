@@ -90,7 +90,9 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     let cancelled = false
     let failed: string | undefined // a failure on our side: spawn or transcript
 
-    const child = spawn(spec.bin ?? 'claude', args, { cwd: spec.cwd })
+    // stdin is /dev/null, not a pipe: real `claude -p` reads stdin when it has one, waits 3 s and warns on stderr,
+    // which would put a warning in every attempt's stderr.log and cost a few seconds per session.
+    const child = spawn(spec.bin ?? 'claude', args, { cwd: spec.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     const transcript = child.stdout.pipe(createWriteStream(spec.transcript))
     transcript.on('error', (e) => { failed = e.message; child.kill('SIGTERM') })
     const io = captureStderr(child, spec)

@@ -73,6 +73,17 @@ test('commandLog names a log after its sequence and a safe slug', () => {
   assert.equal(run.commandLog('!!!', 3).stream, 'cmd--3-cmd', 'a slug with nothing safe in it falls back')
 })
 
+test('a very long command label gets a name the filesystem accepts', () => {
+  const run = createRun(root(), routine)
+  // An unlabelled `tests` check is slugged from "`<command>` passes": a real check is easily past the name limit.
+  const label = `\`${'if [ -f ./marker ]; then echo pass; else exit 1; fi; '.repeat(8)}\` passes`
+  const { stream, file } = run.commandLog(label, 1)
+  assert.ok(path.basename(file).length <= 70, path.basename(file))
+  assert.ok(stream.length <= 70, stream)
+  fs.writeFileSync(file, 'output') // what the log sink does; ENAMETOOLONG would throw here
+  assert.equal(fs.readFileSync(file, 'utf8'), 'output')
+})
+
 test('attemptDir refuses a step id that would leave the run folder', () => {
   const run = createRun(root(), routine)
   for (const id of ['..', 'a/b', '../x', '']) assert.throws(() => run.attemptDir(id, 1), /step id/)

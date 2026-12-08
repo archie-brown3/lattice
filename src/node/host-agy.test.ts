@@ -23,7 +23,7 @@ function setup(scenario: string, over: Partial<SessionSpec> = {}) {
   return { dir, spec, argv }
 }
 
-test('agy start parses init and result events, prepends instructions, and records transcript', async () => {
+test('agy start parses init and result events, prepends instructions, and records transcript', { timeout: 10_000 }, async () => {
   const { spec, argv } = setup('success', { model: 'gemini-4-carbon-low', effort: 'low', addDirs: ['/tmp/ev'] })
   const out = await start(spec)
   const a = argv()
@@ -39,6 +39,25 @@ test('agy start parses init and result events, prepends instructions, and record
   assert.ok(a.includes('--disable-slash-commands'))
   assert.equal(a[a.indexOf('--add-dir') + 1], '/tmp/ev')
   assert.ok(readFileSync(spec.transcript, 'utf8').includes('"event":"result"'))
+})
+
+test('an agy session gets no stdin pipe, so the real binary never waits on one', async () => {
+  // The stand-in reports what fd 0 is, then answers like a session. spawn's default stdio would make it a pipe.
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-agy-stdin-'))
+  const report = join(dir, 'stdin.txt')
+  const bin = join(dir, 'report-stdin.mjs')
+  writeFileSync(bin, `#!/usr/bin/env node
+import { fstatSync, writeFileSync } from 'node:fs'
+const st = fstatSync(0); writeFileSync(${JSON.stringify(report)}, st.isFIFO() || st.isSocket() ? 'pipe' : 'not-a-pipe')
+process.stdout.write(JSON.stringify({ event: 'result', result: { conversation_id: 'c', status: 'SUCCESS', response: 'done', num_turns: 1 } }) + '\\n')
+`)
+  chmodSync(bin, 0o755)
+  const out = await start({
+    cwd: dir, prompt: 'p', instructionsFile: join(dir, 'instructions.md'), settings: 'isolated',
+    transcript: join(dir, 'transcript.jsonl'), stderrFile: join(dir, 'stderr.log'), bin,
+  })
+  assert.equal(out.ended, 'success')
+  assert.equal(readFileSync(report, 'utf8'), 'not-a-pipe', 'stdin must be /dev/null, never a pipe the harness has to wait on')
 })
 
 test('agy skips Claude-only model aliases when overriding harness', async () => {
@@ -77,7 +96,9 @@ test('agy error, crash, missing binary and timeout return error/timeout outcomes
   assert.equal(missing.ended, 'error')
   assert.match(missing.error ?? '', /ENOENT/)
 
-  const { dir, spec } = setup('sleep', { budget: { minutes: 0.001 } })
+  // 300 ms, not 60: the fixture must have time to write its pid before the budget kills it, or a loaded
+  // machine races the assertion below (a 40 ms Node start left 20 ms of margin).
+  const { dir, spec } = setup('sleep', { budget: { minutes: 0.005 } })
   process.env.FAKE_PID = join(dir, 'pid')
   const out = await start(spec)
   delete process.env.FAKE_PID

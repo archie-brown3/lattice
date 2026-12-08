@@ -1,5 +1,7 @@
 import { useEffect, useReducer } from 'react'
 import { fresh, reduce, type Action, type Live } from './demo.ts'
+import type { RunSummary } from './api-types.ts'
+import type { FailureInfo } from './core/failures.ts'
 import type { Routine, RunState } from './core/model.ts'
 import type { RunEvent } from './core/run.ts'
 
@@ -67,6 +69,32 @@ export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s
 export function markWaiting(live: Live, at?: string | null): Live {
   if (!at || live.states[at] !== 'running') return live
   return { ...live, states: { ...live.states, [at]: 'waiting' } }
+}
+
+/**
+ * The failure the error banner may show: only a run that ended failed. A block may exit failed inside a run that
+ * still ends done (a join another candidate won, a gate that retried), and a Stop ends the log failed without being
+ * an error, so neither shows a banner. While the run is still going there is no end line yet; a summary that already
+ * says failed covers a run opened cold. The failed-exit fallback is for runs older than the failure taxonomy.
+ */
+export function runFailure(live: Live, summary?: RunSummary): FailureInfo | undefined {
+  const endedFailed = live.finished ? live.finished === 'failed' : summary?.status === 'failed'
+  if (!endedFailed) return undefined
+  const stopped = (reason: string) => /^stopped (?:from the app|by )|^escalation unanswered/.test(reason)
+  if (summary?.status === 'stopped' || Object.values(live.exits).some((e) => stopped(e.reason))) return undefined
+  const reported = live.failures.at(-1) ?? summary?.failure
+  if (reported) return reported
+  const failed = Object.entries(live.exits).find(([, e]) => e.state === 'failed' && !stopped(e.reason))
+  if (!failed) return undefined
+  const [at, exit] = failed
+  return {
+    code: 'runner-crash',
+    source: 'outer-harness',
+    at,
+    summary: `Step "${at}" did not finish`,
+    rawError: exit.reason,
+    hint: 'Open the logs to see what the step reported before it stopped.',
+  }
 }
 
 /** The header's status words and state, shared by the app shell's toolbar and the legacy header. */

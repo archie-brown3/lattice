@@ -4,10 +4,9 @@ import type {
 } from '../api-types.ts'
 import { Canvas } from '../canvas.tsx'
 import type { Place } from '../core/edit.ts'
-import type { FailureInfo } from '../core/failures.ts'
 import { find } from '../core/walk.ts'
 import { fresh, type Live } from '../demo.ts'
-import { fetchRoutine, markWaiting, runStatus, useRunLog } from '../live.ts'
+import { fetchRoutine, markWaiting, runFailure, runStatus, useRunLog } from '../live.ts'
 import type { Routine, RunState } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import { makeBlock, type PaletteKind } from './blocks.ts'
@@ -401,24 +400,6 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
   )
 }
 
-/** The latest failure a run reported; older runs (before the failure taxonomy) are read from a failed exit instead. */
-function runFailure(live: Live, summary?: RunSummary): FailureInfo | undefined {
-  const reported = live.failures.at(-1) ?? summary?.failure
-  if (reported) return reported
-  const stopped = (reason: string) => /^stopped (?:from the app|by )|^escalation unanswered/.test(reason)
-  const failed = Object.entries(live.exits).find(([, e]) => e.state === 'failed' && !stopped(e.reason))
-  if (!failed) return undefined
-  const [at, exit] = failed
-  return {
-    code: 'runner-crash',
-    source: 'outer-harness',
-    at,
-    summary: `Step "${at}" did not finish`,
-    rawError: exit.reason,
-    hint: 'Open the logs to see what the step reported before it stopped.',
-  }
-}
-
 function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses, targets, tab, stream, onTab, onStream, selected, onSelect, onChanged, onDesign, onStart }: {
   env: string; ssh?: string; projectPath?: string; project: string; run: string
   summary?: RunSummary; file?: string; harnesses?: HarnessInfo[]; targets?: RunTargetOption[]
@@ -454,7 +435,7 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
   return (
     <>
       <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
-        tab={tab} onTab={onTab} errorCount={live.failures.length || (latestFailure ? 1 : 0)}
+        tab={tab} onTab={onTab} errorCount={latestFailure ? Math.max(live.failures.length, 1) : 0}
         harnesses={harnesses}
         activeEnv={env}
         again={file ? { detail: current.data, targets, onOpen: () => onDesign(file), onStart: (o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject) } : undefined}

@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs'
 import { fresh, reduce } from './demo.ts'
 import { callHref, joinId, roundLabel, toGraph } from './graph.ts'
 import type { Routine } from './core/model.ts'
-import { follow, legacyBase, markWaiting, parseLog, runStatus, toActions, type LogLine } from './live.ts'
+import { follow, legacyBase, markWaiting, parseLog, runFailure, runStatus, toActions, type LogLine } from './live.ts'
+import type { FailureInfo } from './core/failures.ts'
+import type { RunSummary } from './api-types.ts'
 
 const at = '2026-12-06T10:00:00.000Z'
 const attempt = { n: 2, session: 's1', usd: 0.42, dir: 'work/2', ended: at }
@@ -209,4 +211,63 @@ test('a loop whose exit held says so in its header', () => {
   assert.equal(roundLabel(1, 3), 'round 1 of 3')
   assert.equal(roundLabel(1, 3, 'done'), 'Done · round 1 of 3')
   assert.equal(roundLabel(3, 3, 'limit'), 'Hit limit · round 3 of 3')
+})
+
+// ── The error banner's failure: only a run that ended failed has one ──
+
+const authFailure = (): FailureInfo => ({
+  code: 'harness-auth', source: 'inner-harness', summary: 'Authentication failed for claude', rawError: '401 Unauthorized',
+})
+/** A summary as the runs list serves it; only the fields the banner reads matter here. */
+const summary = (status: RunSummary['status'], failure?: FailureInfo): RunSummary => ({
+  id: 'r1', routine: 'tidy', status, started: at, usd: 0, questions: 0, ...(failure ? { failure } : {}),
+})
+
+test('a failed run shows the failure it reported', () => {
+  const live = { ...fresh(), finished: 'failed', failures: [authFailure()] }
+  assert.deepEqual(runFailure(live, summary('failed')), authFailure())
+})
+
+test('a run that ended done shows no banner, even when a block inside it failed', () => {
+  // A `parallel`/`map` join can fail one candidate and still succeed; a loop iteration can fail a gate and retry.
+  const live = {
+    ...fresh(), finished: 'done', failures: [authFailure()],
+    exits: { candidate: { state: 'failed', reason: 'Authentication failed for claude' } },
+  }
+  assert.equal(runFailure(live, summary('done')), undefined)
+  assert.equal(runFailure(live, summary('done', authFailure())), undefined)
+})
+
+test('a limit, paused or stopped end never turns into an error banner', () => {
+  const failures = { failures: [authFailure()] }
+  assert.equal(runFailure({ ...fresh(), finished: 'limit', ...failures }, summary('limit')), undefined)
+  assert.equal(runFailure({ ...fresh(), finished: 'paused', ...failures }, summary('paused')), undefined)
+  // A Stop ends the log failed, and its cancelled session reports a failure; it is still a stop, not an error.
+  const stopped = {
+    ...fresh(), finished: 'failed', ...failures,
+    exits: { work: { state: 'failed', reason: 'stopped from the app' } },
+  }
+  assert.equal(runFailure(stopped, summary('stopped')), undefined)
+  // Even when the summary has not caught up, the log's own stop lines are enough.
+  assert.equal(runFailure(stopped, summary('failed')), undefined)
+})
+
+test('a cold-opened failed run reads its failure from the summary', () => {
+  // No log polled yet: the end line is missing, so the summary is what says how the run ended.
+  assert.deepEqual(runFailure(fresh(), summary('failed', authFailure())), authFailure())
+})
+
+test('a running run shows no banner until it ends', () => {
+  const live = { ...fresh(), failures: [authFailure()] }
+  assert.equal(runFailure(live, summary('running')), undefined)
+  assert.equal(runFailure(live), undefined)
+})
+
+test('an old failed run with no reported failure still gets a readable one from its failed exit', () => {
+  const live = { ...fresh(), finished: 'failed', exits: { work: { state: 'failed', reason: 'claude exited with code 1' } } }
+  assert.deepEqual(runFailure(live, summary('failed')), {
+    code: 'runner-crash', source: 'outer-harness', at: 'work',
+    summary: 'Step "work" did not finish', rawError: 'claude exited with code 1',
+    hint: 'Open the logs to see what the step reported before it stopped.',
+  })
 })

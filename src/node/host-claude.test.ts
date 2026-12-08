@@ -21,7 +21,7 @@ function setup(scenario: string, over: Partial<SessionSpec> = {}) {
   return { dir, spec, argv }
 }
 
-test('a success session reports its id, cost and what loaded', async () => {
+test('a success session reports its id, cost and what loaded', { timeout: 10_000 }, async () => {
   const { spec, argv } = setup('success')
   const out = await start(spec)
   const a = argv()
@@ -31,6 +31,26 @@ test('a success session reports its id, cost and what loaded', async () => {
   assert.equal(out.turns, 2)
   assert.ok(out.loaded?.tools.includes('Read'))
   assert.equal(out.loaded?.model, 'claude-fake-1')
+})
+
+test('a claude session gets no stdin pipe, so the real binary never waits on one', async () => {
+  // The stand-in reports what fd 0 is, then answers like a session. With spawn's default stdio it is a pipe, which
+  // real claude waits 3 s on and then warns about on stderr: every attempt's stderr.log would look like an error.
+  const dir = mkdtempSync(join(tmpdir(), 'lattice-host-stdin-'))
+  const report = join(dir, 'stdin.txt')
+  const bin = join(dir, 'report-stdin.mjs')
+  writeFileSync(bin, `#!/usr/bin/env node
+import { fstatSync, writeFileSync } from 'node:fs'
+const st = fstatSync(0); writeFileSync(${JSON.stringify(report)}, st.isFIFO() || st.isSocket() ? 'pipe' : 'not-a-pipe')
+process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', session_id: 's', total_cost_usd: 0, num_turns: 1, result: 'done' }) + '\\n')
+`)
+  chmodSync(bin, 0o755)
+  const out = await start({
+    cwd: dir, prompt: 'p', instructionsFile: join(dir, 'instructions.md'), settings: 'isolated',
+    transcript: join(dir, 'transcript.jsonl'), stderrFile: join(dir, 'stderr.log'), bin,
+  })
+  assert.equal(out.ended, 'success')
+  assert.equal(readFileSync(report, 'utf8'), 'not-a-pipe', 'stdin must be /dev/null, never a pipe the harness has to wait on')
 })
 
 test('the transcript is stdout byte for byte', async () => {
@@ -166,7 +186,9 @@ test('a result flagged is_error ends as error with Claude\'s own text', async ()
 })
 
 test('a minute budget kills the session', async () => {
-  const { dir, spec } = setup('sleep', { budget: { minutes: 0.001 } })
+  // 300 ms, not 60: the fixture must have time to write its pid before the budget kills it, or a loaded
+  // machine races the assertion below (a 40 ms Node start left 20 ms of margin).
+  const { dir, spec } = setup('sleep', { budget: { minutes: 0.005 } })
   process.env.FAKE_PID = join(dir, 'pid')
   const t0 = Date.now()
   const out = await start(spec)

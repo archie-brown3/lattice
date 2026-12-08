@@ -115,7 +115,9 @@ test('pi error, crash, missing binary and timeout return error/timeout outcomes'
   assert.equal(missing.ended, 'error')
   assert.match(missing.error ?? '', /ENOENT/)
 
-  const { dir, spec } = setup('sleep', { budget: { minutes: 0.001 } })
+  // 300 ms, not 60: the fixture must have time to write its pid before the budget kills it, or a loaded
+  // machine races the assertion below (a 40 ms Node start left 20 ms of margin).
+  const { dir, spec } = setup('sleep', { budget: { minutes: 0.005 } })
   process.env.FAKE_PID = join(dir, 'pid')
   const out = await start(spec)
   delete process.env.FAKE_PID

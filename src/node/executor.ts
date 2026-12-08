@@ -191,7 +191,8 @@ export function createExecutor(d: ExecutorDeps): Executor {
       let output = ''
       let settled = false
       // detached on posix: the shell leads its own process group, so stopping it stops everything it started.
-      const child = spawn('sh', ['-c', `(${cmd}) 2>&1`], { cwd: d.repo, detached: process.platform !== 'win32' })
+      // stdin is /dev/null: a command that reads stdin (`cat`, a REPL) must end at EOF, not wait on a pipe nobody closes.
+      const child = spawn('sh', ['-c', `(${cmd}) 2>&1`], { cwd: d.repo, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
       const pid = child.pid
       if (pid !== undefined) {
         watchCommands()

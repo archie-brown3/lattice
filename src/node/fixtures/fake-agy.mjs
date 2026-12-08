@@ -7,6 +7,19 @@ const argv = process.argv.slice(2)
 if (process.env.FAKE_ARGV) writeFileSync(process.env.FAKE_ARGV, JSON.stringify(argv))
 if (process.env.FAKE_PID) writeFileSync(process.env.FAKE_PID, String(process.pid))
 
+// Real `agy -p` reads stdin when it is a pipe, so a host that leaves one open would hang it. Fixtures drain stdin
+// to EOF, as fake-pi.mjs does: a host that hands the child a pipe instead of /dev/null hangs the test rather
+// than passing quietly.
+if (!process.stdin.isTTY) {
+  await new Promise((resolve) => {
+    process.stdin.on('data', () => {})
+    process.stdin.on('end', resolve)
+    process.stdin.on('close', resolve)
+    process.stdin.on('error', resolve)
+    process.stdin.resume()
+  })
+}
+
 const flag = (name) => {
   const i = argv.indexOf(name)
   return i === -1 ? undefined : argv[i + 1]

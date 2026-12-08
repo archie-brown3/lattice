@@ -59,7 +59,8 @@ export function createRun(root: string, routine: Routine): RunFolder {
       return d
     },
     commandLog: (rawId, n) => {
-      const slug = rawId.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '') || 'cmd'
+      // Bounded: an unlabelled `tests` check is slugged from its whole command, and a long one would hit ENAMETOOLONG.
+      const slug = rawId.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'cmd'
       const name = `${n}-${slug}`
       mkdirSync(commandDir, { recursive: true })
       return { stream: `cmd--${name}`, file: path.join(commandDir, `${name}.log`) }
