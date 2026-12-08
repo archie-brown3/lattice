@@ -954,6 +954,11 @@ test('a missing inner-harness binary fails as harness-not-found for agy and pi',
     assert.equal(manifest.failure.code, 'harness-not-found')
     assert.equal(manifest.ended, 'error')
     assert.equal(manifest.harness, harness)
+    // The attempt folder explains itself too: the stderr log exists even though the binary never ran,
+    // so the Logs tab's stream list has the stream the failure points at.
+    assert.ok(existsSync(path.join(dir, 'work/1/stderr.log')), 'stderr.log is opened before the spawn failure')
+    assert.equal(readFileSync(path.join(dir, 'work/1/stderr.log'), 'utf8').trim(), '', 'a spawn error writes nothing to the child stderr')
+    assert.equal(exit?.type === 'exit' && exit.failure?.logStream, 'stderr--work--1')
   }
 })
 
@@ -1075,4 +1080,33 @@ test('--verbose with pi keeps step prefixes and prints no raw JSONL', () => {
   assert.match(r.stdout, /^\[check\] pi cmd output$/m)
   assert.match(r.stdout, /^\[work #1\] session pi id=/m)
   for (const line of r.stdout.split('\n')) assert.doesNotMatch(line, /^\{/, line)
+})
+
+test('Stop keeps the command output already written to its log', async () => {
+  const t = repo()
+  // The command says one line, marks that it started, then hangs: Stop must not lose the line it already printed,
+  // even though the abort lands with the output still in flight.
+  const marker = path.join(t.dir, 'cmd-started')
+  const file = jsonRoutine(t, 'slow-cmd.json', {
+    name: 'slow-cmd', ...manual,
+    blocks: [{ kind: 'step', id: 'slow', run: { kind: 'command', command: `printf 'before abort\\n'; : > ./cmd-started; sleep 30` } }],
+  })
+  const r = inboxRun(t, file, {}, true)
+  try {
+    const dir = await r.ready()
+    await until(() => existsSync(marker))
+    r.child.kill('SIGTERM')
+    assert.equal(await r.exited, 1)
+
+    // The abort flushed the log and did not truncate it: what the command printed before Stop is all there.
+    const commands = path.join(dir, 'commands')
+    assert.deepEqual(readdirSync(commands), ['1-slow.log'])
+    assert.equal(readFileSync(path.join(commands, '1-slow.log'), 'utf8'), 'before abort\n')
+    const events = eventsOf(dir)
+    const stop = events.filter((e) => e.type === 'exit').at(-1)
+    assert.equal(stop?.type === 'exit' && stop.reason, 'stopped from the app')
+    assert.equal(stop?.type === 'exit' && stop.state, 'failed')
+  } finally {
+    r.child.kill('SIGTERM')
+  }
 })
