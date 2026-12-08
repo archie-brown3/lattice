@@ -115,7 +115,11 @@ export async function pingEnvironment(
       redirect: 'manual',
       signal: AbortSignal.timeout(PING_TIMEOUT_MS),
     })
-    if (res.status >= 300 && res.status < 400) return { online: false, error: 'remote redirected; refusing' }
+    if (res.status >= 300 && res.status < 400) {
+      // Refuse without holding the refused body: parity with the proxy, which cancels before it answers 502.
+      await res.body?.cancel()
+      return { online: false, error: 'remote redirected; refusing' }
+    }
     const text = await res.text()
     let json: unknown
     try { json = JSON.parse(text) } catch { /* handled below */ }

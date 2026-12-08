@@ -374,11 +374,13 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
       })
       if (upstream.status >= 300 && upstream.status < 400) await refuse('remote redirected; refusing', upstream)
       const type = upstream.headers.get('content-type')
-      if (type && !PROXY_TYPES.test(type)) await refuse('remote returned an unsupported content type', upstream)
+      // A typeless body is refused like a disallowed one: nothing relayed here should rely on CSP alone to be inert.
+      if (!type) return refuse('remote returned no content type; refusing', upstream)
+      if (!PROXY_TYPES.test(type)) return refuse('remote returned an unsupported content type', upstream)
       const declared = Number(upstream.headers.get('content-length') ?? NaN)
       if (Number.isFinite(declared) && declared > PROXY_MAX_BYTES) await refuse(`remote returned more than ${PROXY_MAX_BYTES} bytes`, upstream)
       res.statusCode = upstream.status
-      if (type) res.setHeader('content-type', type)
+      res.setHeader('content-type', type)
       res.setHeader('content-security-policy', "sandbox; default-src 'none'")
       if (!upstream.body) return res.end()
       // Stream, so a long response or an event stream arrives as it happens instead of after it ends.
@@ -389,9 +391,17 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
         if (done) break
         sent += value.length
         if (sent > PROXY_MAX_BYTES) { await reader.cancel().catch(() => {}); return res.destroy() }
-        if (!res.write(value)) await new Promise<void>((drain) => res.once('drain', drain))
+        if (!res.write(value)) {
+          // A client that hangs up never drains: unblock on 'close' as well, or this loop waits forever.
+          await new Promise<void>((flushed) => {
+            const unblock = () => { res.off('drain', unblock); res.off('close', unblock); flushed() }
+            res.once('drain', unblock)
+            res.once('close', unblock)
+          })
+        }
         if (res.destroyed) { await reader.cancel().catch(() => {}); return }
       }
+      if (res.destroyed) return
       res.end()
     } catch (e) {
       if (e instanceof HttpError) throw e

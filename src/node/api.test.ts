@@ -552,6 +552,22 @@ test('the proxy passes through only JSON, plain text and event streams, refuses 
   assert.equal(local.headers['x-content-type-options'], 'nosniff')
 })
 
+test('the proxy refuses a typeless upstream response instead of relaying it bare', async () => {
+  const { hub } = await proxyFixture((req, res) => {
+    if (req.url === '/api/typeless') { res.end('{"ok":true}'); return }
+    res.statusCode = 404
+    res.setHeader('content-type', 'application/json')
+    res.end('{}')
+  })
+
+  // No Content-Type is not an allowed type: a body the browser may sniff to must never arrive.
+  const refused = await rawRequest(hub, 'GET', '/api/env/vps/typeless', { host: '127.0.0.1' })
+  assert.equal(refused.status, 502)
+  assert.match(refused.text, /content type/i)
+  assert.ok(!refused.text.includes('"ok"'), 'the refused body must not reach the browser')
+  assert.equal(refused.headers['x-content-type-options'], 'nosniff')
+})
+
 test('the proxy refuses a redirect instead of replaying a write into the local API', async () => {
   const caught: { method: string; url: string }[] = []
   const catcher = http.createServer((req, res) => { caught.push({ method: req.method!, url: req.url! }); res.end('{}') })
@@ -614,6 +630,39 @@ test('the proxy streams long responses and cuts an upstream body that grows past
   let seen = 0
   await assert.rejects(async () => { for await (const c of res.body!) seen += c.length })
   assert.ok(seen <= 32 * 1024 * 1024 + (1 << 20), `the body was cut near the cap, saw ${seen} bytes`)
+})
+
+test('a client hanging up mid-stream ends the proxy loop instead of waiting on a drain that never comes', async () => {
+  let cancelled = false
+  const chunk = new Uint8Array(1 << 20)
+  const endless = new ReadableStream<Uint8Array>({
+    pull(c) { c.enqueue(chunk) },
+    cancel() { cancelled = true },
+  })
+  const cfg = tmp('hangup')
+  addEnvironment({ name: 'big', url: 'http://big.invalid', token: 't' }, cfg)
+  const hub = await listen(createApi({
+    configDir: cfg,
+    fetch: (async () => new Response(endless, { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch,
+  }))
+
+  // Read the first bytes, then drop the socket the way a closed tab does.
+  const u = new URL(hub)
+  await new Promise<void>((done, fail) => {
+    const timer = setTimeout(() => fail(new Error('the proxy never sent a byte to hang up on')), 5_000)
+    timer.unref()
+    const req = http.request({ host: u.hostname, port: u.port, path: '/api/env/big/projects', method: 'GET' }, (res) => {
+      res.once('data', () => { clearTimeout(timer); req.destroy(); done() })
+      res.resume()
+    })
+    req.on('error', () => {}) // the socket dies under the request, which is the case under test
+    req.end()
+  })
+
+  // The loop must notice the dead response and cancel the upstream read, not settle on a 'drain' that never fires.
+  const deadline = Date.now() + 5_000
+  while (!cancelled && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
+  assert.equal(cancelled, true, 'the upstream body is cancelled once the client hangs up')
 })
 
 test('with a token and no --allow-host, only localhost and the bind address answer', async () => {

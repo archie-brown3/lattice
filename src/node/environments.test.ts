@@ -107,6 +107,16 @@ test('re-adding an existing URL updates its name, token and ssh target instead o
   assert.equal(listEnvironments(cfg).length, 2)
 })
 
+test('pingEnvironment cancels the body of a refused redirect instead of holding it open', async () => {
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({ pull() { /* stays open until cancelled */ }, cancel() { cancelled = true } })
+  const redirectFetch = (async () => new Response(body, { status: 307, headers: { location: 'http://evil.invalid/api/info' } })) as typeof fetch
+  const out = await pingEnvironment({ url: 'https://vps.tail.ts.net' }, redirectFetch)
+  assert.equal(out.online, false)
+  assert.match(out.error ?? '', /redirect/i)
+  assert.equal(cancelled, true, 'the refused body is cancelled, not left pending')
+})
+
 test('pingEnvironment refuses a redirect instead of following it to another target', async () => {
   let hits = 0
   const catcher = http.createServer((_req, res) => { hits++; res.end(JSON.stringify({ hostname: 'inner', platform: 'linux' })) })
