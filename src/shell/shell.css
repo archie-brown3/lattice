@@ -198,6 +198,7 @@ select.btn.env-pick { max-width: 145px; }
 /* Plain-English editable Inspector fields */
 .insp-form { display: flex; flex-direction: column; gap: 10px; padding: 6px 16px 12px; }
 .insp-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.insp-row.insp-harness-row { grid-template-columns: 112px minmax(0, 1fr); }
 .insp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .insp-field span { font-size: 11px; color: var(--t3); }
 .insp-field :is(input, select, textarea) { width: 100%; background: var(--s0); border: 1px solid var(--line-2); border-radius: var(--r-input); padding: 6px 8px; font: 12.5px var(--sans); color: var(--t1); }

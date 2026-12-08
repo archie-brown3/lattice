@@ -21,13 +21,13 @@ const shortText = (v: unknown, max = 140): string => {
 
 /** Pulls readable text out of a tool result (string, content-block array, or pi `{ content: [...] }`). */
 function readableResult(v: unknown): string {
-  if (typeof v === 'string') return v
+  if (typeof v === 'string') return v.trimEnd()
   if (Array.isArray(v)) {
     const texts = v
       .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
       .map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : JSON.stringify(b)))
       .filter(Boolean)
-    return texts.length > 0 ? texts.join('\n') : JSON.stringify(v)
+    return (texts.length > 0 ? texts.join('\n') : JSON.stringify(v)).trimEnd()
   }
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>
@@ -36,7 +36,7 @@ function readableResult(v: unknown): string {
         .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
         .filter((b) => b.type === 'text' && typeof b.text === 'string')
         .map((b) => b.text as string)
-      if (texts.length > 0) return texts.join('\n')
+      if (texts.length > 0) return texts.join('\n').trimEnd()
     }
   }
   return fullJson(v)

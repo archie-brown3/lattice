@@ -204,7 +204,7 @@ function EditFields({ block, editor, harnesses, onRemoved }: { block: Block; edi
               </select>
             </label>
           </div>
-          <div className="insp-row">
+          <div className="insp-row insp-harness-row">
             <label className="insp-field">
               <span>Harness</span>
               <select value={agentRun.harness ?? ''} onChange={(e) => set('run.harness', e.target.value || undefined)}>

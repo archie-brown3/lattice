@@ -108,6 +108,7 @@ test('renderLogLines expands multi-block transcript events without truncation', 
 test('isLongLine and toggleExpanded drive clamp/expand across every stream', () => {
   assert.equal(isLongLine('short single line'), false)
   assert.equal(isLongLine('a\nb\nc\nd'), false)
+  assert.equal(isLongLine('a\nb\nc\nd\n'), false, 'trailing newline on a 4-line snippet does not clamp')
   assert.equal(isLongLine('a\nb\nc\nd\ne'), true, 'more than 4 lines is clamped')
   assert.equal(isLongLine('x'.repeat(321)), true, 'over 320 chars is clamped')
 

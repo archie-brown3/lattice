@@ -33,10 +33,11 @@ const errorLine = (line: LogLine) => line.kind === 'error' || TROUBLE_RE.test(li
 
 /** Whether a line in any stream is too long to show comfortably and should start clamped with a click-to-expand toggle. */
 export function isLongLine(text: string): boolean {
-  if (text.length > CLAMP_CHARS) return true
+  const trimmed = text.replace(/\n+$/, '')
+  if (trimmed.length > CLAMP_CHARS) return true
   let breaks = 0
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10 && ++breaks >= CLAMP_LINES) return true
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed.charCodeAt(i) === 10 && ++breaks >= CLAMP_LINES) return true
   }
   return false
 }
