@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 // The shell's one door to the server: the HTTP contract in src/api-types.ts, and the URL as the app's state.
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { HARNESSES } from '../api-types.ts'
 import type {
   ApiError, AttemptDetail, AuthStatus, EnvironmentStatus, Harness, HarnessInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, ServerInfo, StartOptions,
 } from '../api-types.ts'
@@ -119,6 +120,24 @@ export function reconcileStart(prev: StartOptions, nextHarness: Harness, harness
   return { harness: nextHarness, ...(keepEffort ? { effort: keepEffort } : {}) }
 }
 
+const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
+
+/** The harness picker's choices: every harness while the target has not said, else its list with the rest shown as unavailable. */
+export function harnessOptions(harnesses?: HarnessInfo[]): { id: Harness; label: string; available: boolean }[] {
+  const known = harnesses?.length ? harnesses : undefined // an empty list is no answer, not "none"
+  return HARNESSES.map((id) => ({ id, label: HARNESS_LABELS[id], available: !known || known.some((h) => h.id === id) }))
+}
+
+/** Switching the run environment: keep the harness when the target offers it, and only a model and reasoning level that target advertises. */
+export function reconcileTarget(prev: StartOptions, harnesses?: HarnessInfo[]): StartOptions {
+  const offers = harnessOptions(harnesses).filter((h) => h.available).map((h) => h.id)
+  const harness = offers.includes(prev.harness) ? prev.harness : offers[0] ?? prev.harness
+  const info = harnesses?.find((h) => h.id === harness)
+  const keepModel = harness === prev.harness && prev.model && (!info || info.models.some((m) => m.id === prev.model)) ? prev.model : undefined
+  const keepEffort = prev.effort && (!info || info.efforts.includes(prev.effort)) ? prev.effort : undefined
+  return { harness, ...(keepModel ? { model: keepModel } : {}), ...(keepEffort ? { effort: keepEffort } : {}) }
+}
+
 /** A routine's file name without its extension: what the prompt bar and `graph` call it. */
 export const stem = (file: string) => file.replace(/\.(json|ts)$/, '')
 
@@ -156,16 +175,21 @@ export function ago(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-/** Finds the matching project on another environment: normalized git remote first, then exact folder name if remotes don't conflict. */
-export function matchProjectOnTarget(source: ProjectSummary, targetProjects: ProjectSummary[] | undefined): ProjectSummary | undefined {
+/**
+ * Finds the matching project on another environment: the same normalized git remote first (the only identity), then the same folder
+ * name when the two checkouts have no conflicting remote. A name-only match says so, so the shell can ask before a run starts in it.
+ */
+export function matchProjectOnTarget(source: ProjectSummary, targetProjects: ProjectSummary[] | undefined): { project: ProjectSummary; byName: boolean } | undefined {
   if (!targetProjects) return undefined
   const present = targetProjects.filter((p) => !p.missing)
   const srcRemote = source.gitInfo?.remote
   if (srcRemote) {
     const byRemote = present.find((p) => p.gitInfo?.remote === srcRemote)
-    if (byRemote) return byRemote
+    if (byRemote) return { project: byRemote, byName: false }
   }
-  return present.find((p) => p.name === source.name && (!srcRemote || !p.gitInfo?.remote || p.gitInfo.remote === srcRemote))
+  // A name is a weaker claim than a remote: accept it only when the two checkouts cannot contradict each other.
+  const byName = present.find((p) => p.name === source.name && (!srcRemote || !p.gitInfo?.remote))
+  return byName ? { project: byName, byName: true } : undefined
 }
 
 const gitLabel = (p: ProjectSummary) => {
@@ -176,9 +200,12 @@ const gitLabel = (p: ProjectSummary) => {
 
 /** Plain-English warning when starting a run on a different environment whose checkout differs from the one you are viewing. */
 export function gitMismatchWarning(source: ProjectSummary, target: ProjectSummary, targetName: string): string | undefined {
+  // Nothing to compare is itself worth saying: a run starting in a folder nobody matched is what the reader needs to check.
+  if (!source.gitInfo || !target.gitInfo) return `Can't compare checkouts: one side has no git history. Verify the folder on ${targetName}.`
   const parts: string[] = []
-  if (source.gitInfo?.dirty) parts.push(`Current checkout has uncommitted changes that won't be on ${targetName}.`)
-  if (source.gitInfo?.head && target.gitInfo?.head && source.gitInfo.head !== target.gitInfo.head) {
+  if (source.gitInfo.dirty) parts.push(`Current checkout has uncommitted changes that won't be on ${targetName}.`)
+  if (target.gitInfo.dirty) parts.push(`${targetName} has uncommitted changes the run will work on top of.`)
+  if (source.gitInfo.head && target.gitInfo.head && source.gitInfo.head !== target.gitInfo.head) {
     parts.push(`Current is ${gitLabel(source)}; ${targetName} is ${gitLabel(target)}.`)
   }
   return parts.length > 0 ? parts.join(' ') : undefined
@@ -190,5 +217,5 @@ const shellQuote = (s: string) => (/^[A-Za-z0-9_./:@-]+$/.test(s) ? s : `'${s.re
 export function remoteResumeCommand(base: string, ssh?: string, projectPath?: string): string {
   if (!ssh) return base
   const inner = projectPath ? `cd ${shellQuote(projectPath)} && ${base}` : base
-  return `ssh ${ssh} -t '${inner.replace(/'/g, "'\\''")}'`
+  return `ssh ${shellQuote(ssh)} -t '${inner.replace(/'/g, "'\\''")}'`
 }

@@ -174,10 +174,15 @@ test('every id the fixture log mentions is drawn', () => {
   }
 })
 
-test('a called run links inside the project when the page is in one, else by run id', () => {
+test('a called run links inside the project and environment when the page is in one, else by run id', () => {
   assert.equal(callHref('?project=p1&view=runs&run=parent&node=release', 'child 2'), '?project=p1&view=runs&run=child%202')
   assert.equal(callHref('?run=parent', 'child'), '?run=child')
   assert.equal(callHref('', 'child'), '?run=child')
+  // The child runs on the same server as its parent, so a remote page keeps its environment.
+  assert.equal(callHref('?env=vps-lon1&project=p1&view=runs&run=parent', 'child'), '?env=vps-lon1&project=p1&view=runs&run=child')
+  assert.equal(callHref('?env=vps%20lon1&run=parent', 'child'), '?env=vps%20lon1&run=child')
+  // `env=local` is the default and stays out of the address.
+  assert.equal(callHref('?env=local&project=p1&view=runs&run=parent', 'child'), '?project=p1&view=runs&run=child')
 })
 
 test('when a run ends, a step still running reads cancelled: the log ended without it finishing', () => {

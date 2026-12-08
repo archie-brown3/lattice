@@ -1,6 +1,10 @@
 /* The app shell: a fixed sidebar and the work area. Tokens, dots and buttons come from index.css. */
 .shell { height: 100vh; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* Something the shell did on the reader's behalf, with a way to dismiss it. */
+.notice { flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding: 8px 16px; background: var(--s2); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--t2); }
+.notice .link { margin: 0; padding: 0; font-size: 12px; color: var(--t3); text-decoration: underline; }
+.notice .link:hover { color: var(--t1); }
 .stage { flex: 1; min-height: 0; display: flex; }
 .stage-note { margin: auto; max-width: 52ch; padding: 0 24px; text-align: center; color: var(--t2); text-wrap: balance; }
 .stage-note[data-mono] { font-family: var(--mono); font-size: 12px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--t2); }
