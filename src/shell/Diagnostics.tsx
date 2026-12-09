@@ -1,11 +1,11 @@
 // "How is this block doing?": what the Inspector shows for a block while a run is selected. Files stay in Logs.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { BlockRun } from '../api-types.ts'
 import { CODE_LABELS, formatFailureForCopy, type FailureInfo } from '../core/failures.ts'
 import type { RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { forEnv } from './client.ts'
-import { attemptStats, historyOf, nowText, resultWords, shownRows, STATE_WORD, type AttemptRow } from './diagnostics.ts'
+import { attemptStats, historyOf, nowText, resultWords, wholeLines, shownRows, STATE_WORD, type AttemptRow } from './diagnostics.ts'
 import { copyText, durationText, renderLogLines } from './logs-view.ts'
 
 const NOW_MS = 2_000
@@ -26,13 +26,15 @@ const stats = (r: AttemptRow) => [r.ms === undefined ? '' : durationText(r.ms), 
 function useResults({ env, project, run }: RunSource, step: string, ns: number[]) {
   const [got, setGot] = useState<Record<number, ReturnType<typeof resultWords>>>({})
   const key = ns.join(',')
+  // A finished attempt's result does not change, so each is asked for once; the Inspector remounts per block and run.
+  const asked = useRef(new Set<number>())
   useEffect(() => {
-    let alive = true
     for (const n of key ? key.split(',').map(Number) : []) {
-      // A result that cannot be read just leaves the row without its summary.
-      forEnv(env).attempt(project, run, step, n).then((d) => alive && setGot((g) => ({ ...g, [n]: resultWords(d.result) })), () => {})
+      if (asked.current.has(n)) continue
+      asked.current.add(n)
+      // A result that cannot be read leaves the row without its summary, and is asked for again next time.
+      forEnv(env).attempt(project, run, step, n).then((d) => setGot((g) => ({ ...g, [n]: resultWords(d.result) })), () => asked.current.delete(n))
     }
-    return () => { alive = false }
   }, [env, project, run, step, key])
   return got
 }
@@ -44,13 +46,16 @@ function NowLine({ source: { env, project, run }, stream }: { source: RunSource;
     let alive = true
     let busy = false
     let offset: number | undefined
+    let carry = ''
     const load = async () => {
       if (busy) return
       busy = true
       try {
         const got = await forEnv(env).logChunk(project, run, stream, offset)
         offset = got.nextOffset
-        const last = renderLogLines(got.text, { kind: 'agent', formatted: true, errorsOnly: false }).at(-1)
+        const { text, rest } = wholeLines(carry, got.text)
+        carry = rest
+        const last = renderLogLines(text, { kind: 'agent', formatted: true, errorsOnly: false }).at(-1)
         if (alive && last) setLine(nowText(last))
       } catch { /* no transcript yet: try again */ }
       busy = false

@@ -419,7 +419,7 @@ test('listProjects includes gitInfo (remote, branch, head, dirty) for git repos 
   assert.equal(dirty.gitInfo?.dirty, true)
 })
 
-test('a block across runs: its state, attempts and cost per run, newest first, with the dry mark', async () => {
+test('a block across runs: its state and attempts per run, newest first, with the dry mark', async () => {
   const dir = folder('across')
   const failure = { code: 'result-missing' as const, source: 'agent-contract' as const, summary: 'no result', rawError: 'x' }
   const real = runIn(dir, [
@@ -437,7 +437,7 @@ test('a block across runs: its state, attempts and cost per run, newest first, w
   assert.deepEqual(got.map((r) => r.run), [old.id, real.id])
   assert.equal(got[0]!.state, 'cancelled')
   assert.equal(got[0]!.dry, undefined)
-  assert.partialDeepStrictEqual(got[1], { state: 'failed', attempts: 3, failed: 1, usd: 0.3, dry: false, failure })
+  assert.partialDeepStrictEqual(got[1], { state: 'failed', attempts: 3, failed: 1, dry: false, failure })
   assert.deepEqual(blockRuns(dir, 'other', 'tidy'), [])
   assert.deepEqual(blockRuns(dir, 'work', 'another-routine'), [])
 })

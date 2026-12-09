@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { BlockRun } from '../api-types.ts'
 import { reduce, fresh, type Action } from '../demo.ts'
 import type { RunState } from '../core/model.ts'
-import { attemptRows, attemptStats, historyOf, nowText, resultWords, shownRows, stateLine } from './diagnostics.ts'
+import { attemptRows, attemptStats, historyOf, nowText, resultWords, wholeLines, shownRows, stateLine } from './diagnostics.ts'
 
 const failure = { code: 'result-missing' as const, source: 'agent-contract' as const, summary: 'no result', rawError: 'x' }
 const start = (n: number, ts: number): Action => ({ type: 'attempt-start', step: 'v', n, dir: `v/${n}`, ts })
@@ -33,7 +33,7 @@ test('a long loop shows the latest three attempts and every earlier failure, new
 })
 
 test('only runs marked real count across runs; dry and unmarked ones are reported, not counted', () => {
-  const row = (state: RunState, dry?: boolean): BlockRun => ({ run: state + dry, started: '', state, attempts: 1, failed: 0, usd: 0, ms: 0, ...(dry === undefined ? {} : { dry }) })
+  const row = (state: RunState, dry?: boolean): BlockRun => ({ run: state + dry, started: '', state, attempts: 1, failed: 0, ...(dry === undefined ? {} : { dry }) })
   const h = historyOf([row('claimed', false), row('failed', false), row('running', false), row('idle', false), row('verified', true), row('verified')])
   assert.deepEqual([h.finished, h.ended, h.dry, h.unmarked], [1, 2, 1, 1])
   assert.deepEqual(h.runs.map((r) => r.state), ['claimed', 'failed', 'running'])
@@ -58,4 +58,12 @@ test('a stopped session is not a failure', () => {
   const l = live(start(1, 0), { type: 'attempt', step: 'v', attempt: { n: 1, usd: 0, dir: 'v/1', ended: 'cancelled', failure: cancelled }, ts: 1000 })
   const [row] = attemptRows(l, 'v', false, 0)
   assert.deepEqual([row!.state, row!.failure], ['stopped', undefined])
+})
+
+test('a transcript line split across two polls is read whole, never as a fragment', () => {
+  const line = '{"type":"message_end","message":{"role":"assistant","content":[]}}\n'
+  const first = wholeLines('', `{"type":"turn_start"}\n${line.slice(0, 20)}`)
+  assert.deepEqual(first, { text: '{"type":"turn_start"}\n', rest: line.slice(0, 20) })
+  assert.deepEqual(wholeLines(first.rest, line.slice(20)), { text: line, rest: '' })
+  assert.deepEqual(wholeLines('{"a":', '1'), { text: '', rest: '{"a":1' })
 })

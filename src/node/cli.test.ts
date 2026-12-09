@@ -1220,3 +1220,21 @@ test('a run with no agent binary swapped in is not a dry run', () => {
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(readLog(t.runDir(r.stdout))[0]!.event, { type: 'start', dry: false })
 })
+
+test('a missing result blames the turns cap only when the session reached it', () => {
+  const t = repo()
+  const bin = scriptBin(t, 'quiet.mjs', [
+    `process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', session_id: 's1', total_cost_usd: 0.01, num_turns: 3, result: 'done' }) + '\\n')`,
+    'process.exit(0)',
+  ].join('\n'))
+  const hintFor = (turns: number) => {
+    const file = jsonRoutine(t, `turns-${turns}.json`, {
+      name: 'turns', ...manual,
+      blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'example', prompt: 'go', budget: { turns } } }],
+    })
+    const r = t.cliRun(['run', file, '--yes', '--claude-bin', bin])
+    return /^Hint: (.*)$/m.exec(r.stderr)?.[1] ?? r.stderr
+  }
+  assert.doesNotMatch(hintFor(40), /budget\.turns/)
+  assert.match(hintFor(3), /budget\.turns cap of 3/)
+})

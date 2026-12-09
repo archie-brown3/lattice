@@ -107,3 +107,10 @@ export function nowText(entry: { kind: string; text: string }): string {
   } catch { /* not an argument object: the name alone says enough */ }
   return typeof subject === 'string' ? `${call[1]}: ${subject.replace(/^cd \S+ && /, '').replace(/\s+/g, ' ')}` : call[1]!
 }
+
+/** A poll can end mid-line: the whole lines so far, and the unfinished tail to put before the next chunk. */
+export function wholeLines(carry: string, chunk: string): { text: string; rest: string } {
+  const all = carry + chunk
+  const end = all.lastIndexOf('\n') + 1
+  return { text: all.slice(0, end), rest: all.slice(end) }
+}

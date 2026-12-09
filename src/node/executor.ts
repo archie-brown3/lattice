@@ -360,7 +360,9 @@ export function createExecutor(d: ExecutorDeps): Executor {
     if (typeof result === 'string') {
       throw fail(classifyContractFailure({
         reason: result, at: s.id, attempt: n, harness: stepHarness, logStream: `agent--${s.id}--${n}`,
-        turns: a.budget?.turns, lastMessage: out.lastMessage,
+        // The cap is only the likely cause when the session actually reached it.
+        turns: a.budget?.turns !== undefined && out.turns >= a.budget.turns ? a.budget.turns : undefined,
+        lastMessage: out.lastMessage,
       }))
     }
 

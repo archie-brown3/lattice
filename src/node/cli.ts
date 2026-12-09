@@ -40,6 +40,7 @@ const SKILL_FILE = fileURLToPath(new URL('../../skills/lattice/SKILL.md', import
 const USAGE =
   'usage: graph validate <file> [--json]\n' +
   '       graph run <file> [--yes] [--json] [--inbox] [--verbose] [--harness claude|agy|pi] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>]\n' +
+  '                 (any of --claude-bin, --agy-bin or --pi-bin marks the run dry)\n' +
   '       graph ui [--port 4317] [--host 127.0.0.1] [--token <secret>] [--allow-host <host>]\n' +
   '       graph env list|add|rm|ping ...\n' +
   '       graph project list [--json]\n' +
