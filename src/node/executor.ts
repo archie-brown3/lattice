@@ -14,6 +14,7 @@ import { run, type Attempt, type Executor, type RunEvent } from '../core/run.ts'
 import { walk } from '../core/walk.ts'
 import type { Harness } from '../api-types.ts'
 import type { Host, SessionOutcome, SessionSpec } from './host-claude.ts'
+import { isClaudeAlias } from './host-pi.ts'
 import { snapshotRoles, type RoleKit } from './role-kit.ts'
 import { createRun, type RunFolder } from './run-folder.ts'
 
@@ -30,6 +31,8 @@ export type ExecutorDeps = {
   model?: string
   effort?: Effort
   judgeUsd: number
+  /** Something the person should hear that does not fail the run. */
+  warn?: (message: string) => void
   calls?: Record<string, Routine> // every routine reachable by call, keyed by path.normalize(call.routine); Task F loads it
   kits?: Record<string, RoleKit> // given: reuse these role kits instead of snapshotting (child runs)
   /** Every chunk an inner harness or a command writes, for a live view. `stream` is the log stream id it belongs to. */
@@ -167,6 +170,10 @@ export function createExecutor(d: ExecutorDeps): Executor {
   const answer = d.answer ?? (async () => undefined)
   const defaultHarness: Harness = d.harness ?? 'claude'
   const hostFor = (h: Harness): Host => d.hosts?.[h] ?? d.host
+  /** `asked` is the model somebody chose, never a built-in default. */
+  const warnDropped = (harness: Harness, asked: string | undefined) => {
+    if (harness === 'pi' && asked && isClaudeAlias(asked)) d.warn?.(`pi ignores the Claude model '${asked}'; using pi's default`)
+  }
   // Snapshot every referenced role (with its skills and hooks) once at run start.
   const callees = d.calls ?? {}
   const kits = d.kits ?? snapshotRoles({ repo: d.repo, home, runDir: d.run.dir, roles: [d.routine, ...Object.values(callees)].flatMap(referencedRoles) })
@@ -322,6 +329,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       }),
       signal: ctx.signal,
     }
+    warnDropped(stepHarness, model)
     const out = prior ? await stepHost.resume(prior, spec) : await stepHost.start(spec)
     if (out.session) sessions.set(sessionKey, out.session)
     spent = out.usd
@@ -338,7 +346,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
       role: kit.name, pluginDir: spec.pluginDir, skills: kit.skills, hooks: kit.hooks,
       hookEvents: out.hooks ?? [], unexpected,
       instructionsFile: rel('instructions.md'), sources, cut,
-      model, effort, budget: a.budget, loaded: out.loaded,
+      model, ...(out.loaded?.model ? { loadedModel: out.loaded.model } : {}), effort, budget: a.budget, loaded: out.loaded,
       ended: out.ended, usd: out.usd, turns: out.turns,
     }
     // Written before the result is checked, so a failed attempt has a manifest too.
@@ -445,8 +453,9 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const prompt = `Inspect (${inspects.join(', ')}) and return JSON with score (0..1), reason, and citations (exact quotes from inspected files/transcripts).\n\nOutputs under judgment:\n${JSON.stringify(seen, null, 2)}`
 
     // A judge's own model wins. Otherwise only a harness that cannot take the Claude `haiku` alias (pi drops it)
-    // runs the run-level model. The run-level effort is never a judge's: reasoning level is the author's per-judge choice.
+    // runs the run-level model. A judge gets no effort: it runs at the harness's default reasoning level.
     const judgeModel = cond.model ?? ((defaultHarness === 'pi' || defaultHarness === 'agy' ? d.model : undefined) ?? JUDGE_MODEL)
+    warnDropped(defaultHarness, cond.model ?? d.model)
     const out = await hostFor(defaultHarness).start({
       // A judge needs only what it inspects: safe mode drops the personal plugins, skills and MCP servers (a
       // ~130k-token prefix, and a way round `inspects`); deny rules and the instructions file still apply.

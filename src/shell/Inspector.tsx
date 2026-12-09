@@ -9,7 +9,7 @@ import { forEnv, remoteResumeCommand } from './client.ts'
 import type { Editor } from './editor.ts'
 import { RunReport, type RunSource } from './Diagnostics.tsx'
 import { attemptRows, resultWords, STATE_WORD, stateLine } from './diagnostics.ts'
-import { inspect, manifestView, maxTurnsNoLimit, money, resumeCommand, stepHarnessOptions, toggleMaxTurnsNoLimit } from './inspect.ts'
+import { EFFORT_LABELS, inspect, manifestView, maxTurnsNoLimit, money, resumeCommand, stepHarnessOptions, toggleMaxTurnsNoLimit } from './inspect.ts'
 
 const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
 
@@ -217,7 +217,7 @@ function EditFields({ block, editor, harnesses, onRemoved }: { block: Block; edi
               <span>Reasoning</span>
               <select value={agentRun.effort ?? ''} onChange={(e) => set('run.effort', e.target.value || undefined)}>
                 <option value="">Run default</option>
-                {stepEfforts.map((level) => <option key={level} value={level}>{level}</option>)}
+                {stepEfforts.map((level) => <option key={level} value={level}>{EFFORT_LABELS[level]}</option>)}
               </select>
             </label>
           </div>

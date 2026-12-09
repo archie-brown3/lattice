@@ -264,6 +264,38 @@ test('graph set run.harness sets/unsets and mixed-harness routines route each st
   assert.equal(checkManifest.effort, 'high', 'step omitted effort so it inherited the run default')
 })
 
+test('pi: step manifests record the model that loaded, and a dropped Claude alias is warned about once per run', () => {
+  const fakePi = here('./fixtures/fake-pi-agent.mjs')
+  chmodSync(fakePi, 0o755)
+  const t = repo()
+  const file = path.join(t.dir, 'aliases.json')
+  const step = (id: string) => ({ id, kind: 'step', out: ['done'], run: { kind: 'agent', role: 'example', model: 'sonnet', prompt: 'hi', budget: { usd: 0.1 } } })
+  writeFileSync(file, JSON.stringify({ name: 'aliases', trigger: { kind: 'manual' }, blocks: [step('draft'), step('check')] }))
+  const r = t.cliRun(['run', file, '--yes', '--json', '--harness', 'pi', '--pi-bin', fakePi])
+  assert.equal(r.code, 0, r.stderr)
+  const manifest = JSON.parse(readFileSync(path.join(t.runDir(r.stdout), 'draft/1/manifest.json'), 'utf8'))
+  assert.equal(manifest.model, 'sonnet')
+  assert.equal(manifest.loadedModel, 'anthropic/claude-sonnet-4-6')
+  assert.deepEqual(r.stderr.split('\n').filter((l) => l.includes('ignores')), ["pi ignores the Claude model 'sonnet'; using pi's default"])
+})
+
+// A judge's built-in `haiku` default is nobody's choice, so dropping it says nothing.
+test('pi: no alias warning when no one asked for a Claude model', () => {
+  const fakePi = here('./fixtures/fake-pi-agent.mjs')
+  const t = repo()
+  const file = path.join(t.dir, 'judged.json')
+  writeFileSync(file, JSON.stringify({
+    name: 'judged', trigger: { kind: 'manual' },
+    blocks: [
+      { id: 'work', kind: 'step', out: ['done'], run: { kind: 'agent', role: 'example', prompt: 'hi', budget: { usd: 0.1 } } },
+      { id: 'gate', kind: 'gate', pass: { kind: 'judge', criteria: ['good'], inspects: ['files'] }, onFail: 'stop' },
+    ],
+  }))
+  const r = t.cliRun(['run', file, '--yes', '--json', '--harness', 'pi', '--pi-bin', fakePi])
+  assert.ok(existsSync(path.join(t.runDir(r.stdout), 'judges/1/manifest.json')), r.stderr)
+  assert.doesNotMatch(r.stderr, /ignores/)
+})
+
 // ── App Shell Task C: --inbox, the pid file, stopping ─────────────
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))

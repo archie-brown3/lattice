@@ -4,10 +4,10 @@ import type { Effort, RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { harnessOptions, reconcileStart, reconcileTarget, startRules } from './client.ts'
 import { copyText } from './logs-view.ts'
+import { EFFORT_LABELS } from './inspect.ts'
 
 /** The reasoning levels shown before the server has said which ones a harness takes. */
 const FALLBACK_EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-const EFFORT_LABELS: Record<Effort, string> = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 
 /** A harness's models as options, grouped by provider when it names one (pi does). */
 const modelOptions = (models: ModelOption[]) => {

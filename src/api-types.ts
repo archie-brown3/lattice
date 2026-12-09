@@ -1,4 +1,4 @@
-// The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types only, so both sides import it
+// The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types, plus the harness list re-exported from the model, so both sides import it
 // and a future daemon implements exactly this. No UI module imports `src/node/*`.
 import { HARNESSES, type Effort, type Escalation, type Harness, type Routine, type RunState } from './core/model.ts'
 import type { FailureInfo } from './core/failures.ts'

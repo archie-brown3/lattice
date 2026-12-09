@@ -584,7 +584,10 @@ async function main(argv: string[]): Promise<number> {
       else say(line)
     }
   }
-  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, hosts, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream })
+  // Once per run, however many steps, judges and child runs hit it.
+  let warned = false
+  const warnOnce = (message: string) => { if (!warned) warn(message); warned = true }
+  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, hosts, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream, warn: warnOnce })
   // What the run has spent so far, failed attempts and judges included, so a Stop can still say it.
   let spent = 0
   const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionSpec } from './host-claude.ts'
-import { resume, start } from './host-pi.ts'
+import { parseStructured, resume, start } from './host-pi.ts'
 
 const fake = new URL('./fixtures/fake-pi.mjs', import.meta.url).pathname
 chmodSync(fake, 0o755)
@@ -161,4 +161,14 @@ test('pi skips --model for Claude aliases so it falls back to its own default', 
   const real = setup('success', { model: 'openai/gpt-5.4' })
   await start(real.spec)
   assert.equal(real.argv()[real.argv().indexOf('--model') + 1], 'openai/gpt-5.4')
+})
+
+test('pi structured output: a fenced block after a prose preamble, a fence alone, bare JSON, and a trailing object', () => {
+  const verdict = { score: 0.5, reason: 'a {brace} and a ``` fence', citations: [] }
+  const json = JSON.stringify(verdict)
+  assert.deepEqual(parseStructured(`I checked the files; it's mostly there.\n\n\`\`\`json\n${json}\n\`\`\`\nDone.`), verdict)
+  assert.deepEqual(parseStructured(`\`\`\`json\n${json}\n\`\`\``), verdict)
+  assert.deepEqual(parseStructured(json), verdict)
+  assert.deepEqual(parseStructured(`A { stray brace, then {"score":0} and finally ${json} thanks`), verdict)
+  assert.equal(parseStructured('no verdict here {'), undefined)
 })

@@ -11,6 +11,8 @@ import { captureStderr } from './host-io.ts'
 
 const READONLY_TOOLS = 'read,grep,find,ls'
 const CLAUDE_ALIASES = new Set(['haiku', 'sonnet', 'opus'])
+/** pi would resolve a Claude alias to an Anthropic model, so it is left out and pi uses its own default. */
+export const isClaudeAlias = (model: string) => CLAUDE_ALIASES.has(model)
 
 export function start(spec: SessionSpec): Promise<SessionOutcome> {
   return session(spec, ['--session-id', randomUUID()])
@@ -39,12 +41,29 @@ function extractText(content: unknown): string {
     .join('\n')
 }
 
-function parseStructured(text: string): unknown {
-  const trimmed = text.trim()
-  if (!trimmed) return undefined
-  const fenced = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i)
-  const candidate = fenced ? fenced[1]!.trim() : trimmed
-  try { return JSON.parse(candidate) } catch { return undefined }
+const parse = (text: string): unknown => {
+  try { return JSON.parse(text) } catch { return undefined }
+}
+
+/** The last outermost `{...}` in the text that is valid JSON; a stray brace in the prose is skipped. */
+function lastObject(text: string): unknown {
+  let found: unknown
+  for (let from = text.indexOf('{'); from !== -1; from = text.indexOf('{', from + 1)) {
+    for (let to = text.lastIndexOf('}'); to > from; to = text.lastIndexOf('}', to - 1)) {
+      const value = parse(text.slice(from, to + 1))
+      if (value === undefined) continue
+      found = value
+      from = to
+      break
+    }
+  }
+  return found
+}
+
+/** The JSON in a reply: the whole of it, else its first ```json block, else its last object. */
+export function parseStructured(text: string): unknown {
+  const fenced = text.match(/^[ \t]*```json[ \t]*\r?\n([\s\S]*?)^[ \t]*```/im)
+  return parse(text.trim()) ?? (fenced ? parse(fenced[1]!) : undefined) ?? lastObject(text)
 }
 
 function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
@@ -66,8 +85,7 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     if (spec.settings !== 'safe') exclude.push('mcp__*')
   }
   args.push('--exclude-tools', exclude.join(','))
-  // A Claude alias would resolve inside pi to an Anthropic model; leaving it out lets pi use its own default.
-  if (spec.model && !CLAUDE_ALIASES.has(spec.model)) args.push('--model', spec.model)
+  if (spec.model && !isClaudeAlias(spec.model)) args.push('--model', spec.model)
   if (spec.effort) args.push('--thinking', spec.effort)
   args.push('--', buildPrompt(spec))
 
@@ -83,8 +101,8 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     let failed: string | undefined
     let lastAssistant: { stopReason?: string; errorMessage?: string; text: string } | undefined
 
-    // `pi -p --mode json` reads stdin when it is a pipe and waits for EOF before it starts, so leaving stdin
-    // inherited hangs every real run. Nothing is ever written to pi's stdin: give it /dev/null.
+    // `pi -p --mode json` reads stdin when it is a pipe and waits for EOF before it starts, so an unclosed
+    // stdin pipe hangs every real run. Nothing is ever written to pi's stdin: give it /dev/null.
     const child = spawn(spec.bin ?? 'pi', args, { cwd: spec.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     const transcript = child.stdout.pipe(createWriteStream(spec.transcript))
     transcript.on('error', (e) => { failed = e.message; child.kill('SIGTERM') })

@@ -8,6 +8,8 @@ import { conditionOf, failureReason, inspected, money } from '../graph.ts'
 
 export { money }
 
+export const EFFORT_LABELS: Record<Effort, string> = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+
 export type Inspection = {
   summary: { kind: string; title: string; state?: RunState; line?: string; reason?: string }
   details: [label: string, value: string][]
@@ -111,7 +113,7 @@ export function manifestView(manifest: unknown) {
     : harness === 'agy' ? `Your agy setup (${count(tools.length, 'tool')})`
     : `Your Claude Code setup (${count(plugins.length, 'plugin')}, ${count(tools.length, 'tool')})`
   const note = safe ? 'Judges run in safe mode, without your setup.'
-    : harness === 'pi' ? m.settings === 'inherit' ? 'This session ran with your own pi setup, context files included.' : "Sessions add the role's skills; your own context files stay out."
+    : harness === 'pi' ? m.settings === 'inherit' ? 'This session ran with your own pi setup, context files included.' : "Sessions get the project's CLAUDE.md and AGENTS.md from Lattice, plus the role's skills; your personal context files stay out."
     : harness === 'agy' ? m.settings === 'inherit' ? 'This session ran with your whole setup as is.' : 'Sessions load your own setup, with slash commands off.'
     : m.settings === 'inherit' ? 'This session inherited your whole setup, your personal CLAUDE.md included.'
     : "Sessions load your setup plus the role's skills; your personal CLAUDE.md stays out."
