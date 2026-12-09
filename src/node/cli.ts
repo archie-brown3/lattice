@@ -597,10 +597,11 @@ async function main(argv: string[]): Promise<number> {
     ...(inner.call ? { call: (c: Parameters<NonNullable<typeof inner.call>>[0], ctx: Parameters<NonNullable<typeof inner.call>>[1]) => tally(inner.call!(c, ctx)) } : {}),
   }
 
+  // Every run records its process, so the app shows a run started in a terminal as running and can stop it.
+  writeFileSync(path.join(folder.dir, 'pid'), String(process.pid))
   if (useInbox) {
     // The app that started this run may go away; a closed pipe must not end a run that is waiting on a question.
     process.stdout.on('error', () => {}); process.stderr.on('error', () => {})
-    writeFileSync(path.join(folder.dir, 'pid'), String(process.pid))
     say(JSON.stringify({ started: folder.id, dir: folder.dir }))
   }
   if (!json) { say(`Run ${folder.id}\nFolder ${folder.dir}\nWatch  ${CANVAS}/?run=${folder.id}\nHarness ${harness}\nCost ceiling: ${ceilingText}`) }
@@ -627,7 +628,7 @@ async function main(argv: string[]): Promise<number> {
   const stop = new AbortController()
   let stopNow!: () => void
   const stopRequested = new Promise<void>((r) => { stopNow = r })
-  if (useInbox) process.on('SIGTERM', () => {
+  process.on('SIGTERM', () => {
     if (stopping) return // the group signal below reaches us too
     stopping = true
     stop.abort() // the runner ends its steps and any child runs cancelled, which kills their sessions

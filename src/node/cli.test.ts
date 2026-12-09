@@ -385,12 +385,12 @@ test('SIGTERM logs a stop and ends failed', async () => {
   await until(() => { try { process.kill(agent, 0); return false } catch { return true } })
 })
 
-test('without --inbox nothing changes', () => {
+test('without --inbox the output is unchanged, and the run still records its pid for the app', () => {
   const t = repo()
   const r = t.cliRun(['run', fixture('limit-loop'), '--json', ...withFake])
   assert.equal(r.stdout.trim().split('\n').length, 1)
   const dir = t.runDir(r.stdout)
-  assert.ok(!existsSync(path.join(dir, 'pid')) && !existsSync(path.join(dir, 'questions.jsonl')))
+  assert.ok(existsSync(path.join(dir, 'pid')) && !existsSync(path.join(dir, 'questions.jsonl')))
 })
 
 // ── Phase 7 Task D: CLI editing commands and projectOf ────────────
