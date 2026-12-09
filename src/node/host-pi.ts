@@ -59,10 +59,13 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     if (skillsDir && existsSync(skillsDir)) args.push('--skill', skillsDir)
   }
 
+  // A headless session ends with its turn, so a background job (pi extensions' bg_* tools) never reports back and the step never writes its result.
+  const exclude = ['bg_*']
   if (spec.readonly) {
     args.push('--tools', READONLY_TOOLS)
-    if (spec.settings !== 'safe') args.push('--exclude-tools', 'mcp__*')
+    if (spec.settings !== 'safe') exclude.push('mcp__*')
   }
+  args.push('--exclude-tools', exclude.join(','))
   // A Claude alias would resolve inside pi to an Anthropic model; leaving it out lets pi use its own default.
   if (spec.model && !CLAUDE_ALIASES.has(spec.model)) args.push('--model', spec.model)
   if (spec.effort) args.push('--thinking', spec.effort)

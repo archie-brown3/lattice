@@ -42,6 +42,8 @@ test('pi start passes flags, parses session/cost/turns/loaded, and records trans
   assert.equal(a[a.indexOf('--thinking') + 1], 'high')
   assert.ok(a.includes('--no-context-files'))
   assert.equal(a[a.indexOf('--skill') + 1], join(pluginDir, 'skills'))
+  // Headless: a background job would never report back, so its tools are off.
+  assert.equal(a[a.indexOf('--exclude-tools') + 1], 'bg_*')
   assert.equal(a.at(-2), '--')
   assert.equal(a.at(-1), 'do the work')
   assert.ok(readFileSync(spec.transcript, 'utf8').includes('"type":"agent_settled"'))
