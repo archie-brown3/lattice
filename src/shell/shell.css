@@ -278,10 +278,6 @@ select.btn.env-pick { max-width: 145px; }
 .logs-line[data-kind='result'] { color: var(--ok); }
 .logs-line[data-kind='error'] { color: var(--bad); }
 .logs-line[data-kind='system'] { color: var(--t3); font-style: italic; }
-.logs-long:not([data-expanded]) .logs-line-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; cursor: pointer; }
-.logs-toggle { all: unset; display: inline-block; margin-top: 2px; font: 11px var(--sans); font-style: normal; color: var(--t3); cursor: pointer; }
-.logs-toggle:hover { color: var(--t1); text-decoration: underline; }
-.logs-toggle:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; border-radius: 3px; }
 .logs-empty { margin: 0; color: var(--t3); }
 .logs-jump { position: absolute; right: 16px; bottom: 16px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
 

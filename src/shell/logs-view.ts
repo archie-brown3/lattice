@@ -7,9 +7,6 @@ import { formatTranscriptEntries } from '../core/log-format.ts'
 const MAX_LINES = 5000
 /** One poll's buffer cannot grow past this; anything older is dropped from the top. */
 const MAX_CHARS = 4_000_000
-/** Any line taller or longer than this starts clamped in the Logs tab and expands in place on click. */
-export const CLAMP_LINES = 4
-export const CLAMP_CHARS = 320
 
 // The sections of the stream list, in reading order: what ran the run, the agents (and their stderr), the commands
 // its checks ran, then the judges. A judge's stderr belongs beside the judge, not among the agent attempts, so it is
@@ -30,25 +27,6 @@ export type LogLine = { kind: string; text: string }
 const TROUBLE_RE = /\b(?:error|errors|warn|warning|failed|failure|fatal|exception|traceback|panic|unauthorized|denied)\b/i
 
 const errorLine = (line: LogLine) => line.kind === 'error' || TROUBLE_RE.test(line.text)
-
-/** Whether a line in any stream is too long to show comfortably and should start clamped with a click-to-expand toggle. */
-export function isLongLine(text: string): boolean {
-  const trimmed = text.replace(/\n+$/, '')
-  if (trimmed.length > CLAMP_CHARS) return true
-  let breaks = 0
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed.charCodeAt(i) === 10 && ++breaks >= CLAMP_LINES) return true
-  }
-  return false
-}
-
-/** Toggles one line index in an expanded set without mutating the previous set. */
-export function toggleExpanded(prev: ReadonlySet<number>, index: number): Set<number> {
-  const next = new Set(prev)
-  if (next.has(index)) next.delete(index)
-  else next.add(index)
-  return next
-}
 
 /**
  * A stream's raw text as readable lines. Agent and judge transcripts are JSONL, so `formatted` turns each event into

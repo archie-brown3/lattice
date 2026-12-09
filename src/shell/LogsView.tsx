@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LogStream } from '../api-types.ts'
 import type { Live } from '../demo.ts'
 import { forEnv } from './client.ts'
-import { copyText, groupStreams, isLongLine, mergeChunk, renderLogLines, toggleExpanded, type LogBuffer } from './logs-view.ts'
+import { copyText, groupStreams, mergeChunk, renderLogLines, type LogBuffer } from './logs-view.ts'
 
 const STREAM_MS = 1_000
 const STREAM_SLOW_MS = 10_000
@@ -33,7 +33,6 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   const [formatted, setFormatted] = useState(true)
   const [errorsOnly, setErrorsOnly] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [expanded, setExpanded] = useState<{ key?: string; indices: Set<number> }>({ indices: new Set() })
   const term = useRef<HTMLDivElement>(null)
   // The byte offset to resume from, kept per stream: ending a run must not reread the whole tail and double the text.
   const read = useRef<{ id?: string; offset?: number }>({})
@@ -116,13 +115,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   // eslint-disable-next-line react/preserve-manual-memoization
   const lines = useMemo(() => renderLogLines(text, { kind: activeKind, formatted, errorsOnly }), [text, activeKind, formatted, errorsOnly])
   const wrongStream = streams !== undefined && wanted !== active
-  const expandable = activeKind === 'agent' || activeKind === 'judge'
-  const expandKey = `${active}:${formatted}:${errorsOnly}`
-  const expandedSet = expanded.key === expandKey ? expanded.indices : new Set<number>()
-  const toggleLine = (i: number) => setExpanded((prev) => ({
-    key: expandKey,
-    indices: toggleExpanded(prev.key === expandKey ? prev.indices : new Set(), i),
-  }))
+  const transcript = activeKind === 'agent' || activeKind === 'judge'
 
   const onScroll = () => {
     const el = term.current
@@ -167,7 +160,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
         <div className="logs-bar">
           <span className="logs-title">{activeStream ? labelOf(activeStream) : 'Outer harness'}</span>
           {wrongStream && <span className="logs-wrong" title={wanted}>Stream not found, showing the outer harness</span>}
-          {expandable && (
+          {transcript && (
             <div className="logs-seg" role="group" aria-label="Transcript format">
               <button aria-pressed={formatted ? 'true' : 'false'} onClick={() => setFormatted(true)}>Formatted</button>
               <button aria-pressed={formatted ? 'false' : 'true'} onClick={() => setFormatted(false)}>Raw</button>
@@ -193,28 +186,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
         <div className="logs-term" ref={term} onScroll={onScroll} tabIndex={0}>
           {lines.length === 0
             ? <p className="logs-empty">{chunkError ?? (live ? 'Waiting for output…' : errorsOnly ? 'Nothing that looks like an error.' : 'This stream is empty.')}</p>
-            : lines.map((line, i) => {
-              if (!isLongLine(line.text)) return <div className="logs-line" data-kind={line.kind} key={i}>{line.text}</div>
-              const open = expandedSet.has(i)
-              return (
-                <div className="logs-line logs-long" data-kind={line.kind} data-expanded={open || undefined} key={i}>
-                  <div
-                    className="logs-line-text"
-                    onClick={!open ? () => { if (!getSelection()?.toString()) toggleLine(i) } : undefined}
-                  >
-                    {line.text}
-                  </div>
-                  <button
-                    type="button"
-                    className="logs-toggle"
-                    aria-expanded={open}
-                    onClick={() => toggleLine(i)}
-                  >
-                    {open ? 'Show less' : 'Show more'}
-                  </button>
-                </div>
-              )
-            })}
+            : lines.map((line, i) => <div className="logs-line" data-kind={line.kind} key={i}>{line.text}</div>)}
         </div>
         {!pinned && <button className="btn accent logs-jump" onClick={jump}>Jump to live</button>}
       </section>

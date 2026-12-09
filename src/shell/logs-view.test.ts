@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { groupStreams, isLongLine, mergeChunk, renderLogLines, toggleExpanded } from './logs-view.ts'
+import { groupStreams, mergeChunk, renderLogLines } from './logs-view.ts'
 
 test('groupStreams organizes streams into Harness, Agents, Commands, and Judges', () => {
   const groups = groupStreams([
@@ -103,21 +103,6 @@ test('renderLogLines expands multi-block transcript events without truncation', 
   assert.ok(lines[0]!.text.includes(longText))
   assert.ok(lines[2]!.text.includes(longText))
   assert.ok(lines[3]!.text.includes(longText))
-})
-
-test('isLongLine and toggleExpanded drive clamp/expand across every stream', () => {
-  assert.equal(isLongLine('short single line'), false)
-  assert.equal(isLongLine('a\nb\nc\nd'), false)
-  assert.equal(isLongLine('a\nb\nc\nd\n'), false, 'trailing newline on a 4-line snippet does not clamp')
-  assert.equal(isLongLine('a\nb\nc\nd\ne'), true, 'more than 4 lines is clamped')
-  assert.equal(isLongLine('x'.repeat(321)), true, 'over 320 chars is clamped')
-
-  const empty = new Set<number>()
-  const opened = toggleExpanded(empty, 3)
-  assert.equal(empty.has(3), false, 'does not mutate input set')
-  assert.equal(opened.has(3), true)
-  const closed = toggleExpanded(opened, 3)
-  assert.equal(closed.has(3), false)
 })
 
 test('a document stream is one row, and a tool result joins its call row', () => {
