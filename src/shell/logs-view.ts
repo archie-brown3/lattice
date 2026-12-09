@@ -192,3 +192,19 @@ export async function copyText(text: string): Promise<boolean> {
     return false
   }
 }
+
+/** "42s", "3m 05s", "1h 02m": how long an attempt took. */
+export function durationText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+}
+
+/** What an attempt row says beside its name: time taken (elapsed while it runs) and what it cost. Empty when the log has no times. */
+export function timingText(t: { start?: number; end?: number; usd?: number } | undefined, running: boolean, now: number): string {
+  if (!t) return ''
+  const time = t.start === undefined ? '' : running ? durationText(now - t.start) : t.end === undefined ? '' : durationText(t.end - t.start)
+  const cost = !running && t.usd ? (t.usd < 0.01 ? '<$0.01' : `$${t.usd.toFixed(2)}`) : ''
+  return [time, cost].filter(Boolean).join(' · ')
+}

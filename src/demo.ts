@@ -20,6 +20,8 @@ export type Live = {
   log: string[]
   /** The latest attempt of each step, from the run log. */
   attempts: Record<string, Attempt>
+  /** When each attempt started and ended (ms) and what it cost, keyed `step#n`; only for runs whose log carries times. */
+  timing: Record<string, { start?: number; end?: number; usd?: number }>
   /** The attempt each step is working on right now, so a live view can follow its folder. */
   runningAttempts: Record<string, { n: number; dir: string; harness?: string; model?: string }>
   /** Every failure the run reported, oldest first. */
@@ -48,11 +50,12 @@ export type Live = {
 }
 
 export const fresh = (): Live => ({
-  states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {}, runningAttempts: {}, failures: [], system: [], commandLogs: [],
+  states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {}, timing: {}, runningAttempts: {}, failures: [], system: [], commandLogs: [],
   pins: {}, escalations: {}, routes: {}, routeValues: {}, items: {}, joins: {}, calls: {}, judges: {}, rounds: [], usd: 0, started: Date.now(),
 })
 
-export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'reset' }
+/** `ts` is when the run log wrote the event (ms), so a log view can time attempts; the demo has none. */
+export type Action = (RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'reset' }) & { ts?: number }
 
 /** How an attempt ended, for a log view: a session that exited cleanly but carries a failure (no result file, say) still failed. */
 export const endedOf = (a: Attempt): string => (a.failure ? 'error' : a.ended)
@@ -141,11 +144,14 @@ export function reduce(s: Live, a: Action): Live {
       // The attempt's files exist now, so it is no longer the one running.
       const { [a.step]: _running, ...runningAttempts } = s.runningAttempts
       const rounds = s.rounds.map((r) => ({ ...r, attempts: r.attempts.map((x) => (x.step === a.step && x.n === a.attempt.n ? { ...x, ended: endedOf(a.attempt) } : x)) }))
-      return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, runningAttempts, rounds, usd: s.usd + a.attempt.usd }
+      const k = `${a.step}#${a.attempt.n}`
+      const timing = { ...s.timing, [k]: { ...s.timing[k], ...(a.ts ? { end: a.ts } : {}), usd: a.attempt.usd } }
+      return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, timing, runningAttempts, rounds, usd: s.usd + a.attempt.usd }
     }
     case 'attempt-start': return {
       ...s,
       rounds: attachAttempt(s.rounds, a.step, a.n),
+      timing: a.ts ? { ...s.timing, [`${a.step}#${a.n}`]: { start: a.ts } } : s.timing,
       runningAttempts: {
         ...s.runningAttempts,
         [a.step]: { n: a.n, dir: a.dir, ...(a.harness ? { harness: a.harness } : {}), ...(a.model ? { model: a.model } : {}) },

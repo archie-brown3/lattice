@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LogStream } from '../api-types.ts'
 import { endedOf, type Live } from '../demo.ts'
 import { forEnv } from './client.ts'
-import { buildTree, checkText, copyText, mergeChunk, renderLogLines, TAB_LABEL, type LogBuffer, type LogUnit } from './logs-view.ts'
+import { buildTree, checkText, copyText, timingText, mergeChunk, renderLogLines, TAB_LABEL, type LogBuffer, type LogUnit } from './logs-view.ts'
 
 const STREAM_MS = 1_000
 const STREAM_SLOW_MS = 10_000
@@ -18,10 +18,10 @@ const sizeLabel = (bytes: number) =>
  * scrolling up holds the place you are reading and offers a jump back to the tail. Agent and judge transcripts are
  * formatted by default, with Raw behind a toggle; commands and stderr are always verbatim.
  */
-export function LogsView({ env, project, run, live, selectedStream, onSelectStream, system, commandLogs, rounds, attempts }: {
+export function LogsView({ env, project, run, live, selectedStream, onSelectStream, system, commandLogs, rounds, attempts, timing }: {
   env?: string; project: string; run: string; live: boolean
   selectedStream?: string; onSelectStream: (id: string) => void
-  system: Live['system']; commandLogs?: Live['commandLogs']; rounds?: Live['rounds']; attempts?: Live['attempts']
+  system: Live['system']; commandLogs?: Live['commandLogs']; rounds?: Live['rounds']; attempts?: Live['attempts']; timing?: Live['timing']
 }) {
   const [streams, setStreams] = useState<LogStream[]>()
   const [streamError, setStreamError] = useState<string>()
@@ -45,6 +45,14 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   )
   // With no stream chosen, follow the attempt that is running now; a finished run opens on its run log.
   const running = [...tree.steps, ...tree.rounds.flatMap((r) => r.units)].filter((u) => u.state === 'running').at(-1)
+  // Elapsed time on a running attempt ticks once a second, and only while one runs.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!running) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [running])
+  const timeOf = (u: LogUnit) => (u.judge ? '' : timingText(timing?.[`${u.step}#${u.n}`], u.state === 'running', now))
   const wanted = selectedStream || running?.files[0]?.id || 'harness'
   const active = streams && !streams.some((s) => s.id === wanted) ? 'harness' : wanted
   const activeStream = streams?.find((s) => s.id === active)
@@ -155,7 +163,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
         {tree.steps.length > 0 && (
           <div className="logs-group">
             <h2>Steps</h2>
-            {tree.steps.map((u) => <UnitRow key={u.key} unit={u} active={u === activeUnit} onSelect={onSelectStream} />)}
+            {tree.steps.map((u) => <UnitRow key={u.key} unit={u} time={timeOf(u)} active={u === activeUnit} onSelect={onSelectStream} />)}
           </div>
         )}
         {tree.rounds.length > 0 && (
@@ -175,7 +183,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
                     <span className="logs-sqs" aria-hidden="true">{units.map((u) => <span key={u.key} className="logs-sq" data-s={u.state} />)}</span>
                     <span className="logs-check" data-s={live ? 'running' : text === 'failed' || (round.check && !round.check.pass && /not verified|fail/i.test(round.check.detail)) ? 'failed' : undefined}>{text}</span>
                   </button>
-                  {open && units.map((u) => <UnitRow key={u.key} unit={u} nested active={u === activeUnit} onSelect={onSelectStream} />)}
+                  {open && units.map((u) => <UnitRow key={u.key} unit={u} time={timeOf(u)} nested active={u === activeUnit} onSelect={onSelectStream} />)}
                 </div>
               )
             })}
@@ -184,7 +192,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
         {tree.judges.length > 0 && (
           <div className="logs-group">
             <h2>Judges</h2>
-            {tree.judges.map((u) => <UnitRow key={u.key} unit={u} active={u === activeUnit} onSelect={onSelectStream} />)}
+            {tree.judges.map((u) => <UnitRow key={u.key} unit={u} time={timeOf(u)} active={u === activeUnit} onSelect={onSelectStream} />)}
           </div>
         )}
         {!streams && <p className="empty">{streamError ?? 'Loading streams…'}</p>}
@@ -255,13 +263,13 @@ function StreamRow({ id, name, size, live, active, onSelect }: { id: string; nam
 }
 
 /** One attempt or judge: a row that opens its transcript, with the other files as tabs once it is open. */
-function UnitRow({ unit, nested, active, onSelect }: { unit: LogUnit; nested?: boolean; active: boolean; onSelect: (id: string) => void }) {
+function UnitRow({ unit, time, nested, active, onSelect }: { unit: LogUnit; time: string; nested?: boolean; active: boolean; onSelect: (id: string) => void }) {
   return (
     <button className="logs-item" data-nested={nested ? '' : undefined} aria-current={active ? 'true' : undefined} onClick={() => onSelect(unit.files[0]!.id)} title={unit.key}>
       <span className="logs-sq" data-s={unit.state} aria-hidden="true" />
       <span className="logs-name">{unit.label}</span>
       {unit.state === 'failed' && <span className="logs-fail">failed</span>}
-      <span className="logs-size">{unit.judge ? '' : `#${unit.n}`}</span>
+      <span className="logs-size">{unit.judge ? '' : time || `#${unit.n}`}</span>
     </button>
   )
 }

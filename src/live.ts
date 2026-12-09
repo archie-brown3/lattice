@@ -26,9 +26,9 @@ export function parseLog(text: string): LogLine[] {
   return lines
 }
 
-/** Log lines after `after`, as the demo's actions. The run's own `end` line finishes it. */
+/** Log lines after `after`, as the demo's actions. Attempt events carry the time the log wrote them, for timing. The run's own `end` line finishes it. */
 export function toActions(lines: LogLine[], after: number): Action[] {
-  return lines.filter((l) => l.seq > after).map((l) => l.event)
+  return lines.filter((l) => l.seq > after).map((l) => (l.event.type === 'attempt-start' || l.event.type === 'attempt' ? { ...l.event, ts: Date.parse(l.at) } : l.event))
 }
 
 /** `base` is a run's URL prefix, ending in a slash. */

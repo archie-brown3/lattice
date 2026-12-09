@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { LogStream } from '../api-types.ts'
 import type { Round } from '../demo.ts'
-import { buildTree, checkText, mergeChunk, readableResult, renderLogLines } from './logs-view.ts'
+import { buildTree, checkText, durationText, timingText, mergeChunk, readableResult, renderLogLines } from './logs-view.ts'
 
 const file = (id: string, kind: LogStream['kind'], step: string | undefined, attempt: number | undefined, extra: Partial<LogStream> = {}): LogStream =>
   ({ id, label: id, kind, ...(step ? { step } : {}), ...(attempt !== undefined ? { attempt } : {}), size: 10, live: false, ...extra })
@@ -165,4 +165,14 @@ test('a document stream is one row, and a tool result joins its call row', () =>
   const failed = renderLogLines(pi, { kind: 'agent', formatted: true, errorsOnly: false })
   assert.equal(failed.length, 1)
   assert.equal(failed[0]!.kind, 'error')
+})
+
+test('durationText and timingText: time taken, elapsed while running, cost once finished', () => {
+  assert.equal(durationText(42_000), '42s')
+  assert.equal(durationText(185_000), '3m 05s')
+  assert.equal(durationText(3_720_000), '1h 02m')
+  assert.equal(timingText({ start: 1000, end: 73_000, usd: 0.2149 }, false, 0), '1m 12s · $0.21')
+  assert.equal(timingText({ start: 1000, usd: 0 }, true, 31_000), '30s')
+  assert.equal(timingText({ start: 1000, end: 2000, usd: 0.001 }, false, 0), '1s · <$0.01')
+  assert.equal(timingText(undefined, false, 0), '')
 })

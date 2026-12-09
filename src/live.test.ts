@@ -21,7 +21,7 @@ const lines: LogLine[] = [
 test('log lines map to the demo actions', () => {
   assert.deepEqual(toActions(lines, -1), [
     { type: 'step', id: 'actuator', state: 'running' },
-    { type: 'attempt', step: 'actuator', attempt },
+    { type: 'attempt', step: 'actuator', attempt, ts: Date.parse(at) },
     { type: 'step', id: 'actuator', state: 'claimed' },
     { type: 'exit', at: 'loop-review', state: 'limit', reason: 'hit its limit of 5 iterations' },
     // The runner's own last line tells the canvas the run is over.
@@ -308,4 +308,13 @@ test('an attempt whose session exited cleanly but carries a failure counts as fa
     { seq: 2, at, event: { type: 'attempt', step: 'verify', attempt: { n: 1, usd: 0, dir: 'verify/1', ended: 'success', failure } } },
   ]
   assert.equal(toActions(log, -1).reduce(reduce, fresh()).rounds[0]!.attempts[0]!.ended, 'error')
+})
+
+test('attempt timing: start and end come from the log line times, cost from the attempt', () => {
+  const lines = [
+    { seq: 0, at: '2026-12-09T10:00:00.000Z', event: { type: 'attempt-start' as const, step: 'build', n: 1, dir: 'build/1' } },
+    { seq: 1, at: '2026-12-09T10:01:12.000Z', event: { type: 'attempt' as const, step: 'build', attempt: { n: 1, usd: 0.5, dir: 'build/1', ended: 'success' } } },
+  ]
+  const live = toActions(lines, -1).reduce(reduce, fresh())
+  assert.deepEqual(live.timing['build#1'], { start: Date.parse(lines[0]!.at), end: Date.parse(lines[1]!.at), usd: 0.5 })
 })
