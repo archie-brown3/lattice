@@ -7,18 +7,32 @@ import type { Live } from '../demo.ts'
 import type { PaletteKind } from './blocks.ts'
 import { forEnv, remoteResumeCommand } from './client.ts'
 import type { Editor } from './editor.ts'
+import { RunReport, type RunSource } from './Diagnostics.tsx'
+import { attemptRows, resultWords, STATE_WORD, stateLine } from './diagnostics.ts'
 import { inspect, manifestView, maxTurnsNoLimit, money, resumeCommand, stepHarnessOptions, toggleMaxTurnsNoLimit } from './inspect.ts'
 
-const WORD = { idle: 'Not started', running: 'Running', waiting: 'Waiting on you', claimed: 'Claimed', verified: 'Verified', done: 'Done', limit: 'Hit its limit', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled' } as const
 const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
 
-/** The Node Inspector: three levels of one block, over the canvas's right edge. Summary always; Details open in Design; Engineering closed. */
-export function Inspector({ block, live, issues, env, ssh, projectPath, project, run, editor, harnesses, onClose }: {
-  block: Block; live?: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string; project: string; run?: string; editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
+/**
+ * The Node Inspector, over the canvas's right edge. In Design it edits the block (Details open, Engineering closed);
+ * with a run selected it leads with how the block is doing, and its settings are one click down.
+ */
+export function Inspector({ block, live, issues, env, ssh, projectPath, project, run, routine, running, now, onOpenLog, editor, harnesses, onClose }: {
+  block: Block; live?: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string; project: string; run?: string
+  /** With a run: the routine's name, whether the run is still going, the time now and how to open a log stream. */
+  routine?: string; running?: boolean; now?: number; onOpenLog?: (stream: string) => void
+  editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
 }) {
   const { summary, details, engineering } = inspect(block, live, issues)
   const problems = engineering.issues
   const canEdit = Boolean(editor?.editable && !run)
+  const source: RunSource | undefined = run && live && onOpenLog ? { env, project, run, running: Boolean(running), onOpenLog } : undefined
+  // A loop logs no state until it exits, so one still going (or cut off) is read from its iterations.
+  const iteration = source && block.kind === 'loop' && !summary.state ? live!.iterations[block.id] : undefined
+  const state = summary.state ?? (iteration === undefined ? 'idle' : source!.running ? 'running' : 'cancelled')
+  const rows = source ? attemptRows(live!, block.id, source.running, now ?? 0) : []
+  const agent = block.kind === 'step' && block.run.kind === 'agent' ? block.run : undefined
+  const gist = source && agent ? [agent.role, agent.effort, agent.budget?.usd === undefined ? undefined : `$${agent.budget.usd.toFixed(2)} cap`].filter(Boolean).join(' · ') : ''
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     addEventListener('keydown', esc)
@@ -32,15 +46,18 @@ export function Inspector({ block, live, issues, env, ssh, projectPath, project,
         <button className="icon-btn" onClick={onClose} aria-label="Close inspector"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M2 2l8 8M10 2l-8 8" /></svg></button>
       </header>
       <div className="insp-body">
-        <section className="insp-summary" data-state={summary.state ?? 'idle'}>
+        <section className="insp-summary" data-state={state}>
           <h2>{summary.title}</h2>
-          <p className="insp-state"><span className="dot" aria-hidden="true" />{WORD[summary.state ?? 'idle']}</p>
-          {summary.reason && <p className="insp-line">{summary.reason}</p>}
-          {summary.line && <p className="insp-line">{summary.line}</p>}
+          <p className="insp-state"><span className="dot" aria-hidden="true" />{iteration !== undefined ? `${source!.running ? 'Running ·' : 'Stopped in'} iteration ${iteration}` : source ? stateLine(rows, state) : STATE_WORD[state]}</p>
+          {/* With attempts, the cards below say why; these lines would repeat them. */}
+          {rows.length === 0 && summary.reason && <p className="insp-line">{summary.reason}</p>}
+          {rows.length === 0 && summary.line && <p className="insp-line">{summary.line}</p>}
         </section>
 
+        {source && <RunReport source={source} block={block.id} routine={routine!} state={state} rows={rows} failure={live!.failures.findLast((f) => f.at === block.id)} />}
+
         <details className="insp-level" open={!run}>
-          <summary>Details{problems.length > 0 && <span className="tag bad">{problems.length} issue{problems.length > 1 ? 's' : ''}</span>}</summary>
+          <summary>{source ? 'Settings' : 'Details'}{problems.length > 0 && <span className="tag bad">{problems.length} issue{problems.length > 1 ? 's' : ''}</span>}{gist && <span className="tag">{gist}</span>}</summary>
           {canEdit && editor
             ? <EditFields key={block.id} block={block} editor={editor} harnesses={harnesses} onRemoved={onClose} />
             : <dl>{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono={k === 'Command' || k === 'Reads' || k === 'Writes' || undefined}>{v}</dd></div>)}</dl>}
@@ -434,6 +451,7 @@ function AttemptView({ env, ssh, projectPath, project, run, step, n, session }: 
   if (!got) return <p className="empty">Loading…</p>
   if (got.error || !got.detail) return <p className="insp-issue" data-level="error">{got.error}</p>
   const { manifest, result, transcriptPath } = got.detail
+  const said = resultWords(result)
   const loaded = manifestView(manifest)
   const baseCommand = resumeCommand(manifest, session)
   const command = baseCommand ? remoteResumeCommand(baseCommand, ssh, projectPath) : undefined
@@ -456,7 +474,15 @@ function AttemptView({ env, ssh, projectPath, project, run, step, n, session }: 
           </details>
         </>
       ) :<p className="empty">No manifest recorded for this attempt.</p>}
-      {result !== undefined && <><h3>Result</h3><pre>{JSON.stringify(result, null, 2)}</pre></>}
+      {said && (
+        <>
+          <h3>Result</h3>
+          <dl>
+            {said.summary && <div><dd>{said.summary}</dd></div>}
+            {said.outputs.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono>{v}</dd></div>)}
+          </dl>
+        </>
+      )}
       <h3>Transcript</h3>
       <p className="path">{transcriptPath}</p>
       {command && (

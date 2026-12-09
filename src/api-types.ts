@@ -1,6 +1,6 @@
 // The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types only, so both sides import it
 // and a future daemon implements exactly this. No UI module imports `src/node/*`.
-import { HARNESSES, type Effort, type Escalation, type Harness, type Routine } from './core/model.ts'
+import { HARNESSES, type Effort, type Escalation, type Harness, type Routine, type RunState } from './core/model.ts'
 import type { FailureInfo } from './core/failures.ts'
 import type { Issue } from './core/validate.ts'
 
@@ -31,6 +31,8 @@ export type RoutineDetail = RoutineSummary & {
 }
 export type RunStatus = 'running' | 'waiting-on-you' | 'done' | 'limit' | 'failed' | 'waiting' | 'paused' | 'stopped'
 export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; questions: number; failure?: FailureInfo }
+/** One block in one run, for its history. `dry` is absent on runs from before they were marked: neither dry nor real. */
+export type BlockRun = { run: string; started: string; state: RunState; attempts: number; failed: number; usd: number; ms: number; dry?: boolean; failure?: FailureInfo }
 /** One readable stream inside a run folder: the outer harness, an agent transcript or its stderr, a command's output, a judge. */
 export type LogStreamKind = 'harness' | 'agent' | 'stderr' | 'command' | 'judge' | 'document'
 export type LogStream = { id: string; label: string; kind: LogStreamKind; step?: string; attempt?: number; size: number; live: boolean; error?: boolean }

@@ -42,6 +42,10 @@ _Avoid_: job, execution, instance
 The part of Lattice that walks a routine during a run, starts sessions, evaluates conditions and writes the run log.
 _Avoid_: engine, executor; never the inner harness
 
+**Dry run**:
+A run with an agent binary swapped for a stand-in (`--claude-bin`, `--agy-bin`, `--pi-bin`). Its run log says so, and it never counts in a block's history.
+_Avoid_: test run, mock run
+
 **Run log**:
 The append-only record of everything that happened in a run. It is the run's checkpoint and the canvas's only source.
 _Avoid_: history, trace

@@ -29,6 +29,8 @@ export type Executor = Omit<Effects, 'command'> & {
 }
 
 export type RunEvent =
+  /** First line of a run's log. `dry`: an agent binary was swapped for another, so the run must not count in a block's history. */
+  | { type: 'start'; dry: boolean }
   | { type: 'iteration'; loop: string; n: number; item?: string }
   | { type: 'step'; id: string; state: RunState; item?: string }
   /** Emitted before a step's attempt starts, so a live view can follow its folder while it works. */

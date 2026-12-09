@@ -45,6 +45,7 @@ Follow this order whenever turning a spec or a vague intent into a working routi
    npm run graph -- run <file> --yes --json --claude-bin "$(pwd)/src/node/fixtures/fake-agent.mjs"
    npm run graph -- run <file> --yes --json --harness pi --pi-bin "$(pwd)/src/node/fixtures/fake-pi-agent.mjs"
    ```
+   Any `--claude-bin`/`--agy-bin`/`--pi-bin` override marks the run as a dry run in its log, so it never counts in a block's history; do not pass one for a real run.
    - Always pass an **absolute path** to the host binary (sessions spawn in the attempt directory, so a relative path fails with `ENOENT`).
    - `fake-pi-agent.mjs` is the same recipe on the `pi` host; `fake-agy-agent.mjs` does it for `--harness agy`.
    - `fake-agent.mjs` writes `{ status: "done", summary: "ok", outputs: { done: true } }` by default.

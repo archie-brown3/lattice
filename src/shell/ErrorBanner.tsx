@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { formatFailureForCopy, type FailureInfo } from '../core/failures.ts'
+import { CODE_LABELS, formatFailureForCopy, type FailureInfo } from '../core/failures.ts'
 import { copyText } from './logs-view.ts'
 
 const SOURCE_LABELS: Record<FailureInfo['source'], string> = {
@@ -8,25 +8,6 @@ const SOURCE_LABELS: Record<FailureInfo['source'], string> = {
   'agent-contract': 'Agent',
   command: 'Command',
   guardrail: 'Guardrail',
-}
-
-/** The code in words, so the surface reads plain English; the code itself stays in the copied text and the details. */
-const CODE_LABELS: Record<FailureInfo['code'], string> = {
-  'startup-failed': 'Run did not start',
-  'runner-crash': 'Run stopped unexpectedly',
-  'role-missing': 'Missing role',
-  'pin-changed': 'Files changed mid-loop',
-  'limit-reached': 'Limit reached',
-  'harness-not-found': 'Agent not installed',
-  'harness-auth': 'Sign-in problem',
-  'harness-rate-limit': 'Rate limit',
-  'harness-budget': 'Budget reached',
-  'harness-crash': 'Agent stopped',
-  'harness-cancelled': 'Agent cancelled',
-  'result-missing': 'No result written',
-  'result-invalid': 'Unreadable result',
-  'agent-blocked': 'Agent is blocked',
-  'command-failed': 'Command failed',
 }
 
 /**

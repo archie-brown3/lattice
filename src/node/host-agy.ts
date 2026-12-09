@@ -69,6 +69,7 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
         seenResult = true
         const r = m.result
         if (typeof r.conversation_id === 'string') out.session = r.conversation_id
+        if (typeof r.response === 'string') out.lastMessage = r.response
         out.usd = typeof r.total_cost_usd === 'number' ? r.total_cost_usd : 0
         out.turns = typeof r.num_turns === 'number' ? r.num_turns : 0
         if (r.structured_output !== undefined) out.structured = r.structured_output

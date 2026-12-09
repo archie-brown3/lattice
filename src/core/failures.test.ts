@@ -90,6 +90,19 @@ test('classifyContractFailure separates missing role, missing result, invalid re
   )
 })
 
+test('a missing result hints at a turns cap only when the step set one, and keeps the end of the last message', () => {
+  const o = { reason: 'the agent wrote no result.json', at: 'verify' }
+  const plain = classifyContractFailure({ ...o, lastMessage: `${'a'.repeat(700)} then I will wait` })
+  assert.match(plain.hint!, /ended its turn early; read its last message/)
+  assert.doesNotMatch(plain.hint!, /budget\.turns/)
+  assert.equal(plain.lastMessage!.length, 600)
+  assert.ok(plain.lastMessage!.startsWith('…') && plain.lastMessage!.endsWith('then I will wait'))
+  assert.match(classifyContractFailure({ ...o, turns: 6 }).hint!, /budget\.turns cap of 6/)
+  assert.match(classifyContractFailure(o).hint!, /open the transcript/i)
+  assert.equal(classifyContractFailure({ reason: 'result.json outputs lacks x', at: 's', lastMessage: ' done ' }).lastMessage, 'done')
+  assert.match(formatFailureForCopy(plain), /Last message:\n…a+/)
+})
+
 test('classifyCommandFailure captures exit code and output tail', () => {
   const output = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n')
   const f = classifyCommandFailure({ label: 'offline tests', code: 1, output, at: 'fix', logStream: 'cmd--1' })

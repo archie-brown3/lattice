@@ -316,5 +316,15 @@ test('attempt timing: start and end come from the log line times, cost from the 
     { seq: 1, at: '2026-12-09T10:01:12.000Z', event: { type: 'attempt' as const, step: 'build', attempt: { n: 1, usd: 0.5, dir: 'build/1', ended: 'success' } } },
   ]
   const live = toActions(lines, -1).reduce(reduce, fresh())
-  assert.deepEqual(live.timing['build#1'], { start: Date.parse(lines[0]!.at), end: Date.parse(lines[1]!.at), usd: 0.5 })
+  assert.deepEqual(live.timing['build#1'], { start: Date.parse(lines[0]!.at), end: Date.parse(lines[1]!.at), usd: 0.5, ended: 'success' })
+})
+
+test('every attempt keeps its own cost, ending and failure, not only the latest', () => {
+  const failure: FailureInfo = { code: 'result-missing', source: 'agent-contract', summary: 'no result', rawError: 'x' }
+  const live = [
+    { type: 'attempt' as const, step: 'v', attempt: { n: 1, usd: 0.1, dir: 'v/1', ended: 'success', failure } },
+    { type: 'attempt' as const, step: 'v', attempt: { n: 2, usd: 0.2, dir: 'v/2', ended: 'success' } },
+  ].reduce(reduce, fresh())
+  assert.deepEqual(live.timing['v#1'], { usd: 0.1, ended: 'error', failure })
+  assert.deepEqual(live.timing['v#2'], { usd: 0.2, ended: 'success' })
 })

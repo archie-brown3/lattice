@@ -634,6 +634,7 @@ async function main(argv: string[]): Promise<number> {
     stop.abort() // the runner ends its steps and any child runs cancelled, which kills their sessions
     stopNow()
   })
+  record({ type: 'start', dry: Object.values(bins).some(Boolean) })
   try {
     // The runner is the only writer of log.jsonl, through the run folder's one appender.
     const running = run(routine, executor, emit, { signal: stop.signal })

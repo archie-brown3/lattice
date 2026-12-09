@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { HARNESSES } from '../api-types.ts'
 import type {
-  ApiError, AttemptDetail, AuthStatus, EnvironmentStatus, Harness, HarnessInfo, LogChunk, LogStream, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, ServerInfo, StartOptions,
+  ApiError, AttemptDetail, AuthStatus, BlockRun, EnvironmentStatus, Harness, HarnessInfo, LogChunk, LogStream, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, ServerInfo, StartOptions,
 } from '../api-types.ts'
 import type { Routine } from '../core/model.ts'
 import { money } from '../graph.ts'
@@ -55,6 +55,7 @@ export function forEnv(env?: string) {
     answer: (p: string, run: string, r: Reply) => call<void>('POST', `${runBase(p, run, env)}answers`, r),
     attempt: (p: string, run: string, step: string, n: number) => call<AttemptDetail>('GET', `${runBase(p, run, env)}attempts/${seg(step)}/${n}`),
     logs: (p: string, run: string) => call<LogStream[]>('GET', `${runBase(p, run, env)}logs`),
+    blockRuns: (p: string, block: string, routine: string) => call<BlockRun[]>('GET', `${root(p, env)}/runs/blocks/${seg(block)}?routine=${encodeURIComponent(routine)}`),
     logChunk: (p: string, run: string, stream: string, offset?: number) =>
       call<LogChunk>('GET', `${runBase(p, run, env)}logs/${seg(stream)}${offset === undefined ? '' : `?offset=${offset}`}`),
     prompt: (p: string, text: string, file?: string) => call<{ ok: boolean; summary: string; file?: string; usd: number }>('POST', `${root(p, env)}/prompt`, { text, ...(file ? { file } : {}) }),

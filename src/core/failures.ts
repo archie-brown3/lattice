@@ -44,6 +44,34 @@ export type FailureInfo = {
   exitCode?: number | null
   stderrTail?: string
   logStream?: string
+  /** The end of the session's last message, kept when it ended without a usable result. */
+  lastMessage?: string
+}
+
+/** The code in plain words, for the surface. */
+export const CODE_LABELS: Record<FailureCode, string> = {
+  'startup-failed': 'Run did not start',
+  'runner-crash': 'Run stopped unexpectedly',
+  'role-missing': 'Missing role',
+  'pin-changed': 'Files changed mid-loop',
+  'limit-reached': 'Limit reached',
+  'harness-not-found': 'Agent not installed',
+  'harness-auth': 'Sign-in problem',
+  'harness-rate-limit': 'Rate limit',
+  'harness-budget': 'Budget reached',
+  'harness-crash': 'Agent stopped',
+  'harness-cancelled': 'Agent cancelled',
+  'result-missing': 'No result written',
+  'result-invalid': 'Unreadable result',
+  'agent-blocked': 'Agent is blocked',
+  'command-failed': 'Command failed',
+}
+
+const MAX_LAST_MESSAGE = 600
+/** The end of a message is where an agent says why it is stopping. */
+const lastWords = (text: string | undefined) => {
+  const t = text?.trim()
+  return !t ? undefined : t.length > MAX_LAST_MESSAGE ? `…${t.slice(1 - MAX_LAST_MESSAGE)}` : t
 }
 
 const MAX_TAIL_LINES = 40
@@ -149,6 +177,9 @@ export function classifyContractFailure(o: {
   blocked?: boolean
   missingRole?: boolean
   logStream?: string
+  /** The step's budget.turns, if it set one. */
+  turns?: number
+  lastMessage?: string
 }): FailureInfo {
   const base = {
     at: o.at,
@@ -175,17 +206,23 @@ export function classifyContractFailure(o: {
       hint: 'Inspect the agent summary and transcript to unblock the step.',
     }
   }
+  const lastMessage = lastWords(o.lastMessage)
+  const said = { ...base, ...(lastMessage ? { lastMessage } : {}) }
   if (/no result\.json/i.test(o.reason)) {
     return {
-      ...base,
+      ...said,
       code: 'result-missing',
       source: 'agent-contract',
       summary: `Agent finished "${o.at}" without writing result.json`,
-      hint: 'Check the step transcript to see why the agent stopped before reporting (a budget.turns cap cuts agents off; leave it unset).',
+      hint: o.turns !== undefined
+        ? `Step "${o.at}" has a budget.turns cap of ${o.turns}, which can cut an agent off; remove it, or open the transcript to see why it stopped.`
+        : lastMessage
+          ? 'It ended its turn early; read its last message. The step should finish all its work and write result.json before it stops.'
+          : 'It ended its turn early. Open the transcript to see why.',
     }
   }
   return {
-    ...base,
+    ...said,
     code: 'result-invalid',
     source: 'agent-contract',
     summary: `Invalid result.json from "${o.at}"`,
@@ -225,6 +262,7 @@ export function formatFailureForCopy(f: FailureInfo, meta?: { runId?: string; ru
   if (meta?.runDir) lines.push(`Folder: ${meta.runDir}`)
   if (f.logStream) lines.push(`Log stream: ${f.logStream}`)
   if (f.hint) lines.push(`Hint: ${f.hint}`)
+  if (f.lastMessage) lines.push('', 'Last message:', f.lastMessage)
   lines.push('', 'Error:', f.rawError)
   if (f.stderrTail && f.stderrTail !== f.rawError) {
     lines.push('', 'Stderr tail:', f.stderrTail)

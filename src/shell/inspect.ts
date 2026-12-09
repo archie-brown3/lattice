@@ -76,10 +76,13 @@ function detailsOf(b: Block): [string, string][] {
 }
 
 export function inspect(block: Block, live?: Live, issues: Issue[] = []): Inspection {
-  // The run log keeps only each step's latest attempt, so earlier ones list by number alone.
+  // The fold keeps each attempt's cost and ending; only the latest keeps its session.
   const last = live?.attempts[block.id]
   const attempts = last
-    ? [...Array.from({ length: last.n - 1 }, (_, i) => ({ n: i + 1 })), { n: last.n, usd: last.usd, ended: last.ended, ...(last.session ? { session: last.session } : {}) }]
+    ? [...Array.from({ length: last.n - 1 }, (_, i) => {
+        const t = live.timing[`${block.id}#${i + 1}`]
+        return { n: i + 1, ...(t?.usd !== undefined ? { usd: t.usd } : {}), ...(t?.ended ? { ended: t.ended } : {}) }
+      }), { n: last.n, usd: last.usd, ended: last.ended, ...(last.session ? { session: last.session } : {}) }]
     : []
   const judged = (live?.judges?.[block.id] ?? []).map((j) => ({ n: j.n, dir: 'judges', usd: j.usd, ...(j.ended ? { ended: j.ended } : {}), ...(j.session ? { session: j.session } : {}) }))
   return { summary: summaryOf(block, live), details: detailsOf(block), engineering: { attempts: [...attempts, ...judged], issues: issues.filter((i) => i.at === block.id) } }

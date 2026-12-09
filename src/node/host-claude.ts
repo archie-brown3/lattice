@@ -38,6 +38,8 @@ export type SessionOutcome = {
   exitCode?: number | null
   /** The tail of the harness's stderr (at most 32 KB), for classification and the failure banner. */
   stderr?: string
+  /** The last text the agent said, for a session that ends without a usable result. */
+  lastMessage?: string
 }
 export type Host = { start: (spec: SessionSpec) => Promise<SessionOutcome>; resume: (id: string, spec: SessionSpec) => Promise<SessionOutcome> }
 
@@ -101,6 +103,11 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
       let m: any
       try { m = JSON.parse(text) } catch { return }
       if (typeof m.session_id === 'string') out.session = m.session_id
+      // The session's own words, not a subagent's.
+      if (m.type === 'assistant' && !m.parent_tool_use_id && Array.isArray(m.message?.content)) {
+        const said = m.message.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('\n').trim()
+        if (said) out.lastMessage = said
+      }
       if (m.type === 'system' && m.subtype === 'init') {
         const { model, tools, mcp_servers, skills, plugins, claude_code_version, permissionMode } = m
         out.loaded = { model, tools, mcp_servers, skills, plugins, claude_code_version, permissionMode }

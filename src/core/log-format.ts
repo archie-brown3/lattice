@@ -212,6 +212,8 @@ export function formatRunEventLine(entry: { at: string; event: RunEvent }): { le
   const e = entry.event
   const tag = 'item' in e && e.item ? ` (${e.item})` : ''
   switch (e.type) {
+    case 'start':
+      return { level: 'info', text: `${t} run started${e.dry ? ' (dry run)' : ''}` }
     case 'step':
       return { level: e.state === 'failed' ? 'error' : 'info', text: `${t} step ${e.id}${tag} → ${e.state}` }
     case 'attempt-start':

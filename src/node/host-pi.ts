@@ -123,6 +123,7 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
           errorMessage: typeof msg.errorMessage === 'string' ? msg.errorMessage : undefined,
           text: extractText(msg.content),
         }
+        if (lastAssistant.text.trim()) out.lastMessage = lastAssistant.text
         if (spec.budget?.usd !== undefined && out.usd >= spec.budget.usd) {
           hitMaxBudget = true
           child.kill('SIGTERM')

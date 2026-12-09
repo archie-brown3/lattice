@@ -8,7 +8,7 @@ import type { Routine } from '../core/model.ts'
 import type { RunEvent } from '../core/run.ts'
 import { createRun } from './run-folder.ts'
 import {
-  addExample, addProject, attempt, configDir, listProjects, listRoutines, listRuns, normalizeGitRemote, projectPath, questions, readRoutine, removeProject,
+  addExample, addProject, attempt, blockRuns, configDir, listProjects, listRoutines, listRuns, normalizeGitRemote, projectPath, questions, readRoutine, removeProject,
 } from './projects.ts'
 
 const tmp = (what: string) => fs.mkdtempSync(path.join(os.tmpdir(), `lattice-projects-${what}-`))
@@ -417,4 +417,27 @@ test('listProjects includes gitInfo (remote, branch, head, dirty) for git repos 
   fs.writeFileSync(path.join(repo, 'README.md'), 'changed\n')
   const dirty = listProjects(cfg).find((p) => p.name === 'repo')!
   assert.equal(dirty.gitInfo?.dirty, true)
+})
+
+test('a block across runs: its state, attempts and cost per run, newest first, with the dry mark', async () => {
+  const dir = folder('across')
+  const failure = { code: 'result-missing' as const, source: 'agent-contract' as const, summary: 'no result', rawError: 'x' }
+  const real = runIn(dir, [
+    { type: 'start', dry: false },
+    { type: 'attempt', step: 'work', attempt: { n: 1, usd: 0.1, dir: 'work/1', ended: 'success' } },
+    { type: 'attempt', step: 'work', attempt: { n: 2, usd: 0.2, dir: 'work/2', ended: 'success', failure } },
+    { type: 'attempt', step: 'work', attempt: { n: 3, usd: 0, dir: 'work/3', ended: 'cancelled', failure: { ...failure, code: 'harness-cancelled' } } },
+    { type: 'step', id: 'work', state: 'failed' },
+    { type: 'end', state: 'failed' },
+  ])
+  await new Promise((r) => setTimeout(r, 5))
+  // Unmarked (older) and dead mid-step: neither dry nor real, and not still running.
+  const old = runIn(dir, [{ type: 'step', id: 'work', state: 'running' }])
+  const got = blockRuns(dir, 'work', 'tidy')
+  assert.deepEqual(got.map((r) => r.run), [old.id, real.id])
+  assert.equal(got[0]!.state, 'cancelled')
+  assert.equal(got[0]!.dry, undefined)
+  assert.partialDeepStrictEqual(got[1], { state: 'failed', attempts: 3, failed: 1, usd: 0.3, dry: false, failure })
+  assert.deepEqual(blockRuns(dir, 'other', 'tidy'), [])
+  assert.deepEqual(blockRuns(dir, 'work', 'another-routine'), [])
 })

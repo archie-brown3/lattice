@@ -131,6 +131,10 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   // memo is sound (every input is a primitive), so keep it and silence that one diagnostic.
   // eslint-disable-next-line react/preserve-manual-memoization
   const lines = useMemo(() => renderLogLines(text, { kind: activeKind, formatted, errorsOnly }), [text, activeKind, formatted, errorsOnly])
+  // A session that ended without a usable result: mark the end of its transcript, which is where to look.
+  const stopped = activeKind === 'agent' && activeUnit ? timing?.[`${activeUnit.step}#${activeUnit.n}`]?.failure?.code : undefined
+  const endMark = stopped === 'result-missing' ? 'The session stopped here, without writing result.json.'
+    : stopped === 'result-invalid' ? 'The session stopped here; its result.json could not be read.' : undefined
   const loops = new Set((rounds ?? []).map((r) => r.loop))
   const wrongStream = streams !== undefined && wanted !== active
   const transcript = activeKind === 'agent' || activeKind === 'judge'
@@ -237,6 +241,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
           {lines.length === 0
             ? <p className="logs-empty">{chunkError ?? (live ? 'Waiting for output…' : errorsOnly ? 'Nothing that looks like an error.' : 'This stream is empty.')}</p>
             : lines.map((line, i) => <div className="logs-line" data-kind={line.kind} key={i}>{line.text}</div>)}
+          {endMark && lines.length > 0 && <p className="logs-end">{endMark}</p>}
         </div>
         {!pinned && <button className="btn accent logs-jump" onClick={jump}>Jump to live</button>}
       </section>

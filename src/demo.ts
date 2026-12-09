@@ -20,8 +20,8 @@ export type Live = {
   log: string[]
   /** The latest attempt of each step, from the run log. */
   attempts: Record<string, Attempt>
-  /** When each attempt started and ended (ms) and what it cost, keyed `step#n`; only for runs whose log carries times. */
-  timing: Record<string, { start?: number; end?: number; usd?: number }>
+  /** Every attempt, keyed `step#n`: when it started and ended (ms, when the log carries times), what it cost and how it ended. */
+  timing: Record<string, { start?: number; end?: number; usd?: number; ended?: string; failure?: FailureInfo }>
   /** The attempt each step is working on right now, so a live view can follow its folder. */
   runningAttempts: Record<string, { n: number; dir: string; harness?: string; model?: string }>
   /** Every failure the run reported, oldest first. */
@@ -74,6 +74,7 @@ const judgesIn = (v: Verdict): NonNullable<Verdict['judge']>[] => [...(v.judge ?
 export function reduce(s: Live, a: Action): Live {
   switch (a.type) {
     case 'reset': return fresh()
+    case 'start': return s
     case 'step': return { ...s, states: { ...s.states, [a.id]: a.state }, log: a.state === 'running' && a.id === 'actuator' ? [] : s.log }
     case 'iteration': {
       // A new round clears the last round's verdict and outcome; its feedback stays visible until a verdict replaces it.
@@ -145,7 +146,7 @@ export function reduce(s: Live, a: Action): Live {
       const { [a.step]: _running, ...runningAttempts } = s.runningAttempts
       const rounds = s.rounds.map((r) => ({ ...r, attempts: r.attempts.map((x) => (x.step === a.step && x.n === a.attempt.n ? { ...x, ended: endedOf(a.attempt) } : x)) }))
       const k = `${a.step}#${a.attempt.n}`
-      const timing = { ...s.timing, [k]: { ...s.timing[k], ...(a.ts ? { end: a.ts } : {}), usd: a.attempt.usd } }
+      const timing = { ...s.timing, [k]: { ...s.timing[k], ...(a.ts ? { end: a.ts } : {}), usd: a.attempt.usd, ended: endedOf(a.attempt), ...(a.attempt.failure ? { failure: a.attempt.failure } : {}) } }
       return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, timing, runningAttempts, rounds, usd: s.usd + a.attempt.usd }
     }
     case 'attempt-start': return {

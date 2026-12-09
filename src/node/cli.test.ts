@@ -37,7 +37,9 @@ test('graph run with the fake exits 0 and writes a run folder', () => {
   assert.ok(existsSync(path.join(out.dir, 'routine.json')))
   assert.ok(existsSync(path.join(out.dir, 'work/1/manifest.json')))
   const log = readLog(out.dir).map((l) => l.event)
-  assert.deepEqual(log[0], { type: 'step', id: 'work', state: 'running' })
+  // A swapped-in agent binary makes it a dry run, and the log says so first.
+  assert.deepEqual(log[0], { type: 'start', dry: true })
+  assert.deepEqual(log[1], { type: 'step', id: 'work', state: 'running' })
   assert.ok(log.some((e) => e.type === 'attempt'))
   assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'done' })
 })
@@ -1082,13 +1084,15 @@ test('a 401 on the inner harness stderr is classified harness-auth and kept in s
 test('an agent that exits 0 without result.json fails as result-missing with a transcript hint', () => {
   const t = repo()
   const bin = scriptBin(t, 'no-result.mjs', [
+    `process.stdout.write(JSON.stringify({ type: 'assistant', session_id: 's1', message: { content: [{ type: 'text', text: 'I will wait for the tests.' }] } }) + '\\n')`,
     `process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', session_id: 's1', total_cost_usd: 0.01, num_turns: 1, result: 'done' }) + '\\n')`,
     'process.exit(0)',
   ].join('\n'))
   const r = t.cliRun(['run', fixture('one-step'), '--yes', '--claude-bin', bin])
   assert.equal(r.code, 1, r.stderr)
   assert.match(r.stderr, /^Failure: result-missing \(agent-contract\)$/m)
-  assert.ok(r.stderr.includes('Hint: Check the step transcript'), r.stderr)
+  assert.ok(r.stderr.includes('Hint: It ended its turn early; read its last message.'), r.stderr)
+  assert.match(r.stderr, /^Last message:\nI will wait for the tests\.$/m)
   assert.match(r.stderr, /^Error:\nthe agent wrote no result\.json$/m)
 
   const dir = folderOf(r.stdout)
@@ -1206,4 +1210,13 @@ test('Stop keeps the command output already written to its log', async () => {
   } finally {
     r.child.kill('SIGTERM')
   }
+})
+
+test('a run with no agent binary swapped in is not a dry run', () => {
+  const t = repo()
+  const file = path.join(t.dir, 'cmd.ts')
+  writeFileSync(file, `export default { name: 'cmd', trigger: { kind: 'manual' }, blocks: [{ kind: 'step', id: 'work', run: { kind: 'command', command: 'true' } }] }\n`)
+  const r = t.cliRun(['run', file, '--yes', '--json'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(readLog(t.runDir(r.stdout))[0]!.event, { type: 'start', dry: false })
 })

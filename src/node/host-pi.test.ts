@@ -35,6 +35,7 @@ test('pi start passes flags, parses session/cost/turns/loaded, and records trans
   assert.equal(out.usd, 0.015)
   assert.equal(out.loaded?.model, 'openai/gpt-5.4')
   assert.equal(out.loaded?.claude_code_version, 'pi')
+  assert.ok(out.lastMessage, 'the last thing the agent said is kept')
   assert.ok(a.includes('-p'))
   assert.equal(a[a.indexOf('--mode') + 1], 'json')
   assert.equal(a[a.indexOf('--append-system-prompt') + 1], spec.instructionsFile)

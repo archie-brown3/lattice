@@ -6,11 +6,12 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ceiling } from '../core/ceiling.ts'
-import type { Routine } from '../core/model.ts'
+import type { Routine, RunState } from '../core/model.ts'
 import type { RunEvent } from '../core/run.ts'
 import { validate, type Issue } from '../core/validate.ts'
+import { find } from '../core/walk.ts'
 import type {
-  AttemptDetail, GitInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunStatus, RunSummary,
+  AttemptDetail, BlockRun, GitInfo, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunStatus, RunSummary,
 } from '../api-types.ts'
 import { checkRoutine, roleIssues } from './cli.ts'
 import { versionOf } from './edit-file.ts'
@@ -295,6 +296,38 @@ export function listRuns(project: string): RunSummary[] {
   const root = path.join(project, '.lattice', 'runs')
   if (!existsSync(root)) return []
   return readdirSync(root).filter((d) => SAFE_ID.test(d) && !existsSync(path.join(root, d, 'parent.json'))).sort().reverse().map((id) => summariseRun(project, id))
+}
+
+const EXIT_STATE: Partial<Record<Extract<RunEvent, { type: 'exit' }>['state'], RunState>> = { done: 'done', limit: 'limit', failed: 'failed', waiting: 'waiting', paused: 'paused' }
+
+/** How one block fared in every run of `routine` that had it, newest first. Read on demand, not on the runs poll. */
+export function blockRuns(project: string, block: string, routine: string): BlockRun[] {
+  return listRuns(project).flatMap(({ id, routine: name, started }) => {
+    const dir = runDir(project, id)
+    const snapshot = readJson(path.join(dir, 'routine.json')) as Routine | undefined
+    if (name !== routine || !Array.isArray(snapshot?.blocks) || !find(snapshot, block)) return []
+    const row: BlockRun = { run: id, started, state: 'idle', attempts: 0, failed: 0, usd: 0, ms: 0 }
+    let began = 0
+    let ended = false
+    for (const { at, event: e } of readLog(dir)) {
+      if (e.type === 'start') row.dry = e.dry
+      else if (e.type === 'end') ended = true
+      else if (e.type === 'step' && e.id === block) row.state = e.state
+      else if (e.type === 'exit' && e.at === block) {
+        row.state = EXIT_STATE[e.state] ?? row.state
+        if (e.failure) row.failure = e.failure
+      } else if (e.type === 'attempt-start' && e.step === block) began = Date.parse(at)
+      else if (e.type === 'attempt' && e.step === block) {
+        row.attempts++
+        row.usd = Math.round((row.usd + e.attempt.usd) * 1e6) / 1e6
+        if (began) row.ms += Date.parse(at) - began
+        if (e.attempt.failure && e.attempt.failure.code !== 'harness-cancelled') { row.failed++; row.failure = e.attempt.failure }
+      }
+    }
+    // As the canvas reads it: a step still running when its run is over never finished.
+    if (row.state === 'running' && (ended || !isRunAlive(dir))) row.state = 'cancelled'
+    return [row]
+  })
 }
 
 function readJson(file: string): unknown {

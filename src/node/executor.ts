@@ -358,7 +358,10 @@ export function createExecutor(d: ExecutorDeps): Executor {
     }
     const result = readResult(path.join(dir, 'result.json'), s.out ?? [])
     if (typeof result === 'string') {
-      throw fail(classifyContractFailure({ reason: result, at: s.id, attempt: n, harness: stepHarness, logStream: `agent--${s.id}--${n}` }))
+      throw fail(classifyContractFailure({
+        reason: result, at: s.id, attempt: n, harness: stepHarness, logStream: `agent--${s.id}--${n}`,
+        turns: a.budget?.turns, lastMessage: out.lastMessage,
+      }))
     }
 
     const attempt: Attempt = { n, session: out.session || undefined, usd: out.usd, dir: relDir, ended: out.ended, status: result.status, stderrPath: rel('stderr.log') }

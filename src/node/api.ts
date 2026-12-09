@@ -15,7 +15,7 @@ import {
 import { listHarnesses } from './harnesses.ts'
 import { listLogStreams, readLogChunk } from './logs.ts'
 import {
-  addExample, addProject, attempt, isRunAlive, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe, seedRoles,
+  addExample, addProject, attempt, blockRuns, isRunAlive, listProjects, listRoutines, listRuns, projectPath, questions, readRoutine, removeProject, safe, seedRoles,
 } from './projects.ts'
 
 class HttpError extends Error {
@@ -259,6 +259,8 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
       return {}
     }],
     ['GET', ['projects', ':p', 'runs'], ({ project }) => listRuns(project())],
+    // Before the per-run routes: a block may be called `logs` or `questions`.
+    ['GET', ['projects', ':p', 'runs', 'blocks', ':block'], ({ project, params, url }) => blockRuns(project(), params.block!, new URL(url, 'http://localhost').searchParams.get('routine') ?? '')],
     ['GET', ['projects', ':p', 'runs', ':run', 'routine.json'], ({ run, res }) => textFile(res, path.join(run(), 'routine.json'), 'application/json')],
     ['GET', ['projects', ':p', 'runs', ':run', 'log.jsonl'], ({ run, res }) => textFile(res, path.join(run(), 'log.jsonl'), 'text/plain; charset=utf-8')],
     ['GET', ['projects', ':p', 'runs', ':run', 'questions'], ({ project, run, params }) => { run(); return questions(project(), params.run!) }],
