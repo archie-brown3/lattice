@@ -792,3 +792,16 @@ test('login issues a random session id, never the access token itself', async ()
   // Bearer auth is unchanged.
   assert.equal((await rawRequest(b, 'GET', '/api/info', { host: 'hub.tail.ts.net', authorization: 'Bearer top-secret-token' })).status, 200)
 })
+
+test('reverting a prompt-bar change (an undo PUT of the snapshot) restores the file byte for byte', async () => {
+  const { dir, id } = project('revert')
+  const url = `/api/projects/${id}/routines/r.json`
+  const file = path.join(dir, '.lattice/routines/r.json')
+  const created = (await call('POST', `/api/projects/${id}/routines`, { file: 'r' })).json()
+  const snapshot = (await call('PUT', url, { base: created.version, routine: { ...created.routine, blocks: routine.blocks } })).json()
+  const bytes = fs.readFileSync(file)
+  const after = (await call('PUT', url, { base: snapshot.version, routine: { ...snapshot.routine, blocks: [] } })).json()
+  assert.notDeepEqual(fs.readFileSync(file), bytes)
+  assert.equal((await call('PUT', url, { base: after.version, routine: snapshot.routine, undo: true })).status, 200)
+  assert.deepEqual(fs.readFileSync(file), bytes)
+})

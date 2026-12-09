@@ -45,9 +45,11 @@ const summary = (o?: Record<string, unknown>) => o && Object.keys(o).length
 /** What the canvas shows and how it is driven: the scripted demo can be paused and restarted; a real run is only watched. */
 export type Source = { live: Live; runId?: string; paused?: boolean; waitingOn?: string | null; togglePause?: () => void; approve?: () => void; restart?: () => void }
 
-export function Canvas({ routine, source: demo, selected, onSelect, dragging, onDropBlock }: {
+export function Canvas({ routine, source: demo, selected, onSelect, dragging, onDropBlock, changed }: {
   routine: Routine; source: Source; selected?: string; onSelect?: (id: string | null) => void
   dragging?: PaletteKind | null; onDropBlock?: (kind: PaletteKind, at: Place) => void
+  /** Blocks the prompt bar just added or changed. */
+  changed?: string[]
 }) {
   const { live } = demo
   const graph = useMemo(() => toGraph(routine), [routine])
@@ -183,8 +185,12 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
   }, [structureKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // Never pass a node whose data was just removed (e.g. during the render right after deleting a block).
   const flowNodes = useMemo(
-    () => nodes.filter((n) => data[n.id] !== undefined).map((n) => ({ ...n, data: data[n.id]!, ...(blockIdForNode(routine, n.id) === selected ? { domAttributes: { 'data-selected': '' } as Node['domAttributes'] } : {}) })),
-    [nodes, data, routine, selected],
+    () => nodes.filter((n) => data[n.id] !== undefined).map((n) => {
+      const block = blockIdForNode(routine, n.id)
+      const domAttributes = { 'data-selected': block && block === selected ? '' : undefined, 'data-changed': block && changed?.includes(block) ? '' : undefined }
+      return { ...n, data: data[n.id]!, domAttributes: domAttributes as Node['domAttributes'] }
+    }),
+    [nodes, data, routine, selected, changed],
   )
 
   const edges: Edge[] = useMemo(() => graph.edges.map(({ source, target, label }) => {

@@ -10,6 +10,7 @@ import { fetchRoutine, markWaiting, runFailure, runStatus, useRunLog } from '../
 import type { Routine, RunState } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import { makeBlock, type PaletteKind } from './blocks.ts'
+import { changedLine, changes, type Changes } from './changes.ts'
 import {
   api, duration, firstOpenable, forEnv, gitMismatchWarning, matchProjectOnTarget, routineFile, runBase, useRoute, type Route,
 } from './client.ts'
@@ -223,9 +224,14 @@ function AuthedShell() {
 
   // Each project's last prompt result, keyed by `${env}:${project}`.
   const [results, setResults] = useState<Record<string, Done | undefined>>({})
+  // When each project's running prompt was sent, under the same key.
+  const [sent, setSent] = useState<Record<string, number | undefined>>({})
   const prompt = (id: string) => {
     const k = `${env}:${id}`
-    return { env, project: id, done: results[k], setDone: (done?: Done) => setResults((r) => ({ ...r, [k]: done })) }
+    return {
+      env, project: id, done: results[k], setDone: (done?: Done) => setResults((r) => ({ ...r, [k]: done })),
+      since: sent[k], setSince: (since?: number) => setSent((s) => ({ ...s, [k]: since })),
+    }
   }
 
   /** The prompt bar finished: reload the list, and open the routine it named. */
@@ -342,7 +348,7 @@ function AuthedShell() {
 
 function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, selected, onSelect, onStart, onEdited }: {
   env: string; ssh?: string; projectPath?: string; file: string
-  bar: { env: string; project: string; done?: Done; setDone: (done?: Done) => void }
+  bar: { env: string; project: string; done?: Done; setDone: (done?: Done) => void; since?: number; setSince: (since?: number) => void }
   harnesses?: HarnessInfo[]; targets?: RunTargetOption[]
   selected?: string; onSelect: (id: string | null) => void
   onStart: (file: string, o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
@@ -353,13 +359,39 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
   const d = detail.data
   const [live] = useState(fresh) // a routine at rest: every block idle
   const [dragging, setDragging] = useState<PaletteKind | null>(null)
-  const editor = useEditor(project, file, d, (next) => { detail.replace(next); onEdited() }, detail.reload, env)
+  // What the last prompt did to this routine. It holds only while the file is as the prompt left it.
+  const [reviewed, setReviewed] = useState<{ before: Routine; version: string; changes: Changes }>()
+  const review = reviewed && d?.version === reviewed.version ? reviewed : undefined
+  const marked = useMemo(() => review && [...review.changes.added, ...review.changes.changed].map((m) => m.id), [review])
+  const running = bar.since !== undefined
+  // A save made here ends the review: the marks and Revert were about the prompt's change.
+  const editor = useEditor(project, file, d, (next) => { setReviewed(undefined); detail.replace(next); onEdited() }, detail.reload, env)
   const badShape = d ? shapeErrors(d.issues) : []
+  const canUndo = editor.canUndo && !running
+
+  /** Snapshots the open routine before a prompt, and afterwards says what became of it. */
+  const watch = async () => {
+    const read = () => forEnv(env).routine(project, file).catch(() => undefined)
+    await editor.settled() // a field saved on the way to Send belongs to the snapshot, not to the prompt
+    const before = editor.editable ? await read() : undefined
+    setReviewed(undefined)
+    return async (made?: string) => {
+      // A routine the prompt created has nothing to go back to.
+      if (!before?.routine || (made && made !== file)) return
+      const after = await read()
+      if (!after) return
+      detail.replace(after)
+      detail.reload() // drops a poll that began before the prompt finished
+      if (!after.routine || !after.version || after.version === before.version) return
+      const found = changes(before.routine, after.routine)
+      if (changedLine(found)) setReviewed({ before: before.routine, version: after.version, changes: found })
+    }
+  }
 
   // ⌘Z / Ctrl+Z triggers Undo when focus is not inside a text input.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && editor.canUndo) {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && canUndo) {
         const tag = (e.target as HTMLElement | null)?.tagName
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
         e.preventDefault()
@@ -368,7 +400,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [editor])
+  }, [editor, canUndo])
 
   const pickAt = (): Place => {
     if (!d?.routine || !selected) return {}
@@ -391,7 +423,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
         harnesses={harnesses}
         activeEnv={env}
         targets={targets}
-        canUndo={editor.canUndo}
+        canUndo={canUndo}
         onUndo={() => void editor.undo()}
         note={!selected ? editor.error : undefined}
         onStart={(o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject)}
@@ -404,7 +436,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
           <div className="stage">
             {editor.editable && (
               <Palette
-                disabled={editor.saving}
+                disabled={editor.saving || running}
                 onDragChange={setDragging}
                 onPick={(kind) => void dropBlock(kind, pickAt())}
               />
@@ -417,14 +449,16 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
                 selected={selected}
                 onSelect={onSelect}
                 dragging={dragging}
-                onDropBlock={editor.editable ? (k, at) => void dropBlock(k, at) : undefined}
+                changed={marked}
+                onDropBlock={editor.editable && !running ? (k, at) => void dropBlock(k, at) : undefined}
               />
             </Boundary>
-            <Panel routine={d.routine} id={selected} live={live} issues={d.issues} env={env} ssh={ssh} projectPath={projectPath} project={project} editor={editor} harnesses={harnesses} onClose={() => onSelect(null)} />
+            <Panel routine={d.routine} id={selected} live={live} issues={d.issues} env={env} ssh={ssh} projectPath={projectPath} project={project} editor={editor} locked={running} harnesses={harnesses} onClose={() => onSelect(null)} />
           </div>
         )
         : null}
-      <PromptBar {...bar} file={d?.editable ? file : undefined} onDone={(f) => { detail.reload(); onEdited(f) }} />
+      <PromptBar {...bar} file={d?.editable ? file : undefined} onSend={watch} onDone={(f) => { detail.reload(); onEdited(f) }}
+        review={review && { line: changedLine(review.changes), revert: () => { void editor.revert(review.before).then((ok) => { if (ok) bar.setDone(undefined) }) } }} />
     </>
   )
 }
@@ -527,7 +561,7 @@ function EmptyRoutines({ onCreate }: { onCreate: (name: string, withLoop: boolea
 function Panel({ routine, id, ...rest }: {
   routine: Routine; id?: string; live: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string
   project: string; run?: string; running?: boolean; now?: number; onOpenLog?: (stream: string) => void
-  editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
+  editor?: Editor; locked?: boolean; harnesses?: HarnessInfo[]; onClose: () => void
 }) {
   const block = id ? find(routine, id) : undefined
   return block ? <Inspector key={block.id} block={block} routine={routine.name} {...rest} /> : null

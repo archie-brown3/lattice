@@ -17,11 +17,13 @@ const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', 
  * The Node Inspector, over the canvas's right edge. In Design it edits the block (Details open, Engineering closed);
  * with a run selected it leads with how the block is doing, and its settings are one click down.
  */
-export function Inspector({ block, live, issues, env, ssh, projectPath, project, run, routine, running, now, onOpenLog, editor, harnesses, onClose }: {
+export function Inspector({ block, live, issues, env, ssh, projectPath, project, run, routine, running, now, onOpenLog, editor, locked, harnesses, onClose }: {
   block: Block; live?: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string; project: string; run?: string
   /** With a run: the routine's name, whether the run is still going, the time now and how to open a log stream. */
   routine?: string; running?: boolean; now?: number; onOpenLog?: (stream: string) => void
   editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
+  /** The prompt bar is editing this routine. */
+  locked?: boolean
 }) {
   const { summary, details, engineering } = inspect(block, live, issues)
   const problems = engineering.issues
@@ -46,6 +48,7 @@ export function Inspector({ block, live, issues, env, ssh, projectPath, project,
         <button className="icon-btn" onClick={onClose} aria-label="Close inspector"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M2 2l8 8M10 2l-8 8" /></svg></button>
       </header>
       <div className="insp-body">
+        {locked && canEdit && <p className="insp-locked" role="status">The prompt bar is editing this routine…</p>}
         <section className="insp-summary" data-state={state}>
           <h2>{summary.title}</h2>
           <p className="insp-state"><span className="dot" aria-hidden="true" />{iteration !== undefined ? `${source!.running ? 'Running ·' : 'Stopped in'} iteration ${iteration}` : source ? stateLine(rows, state) : STATE_WORD[state]}</p>
@@ -59,7 +62,7 @@ export function Inspector({ block, live, issues, env, ssh, projectPath, project,
         <details className="insp-level" open={!run}>
           <summary>{source ? 'Settings' : 'Details'}{problems.length > 0 && <span className="tag bad">{problems.length} issue{problems.length > 1 ? 's' : ''}</span>}{gist && <span className="tag">{gist}</span>}</summary>
           {canEdit && editor
-            ? <EditFields key={block.id} block={block} editor={editor} harnesses={harnesses} onRemoved={onClose} />
+            ? <fieldset className="insp-lock" disabled={locked}><EditFields key={block.id} block={block} editor={editor} harnesses={harnesses} onRemoved={onClose} /></fieldset>
             : <dl>{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono={k === 'Command' || k === 'Reads' || k === 'Writes' || undefined}>{v}</dd></div>)}</dl>}
           {problems.map((i, n) => <p key={n} className="insp-issue" data-level={i.level}><b>{i.level}</b> {i.message}</p>)}
         </details>

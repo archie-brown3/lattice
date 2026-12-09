@@ -17,6 +17,10 @@ export type Editor = {
   setField: (target: string, path: string, value: unknown) => Promise<boolean>
   removeBlock: (id: string) => Promise<boolean>
   undo: () => Promise<void>
+  /** Puts a snapshot back over the file, as Undo does. */
+  revert: (before: Routine) => Promise<boolean>
+  /** Resolves once every save already asked for has landed. */
+  settled: () => Promise<void>
   clearError: () => void
 }
 
@@ -105,6 +109,9 @@ export function useEditor(
     await apply(() => ({ routine: activePrev.routine }), { undo: true })
   }, [activePrev, apply])
 
+  const revert = useCallback((before: Routine) => apply(() => ({ routine: before }), { undo: true }).then((res) => res.ok), [apply])
+  const settled = useCallback(() => commits.settled(), [commits])
+
   return {
     editable: Boolean(detail?.editable && detail?.routine && detail?.version),
     roles: detail?.roles ?? ['builder', 'writer', 'judge'],
@@ -115,6 +122,8 @@ export function useEditor(
     setField,
     removeBlock,
     undo,
+    revert,
+    settled,
     clearError: () => setError(undefined),
   }
 }

@@ -30,6 +30,7 @@ export function createCommits(save: Save) {
     /** The newest version the server has confirmed, or undefined while the routine cannot be edited. */
     setBase(next: Base | undefined) { base = next },
     current: () => base,
+    settled: () => queue(async () => {}),
     /** Queues one save. `build` sees the newest routine, so it can name a block or judge what the edit would introduce. */
     apply<T>(build: (routine: Routine, base: Base) => Built<T>, opts: { undo?: boolean } = {}): Promise<Applied<T>> {
       return queue(async () => {
