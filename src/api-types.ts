@@ -32,7 +32,7 @@ export type RoutineDetail = RoutineSummary & {
 export type RunStatus = 'running' | 'waiting-on-you' | 'done' | 'limit' | 'failed' | 'waiting' | 'paused' | 'stopped'
 export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; questions: number; failure?: FailureInfo }
 /** One readable stream inside a run folder: the outer harness, an agent transcript or its stderr, a command's output, a judge. */
-export type LogStreamKind = 'harness' | 'agent' | 'stderr' | 'command' | 'judge'
+export type LogStreamKind = 'harness' | 'agent' | 'stderr' | 'command' | 'judge' | 'document'
 export type LogStream = { id: string; label: string; kind: LogStreamKind; step?: string; attempt?: number; size: number; live: boolean; error?: boolean }
 /** A byte range of one stream, decoded as text. `nextOffset` is where the next poll starts. */
 export type LogChunk = { id: string; offset: number; nextOffset: number; size: number; text: string; truncated: boolean }

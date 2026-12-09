@@ -14,12 +14,12 @@ export const CLAMP_CHARS = 320
 // The sections of the stream list, in reading order: what ran the run, the agents (and their stderr), the commands
 // its checks ran, then the judges. A judge's stderr belongs beside the judge, not among the agent attempts, so it is
 // recognised by its id prefix. An empty section is left out rather than shown as a heading with nothing under it.
-const judgeStream = (s: LogStream) => s.kind === 'judge' || s.id.startsWith('judge-stderr--')
+const judgeStream = (s: LogStream) => s.kind === 'judge' || s.id.startsWith('judge-')
 
 export function groupStreams(streams: LogStream[]): { title: string; items: LogStream[] }[] {
   return [
     { title: 'Harness', items: streams.filter((s) => s.kind === 'harness') },
-    { title: 'Agents', items: streams.filter((s) => (s.kind === 'agent' || s.kind === 'stderr') && !judgeStream(s)) },
+    { title: 'Agents', items: streams.filter((s) => (s.kind === 'agent' || s.kind === 'stderr' || s.kind === 'document') && !judgeStream(s)) },
     { title: 'Commands', items: streams.filter((s) => s.kind === 'command') },
     { title: 'Judges', items: streams.filter(judgeStream) },
   ].filter((g) => g.items.length > 0)
@@ -56,13 +56,28 @@ export function toggleExpanded(prev: ReadonlySet<number>, index: number): Set<nu
  * stderr are shown verbatim either way. `errorsOnly` keeps the lines that read like trouble.
  */
 export function renderLogLines(raw: string, opts: { kind: LogStream['kind']; formatted: boolean; errorsOnly: boolean }): LogLine[] {
+  // A document (prompt, instructions, result) is one folded row, not a row per line.
+  if (opts.kind === 'document') {
+    const body = raw.trimEnd()
+    return body && (!opts.errorsOnly || errorLine({ kind: 'raw', text: body })) ? [{ kind: 'raw', text: body }] : []
+  }
   const format = opts.formatted && (opts.kind === 'agent' || opts.kind === 'judge')
   const out: LogLine[] = []
+  const calls = new Map<string, number>() // callId -> index of that call's row in `out`
   for (const line of raw.split('\n').slice(-MAX_LINES)) {
     if (!line.trim()) continue
     if (format) {
       for (const rendered of formatTranscriptEntries(line)) {
-        if (!opts.errorsOnly || errorLine(rendered)) out.push(rendered)
+        // A result joins its call's row (input, then output), so each call is one expandable row.
+        const at = rendered.callId !== undefined && rendered.kind !== 'tool' ? calls.get(rendered.callId) : undefined
+        if (at !== undefined) {
+          const call = out[at]!
+          out[at] = { kind: rendered.kind === 'error' ? 'error' : call.kind, text: `${call.text}\n→ ${rendered.text}` }
+          continue
+        }
+        if (opts.errorsOnly && !errorLine(rendered)) continue
+        if (rendered.callId !== undefined && rendered.kind === 'tool') calls.set(rendered.callId, out.length)
+        out.push({ kind: rendered.kind, text: rendered.text })
       }
     } else if (!opts.errorsOnly || errorLine({ kind: 'raw', text: line })) {
       out.push({ kind: 'raw', text: line })

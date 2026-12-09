@@ -5,6 +5,8 @@ import type { RunEvent } from './run.ts'
 export type FormattedLine = {
   kind: 'thinking' | 'text' | 'tool' | 'result' | 'error' | 'system' | 'raw'
   text: string
+  /** Ties a tool call to its result (Claude `tool_use_id`, pi `toolCallId`), so a view can show them as one row. */
+  callId?: string
 }
 
 const fullJson = (v: unknown): string => {
@@ -55,7 +57,7 @@ function assistantBlocks(content: unknown, opts: { includeToolUse: boolean }): F
     } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
       parts.push({ kind: 'text', text: block.text.trim() })
     } else if (opts.includeToolUse && block.type === 'tool_use' && typeof block.name === 'string') {
-      parts.push({ kind: 'tool', text: `tool ${block.name} ${fullJson(block.input ?? {})}` })
+      parts.push({ kind: 'tool', text: `tool ${block.name} ${fullJson(block.input ?? {})}`, ...(typeof block.id === 'string' ? { callId: block.id } : {}) })
     }
   }
   return parts
@@ -72,7 +74,7 @@ function claudeToolResults(content: unknown): FormattedLine[] {
     const isErr = Boolean(block.is_error)
     const body = readableResult(block.content ?? '')
     const prefix = isErr ? 'tool result (error)' : 'tool result'
-    parts.push({ kind: isErr ? 'error' : 'result', text: body ? `${prefix}: ${body}` : prefix })
+    parts.push({ kind: isErr ? 'error' : 'result', text: body ? `${prefix}: ${body}` : prefix, ...(typeof block.tool_use_id === 'string' ? { callId: block.tool_use_id } : {}) })
   }
   return parts
 }
@@ -146,11 +148,11 @@ export function formatTranscriptEntries(rawLine: string): FormattedLine[] {
   // pi `-p --mode json`: session, agent_start, turn_start/turn_end, message_start/update/end,
   // tool_execution_start/update/end, agent_end, agent_settled (shapes per src/node/fixtures/fake-pi.mjs).
   if (m.type === 'session') return [{ kind: 'system', text: `session pi id=${String(m.id ?? '')}` }]
-  if (m.type === 'tool_execution_start') return [{ kind: 'tool', text: `tool ${String(m.toolName ?? 'call')} ${fullJson(m.args ?? {})}` }]
+  if (m.type === 'tool_execution_start') return [{ kind: 'tool', text: `tool ${String(m.toolName ?? 'call')} ${fullJson(m.args ?? {})}`, ...(typeof m.toolCallId === 'string' ? { callId: m.toolCallId } : {}) }]
   if (m.type === 'tool_execution_end') {
     const failed = Boolean(m.isError)
     const result = m.result === undefined ? '' : `: ${readableResult(m.result)}`
-    return [{ kind: failed ? 'error' : 'result', text: `tool ${String(m.toolName ?? 'call')} ${failed ? 'failed' : 'done'}${result}` }]
+    return [{ kind: failed ? 'error' : 'result', text: `tool ${String(m.toolName ?? 'call')} ${failed ? 'failed' : 'done'}${result}`, ...(typeof m.toolCallId === 'string' ? { callId: m.toolCallId } : {}) }]
   }
   if (m.type === 'message_end' && m.message && typeof m.message === 'object') {
     const msg = m.message as Record<string, unknown>

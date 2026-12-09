@@ -10,6 +10,9 @@ import { readLog } from './run-folder.ts'
 const SAFE = /^[A-Za-z0-9][\w.-]*$/
 const DIGITS = /^[1-9]\d*$/
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
+/** The plain files an attempt keeps beside its transcript: what the agent was asked, its rules, and what it reported. */
+const ATTEMPT_DOCS = [['prompt', 'prompt.md', 'prompt'], ['instructions', 'instructions.md', 'instructions'], ['result', 'result.json', 'result']] as const
+const JUDGE_DOCS = [['judge-prompt', 'prompt.md', 'prompt'], ['judge-instructions', 'instructions.md', 'instructions']] as const
 const RESERVED_DIRS = new Set(['roles', 'judges', 'commands'])
 
 /** What a stream id resolves to: the file behind it, and its size (`null`: not a readable regular file). */
@@ -117,6 +120,13 @@ function resolveStreams(runDir: string, runLive: boolean): Map<string, ResolvedS
           size: transcriptSize,
         })
       }
+      for (const [prefix, file, word] of ATTEMPT_DOCS) {
+        const full = path.join(attemptDir, file)
+        const size = regularSize(base, full)
+        if (size === null) continue
+        const id = `${prefix}--${entry}--${n}`
+        map.set(id, { meta: { id, label: `${entry} #${n} ${word}`, kind: 'document', step: entry, attempt: n, size, live: false }, file: full, size })
+      }
       const stderr = path.join(attemptDir, 'stderr.log')
       const stderrSize = regularSize(base, stderr)
       if (stderrSize !== null) {
@@ -151,6 +161,13 @@ function resolveStreams(runDir: string, runLive: boolean): Map<string, ResolvedS
     if (transcriptSize !== null) {
       const id = `judge--${n}`
       map.set(id, { meta: { id, label: `judge #${n}`, kind: 'judge', attempt: n, size: transcriptSize, live: false }, file: transcript, size: transcriptSize })
+    }
+    for (const [prefix, file, word] of JUDGE_DOCS) {
+      const full = path.join(jdir, file)
+      const size = regularSize(base, full)
+      if (size === null) continue
+      const id = `${prefix}--${n}`
+      map.set(id, { meta: { id, label: `judge #${n} ${word}`, kind: 'document', attempt: n, size, live: false }, file: full, size })
     }
     const stderr = path.join(jdir, 'stderr.log')
     const stderrSize = regularSize(base, stderr)
@@ -187,6 +204,23 @@ function resolveOne(runDir: string, streamId: string): Resolved | null {
     // A live attempt's transcript appears once the host starts writing; until then it reads as empty.
     if (size === null && prefix === 'stderr--') return null
     return { file: full, size }
+  }
+
+  for (const [prefix, file] of ATTEMPT_DOCS) {
+    const part = attemptPart(streamId, `${prefix}--`)
+    if (!part) continue
+    const dir = path.join(runDir, part.step, String(part.n))
+    const full = path.join(dir, file)
+    const size = realDir(base, dir) ? regularSize(base, full) : null
+    return size === null ? null : { file: full, size }
+  }
+  for (const [prefix, file] of JUDGE_DOCS) {
+    const n = judgeNumber(streamId, `${prefix}--`)
+    if (n === null) continue
+    const dir = path.join(runDir, 'judges', String(n))
+    const full = path.join(dir, file)
+    const size = realDir(base, dir) ? regularSize(base, full) : null
+    return size === null ? null : { file: full, size }
   }
 
   const stem = cmdStem(streamId)

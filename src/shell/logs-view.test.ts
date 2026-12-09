@@ -119,3 +119,25 @@ test('isLongLine and toggleExpanded drive clamp/expand across every stream', () 
   const closed = toggleExpanded(opened, 3)
   assert.equal(closed.has(3), false)
 })
+
+test('a document stream is one row, and a tool result joins its call row', () => {
+  const doc = renderLogLines('line one\nline two\n', { kind: 'document', formatted: true, errorsOnly: false })
+  assert.deepEqual(doc, [{ kind: 'raw', text: 'line one\nline two' }])
+
+  const claude = [
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_1', name: 'Read', input: { file: 'a.ts' } }] } }),
+    JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'file body' }] } }),
+  ].join('\n')
+  const paired = renderLogLines(claude, { kind: 'agent', formatted: true, errorsOnly: false })
+  assert.equal(paired.length, 1)
+  assert.equal(paired[0]!.kind, 'tool')
+  assert.match(paired[0]!.text, /^tool Read[\s\S]*\n→ tool result: file body$/)
+
+  const pi = [
+    JSON.stringify({ type: 'tool_execution_start', toolCallId: 'c', toolName: 'bash', args: { command: 'ls' } }),
+    JSON.stringify({ type: 'tool_execution_end', toolCallId: 'c', toolName: 'bash', result: 'boom', isError: true }),
+  ].join('\n')
+  const failed = renderLogLines(pi, { kind: 'agent', formatted: true, errorsOnly: false })
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0]!.kind, 'error')
+})

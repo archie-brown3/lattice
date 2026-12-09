@@ -99,7 +99,13 @@ test('an attempt stops being live once its attempt event is logged, and stream i
 
   // The same ids the executor names its streams after, derived here from the files it left on disk.
   const ids = listLogStreams(folder.dir, false).map((s) => s.id).sort()
-  assert.deepEqual(ids, ['agent--work--1', 'cmd--1-tests', 'harness', 'stderr--work--1'])
+  assert.deepEqual(ids, ['agent--work--1', 'cmd--1-tests', 'harness', 'instructions--work--1', 'prompt--work--1', 'result--work--1', 'stderr--work--1'])
+  // The attempt's prompt, rules and report read back through the same allowlisted reader.
+  assert.match(readLogChunk(folder.dir, 'prompt--work--1')!.text, /Go\./)
+  assert.match(readLogChunk(folder.dir, 'result--work--1')!.text, /"status": ?"done"/)
+  assert.match(readLogChunk(folder.dir, 'instructions--work--1')!.text, /Build carefully/)
+  assert.equal(readLogChunk(folder.dir, 'prompt--../1'), null)
+  assert.equal(readLogChunk(folder.dir, 'prompt--nope--1'), null)
 
   // Mid-run, before the attempt's `attempt` event, the transcript is live; afterwards it is not.
   const log = path.join(folder.dir, 'log.jsonl')
