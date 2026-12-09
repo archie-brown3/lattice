@@ -2,24 +2,101 @@
 // clamp and expand, and how text is copied. No React and no DOM at import time, so the logic is tested under Node.
 import type { LogStream } from '../api-types.ts'
 import { formatTranscriptEntries } from '../core/log-format.ts'
+import type { Round } from '../demo.ts'
 
 /** The lines the terminal keeps: a long run stays responsive because only the tail is ever rendered. */
 const MAX_LINES = 5000
 /** One poll's buffer cannot grow past this; anything older is dropped from the top. */
 const MAX_CHARS = 4_000_000
 
-// The sections of the stream list, in reading order: what ran the run, the agents (and their stderr), the commands
-// its checks ran, then the judges. A judge's stderr belongs beside the judge, not among the agent attempts, so it is
-// recognised by its id prefix. An empty section is left out rather than shown as a heading with nothing under it.
-const judgeStream = (s: LogStream) => s.kind === 'judge' || s.id.startsWith('judge-')
+// The stream list is a tree, not a flat list of files. One attempt keeps up to five files (transcript, prompt,
+// instructions, result, stderr); they are the tabs of a single row, so a long loop lists attempts, not files. Attempts
+// sit under the loop iteration they ran in, taken from the run log; steps outside any loop and judges get their own
+// sections, and commands and the outer harness stay single streams.
+export type LogTab = 'transcript' | 'prompt' | 'instructions' | 'result' | 'stderr'
+export type LogFile = { tab: LogTab; id: string; size: number }
+/** `idle`: nothing says how it ended (a run stopped mid-attempt, or a judge). */
+export type UnitState = 'running' | 'failed' | 'done' | 'idle'
+export type LogUnit = { key: string; label: string; step?: string; n: number; judge: boolean; files: LogFile[]; state: UnitState }
+export type LogTree = {
+  harness?: LogStream
+  rounds: { round: Round; units: LogUnit[] }[]
+  /** Attempts that ran outside any loop iteration. */
+  steps: LogUnit[]
+  commands: LogStream[]
+  judges: LogUnit[]
+}
 
-export function groupStreams(streams: LogStream[]): { title: string; items: LogStream[] }[] {
-  return [
-    { title: 'Harness', items: streams.filter((s) => s.kind === 'harness') },
-    { title: 'Agents', items: streams.filter((s) => (s.kind === 'agent' || s.kind === 'stderr' || s.kind === 'document') && !judgeStream(s)) },
-    { title: 'Commands', items: streams.filter((s) => s.kind === 'command') },
-    { title: 'Judges', items: streams.filter(judgeStream) },
-  ].filter((g) => g.items.length > 0)
+export const TAB_LABEL: Record<LogTab, string> = { transcript: 'Transcript', prompt: 'Prompt', instructions: 'Instructions', result: 'Result', stderr: 'Stderr' }
+const TAB_ORDER: LogTab[] = ['transcript', 'prompt', 'instructions', 'result', 'stderr']
+/** The id prefix a file stream carries: `agent--<step>--<n>`, `judge-stderr--<n>`, and so on. */
+const PREFIX_TAB: Record<string, LogTab> = {
+  agent: 'transcript', prompt: 'prompt', instructions: 'instructions', result: 'result', stderr: 'stderr',
+  judge: 'transcript', 'judge-prompt': 'prompt', 'judge-instructions': 'instructions', 'judge-stderr': 'stderr',
+}
+
+const unitStream = (s: LogStream) => s.kind === 'agent' || s.kind === 'stderr' || s.kind === 'document' || s.kind === 'judge'
+
+/** The tab an attempt or judge file belongs to, from its id. */
+export const tabOf = (id: string): LogTab | undefined => PREFIX_TAB[id.split('--')[0]!]
+
+export function buildTree(streams: LogStream[], rounds: Round[], ended: (step: string, n: number) => string | undefined): LogTree {
+  const units = new Map<string, LogUnit>()
+  for (const s of streams) {
+    const tab = unitStream(s) ? tabOf(s.id) : undefined
+    if (!tab || s.attempt === undefined) continue
+    const judge = s.kind === 'judge' || s.id.startsWith('judge-')
+    const key = judge ? `judge#${s.attempt}` : `${s.step}#${s.attempt}`
+    const unit = units.get(key) ?? { key, label: judge ? `judge ${s.attempt}` : s.step!, ...(judge ? {} : { step: s.step! }), n: s.attempt, judge, files: [], state: 'idle' as UnitState }
+    unit.files.push({ tab, id: s.id, size: s.size })
+    if (s.live && tab !== 'stderr') unit.state = 'running'
+    units.set(key, unit)
+  }
+  for (const u of units.values()) {
+    u.files.sort((a, b) => TAB_ORDER.indexOf(a.tab) - TAB_ORDER.indexOf(b.tab))
+    if (u.state === 'running' || u.judge) continue
+    const e = ended(u.step!, u.n)
+    u.state = e === undefined ? 'idle' : e === 'success' ? 'done' : 'failed'
+  }
+  const claimed = new Set<string>()
+  const placed = rounds.map((round) => ({
+    round,
+    units: round.attempts.flatMap((a) => {
+      const u = units.get(`${a.step}#${a.n}`)
+      if (!u) return []
+      claimed.add(u.key)
+      return [u]
+    }),
+  }))
+  const all = [...units.values()]
+  return {
+    ...(streams.find((s) => s.kind === 'harness') ? { harness: streams.find((s) => s.kind === 'harness')! } : {}),
+    rounds: placed,
+    steps: all.filter((u) => !u.judge && !claimed.has(u.key)),
+    commands: streams.filter((s) => s.kind === 'command'),
+    judges: all.filter((u) => u.judge),
+  }
+}
+
+/** What a loop's check said, in a few words: a numeric or text check reads "<ref> is <value>, needs <rule>"; keep the value. */
+export function checkText(check: { pass: boolean; detail: string }): string {
+  const m = /^\S+ is (.+?), needs .+$/s.exec(check.detail)
+  const value = m?.[1]?.replace(/^"(.*)"$/s, '$1')
+  return value || check.detail
+}
+
+/** A step's result file in plain words: the summary, then each output as "name: value". Anything else stays as it is. */
+export function readableResult(body: string): string {
+  try {
+    const r = JSON.parse(body) as { summary?: unknown; outputs?: Record<string, unknown>; escalate?: { reason?: unknown } }
+    if (!r || typeof r !== 'object' || Array.isArray(r) || !('status' in r)) return body
+    const out: string[] = []
+    if (typeof r.summary === 'string' && r.summary) out.push(r.summary)
+    const entries = Object.entries(r.outputs ?? {})
+    if (entries.length) out.push('', ...entries.map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`))
+    if (typeof r.escalate?.reason === 'string' && r.escalate.reason) out.push('', `escalated: ${r.escalate.reason}`)
+    return out.join('\n')
+  } catch { return body }
 }
 
 export type LogLine = { kind: string; text: string }
@@ -36,7 +113,7 @@ const errorLine = (line: LogLine) => line.kind === 'error' || TROUBLE_RE.test(li
 export function renderLogLines(raw: string, opts: { kind: LogStream['kind']; formatted: boolean; errorsOnly: boolean }): LogLine[] {
   // A document (prompt, instructions, result) is one folded row, not a row per line.
   if (opts.kind === 'document') {
-    const body = raw.trimEnd()
+    const body = readableResult(raw.trimEnd())
     return body && (!opts.errorsOnly || errorLine({ kind: 'raw', text: body })) ? [{ kind: 'raw', text: body }] : []
   }
   const format = opts.formatted && (opts.kind === 'agent' || opts.kind === 'judge')

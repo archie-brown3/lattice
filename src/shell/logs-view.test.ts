@@ -1,26 +1,66 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { groupStreams, mergeChunk, renderLogLines } from './logs-view.ts'
+import type { LogStream } from '../api-types.ts'
+import type { Round } from '../demo.ts'
+import { buildTree, checkText, mergeChunk, readableResult, renderLogLines } from './logs-view.ts'
 
-test('groupStreams organizes streams into Harness, Agents, Commands, and Judges', () => {
-  const groups = groupStreams([
-    { id: 'harness', label: 'Outer harness', kind: 'harness', size: 100, live: true },
-    { id: 'agent--diagnose--1', label: 'diagnose #1', kind: 'agent', step: 'diagnose', attempt: 1, size: 500, live: true },
-    { id: 'stderr--diagnose--1', label: 'diagnose #1 (stderr)', kind: 'stderr', step: 'diagnose', attempt: 1, size: 42, live: true, error: true },
-    { id: 'cmd--1-tests', label: '1-tests', kind: 'command', size: 200, live: false },
-  ])
-  assert.deepEqual(groups.map((g) => g.title), ['Harness', 'Agents', 'Commands'])
-  assert.equal(groups[1]!.items.length, 2)
+const file = (id: string, kind: LogStream['kind'], step: string | undefined, attempt: number | undefined, extra: Partial<LogStream> = {}): LogStream =>
+  ({ id, label: id, kind, ...(step ? { step } : {}), ...(attempt !== undefined ? { attempt } : {}), size: 10, live: false, ...extra })
+const attemptFiles = (step: string, n: number, extra: Partial<LogStream> = {}): LogStream[] => [
+  file(`agent--${step}--${n}`, 'agent', step, n, extra),
+  file(`prompt--${step}--${n}`, 'document', step, n),
+  file(`instructions--${step}--${n}`, 'document', step, n),
+  file(`result--${step}--${n}`, 'document', step, n),
+  file(`stderr--${step}--${n}`, 'stderr', step, n, { error: true }),
+]
+
+test('buildTree turns an attempt\'s five files into one unit with tabs in reading order', () => {
+  const tree = buildTree([...attemptFiles('implement', 1)].reverse(), [], () => 'success')
+  assert.equal(tree.steps.length, 1)
+  assert.deepEqual(tree.steps[0]!.files.map((f) => f.tab), ['transcript', 'prompt', 'instructions', 'result', 'stderr'])
+  // A warning on stderr does not make a successful attempt look failed.
+  assert.equal(tree.steps[0]!.state, 'done')
 })
 
-test('groupStreams keeps judges in their own section, in reading order, and drops empty ones', () => {
-  const groups = groupStreams([
-    { id: 'judge--1', label: 'judge #1', kind: 'judge', attempt: 1, size: 10, live: false },
-    { id: 'judge-stderr--1', label: 'judge #1 (stderr)', kind: 'stderr', attempt: 1, size: 4, live: false, error: true },
-    { id: 'cmd--1-tests', label: '1-tests', kind: 'command', size: 200, live: false },
-  ])
-  assert.deepEqual(groups.map((g) => g.title), ['Commands', 'Judges'])
-  assert.deepEqual(groups[1]!.items.map((s) => s.id), ['judge--1', 'judge-stderr--1'])
+test('buildTree places attempts under the iteration they ran in and the rest under Steps', () => {
+  const streams = [file('harness', 'harness', undefined, undefined), ...attemptFiles('implement', 1), ...attemptFiles('verify', 1), ...attemptFiles('implement', 2), ...attemptFiles('summarize', 1), file('cmd--1-preflight', 'command', undefined, undefined)]
+  const rounds: Round[] = [
+    { loop: 'build', n: 1, attempts: [{ step: 'implement', n: 1, ended: 'success' }, { step: 'verify', n: 1, ended: 'error' }], check: { pass: false, detail: 'x' } },
+    { loop: 'build', n: 2, attempts: [{ step: 'implement', n: 2 }] },
+  ]
+  const ended = (step: string, n: number) => rounds.flatMap((r) => r.attempts).find((a) => a.step === step && a.n === n)?.ended
+  const tree = buildTree(streams, rounds, ended)
+  assert.deepEqual(tree.rounds.map((r) => r.units.map((u) => u.key)), [['implement#1', 'verify#1'], ['implement#2']])
+  assert.deepEqual(tree.rounds[0]!.units.map((u) => u.state), ['done', 'failed'])
+  assert.deepEqual(tree.steps.map((u) => u.key), ['summarize#1'])
+  assert.deepEqual(tree.commands.map((c) => c.id), ['cmd--1-preflight'])
+  assert.equal(tree.harness?.id, 'harness')
+})
+
+test('buildTree marks the attempt that is writing now as running, whatever else it knows', () => {
+  const tree = buildTree(attemptFiles('verify', 2, { live: true }), [{ loop: 'build', n: 2, attempts: [{ step: 'verify', n: 2 }] }], () => undefined)
+  assert.equal(tree.rounds[0]!.units[0]!.state, 'running')
+})
+
+test('buildTree gives each judge one unit of its own, with its stderr as a tab', () => {
+  const tree = buildTree([
+    file('judge--1', 'judge', undefined, 1), file('judge-prompt--1', 'document', undefined, 1), file('judge-stderr--1', 'stderr', undefined, 1, { error: true }),
+  ], [], () => undefined)
+  assert.equal(tree.steps.length, 0)
+  assert.deepEqual(tree.judges.map((u) => [u.label, u.files.map((f) => f.tab)]), [['judge 1', ['transcript', 'prompt', 'stderr']]])
+})
+
+test('checkText keeps the value a check saw, not the whole sentence', () => {
+  assert.equal(checkText({ pass: false, detail: 'verify.findings is "Task 1 verified. Next: task 2.", needs == "VERIFIED"' }), 'Task 1 verified. Next: task 2.')
+  assert.equal(checkText({ pass: true, detail: 'preflight.code is 0, needs == 0' }), '0')
+  assert.equal(checkText({ pass: false, detail: 'tests are still red' }), 'tests are still red')
+})
+
+test('readableResult shows a result file as its summary and outputs, and leaves other text alone', () => {
+  const body = JSON.stringify({ status: 'done', summary: 'Task 1 is committed.', outputs: { task: 1, commits: ['ef508d74'], note: 'ok' }, escalate: { reason: '' } })
+  assert.equal(readableResult(body), 'Task 1 is committed.\n\ntask: 1\ncommits: ["ef508d74"]\nnote: ok')
+  assert.equal(readableResult('# A prompt\nDo the thing.'), '# A prompt\nDo the thing.')
+  assert.equal(readableResult('{"not":"a result"}'), '{"not":"a result"}')
 })
 
 test('renderLogLines formats agent JSONL when formatted=true and filters errorsOnly', () => {

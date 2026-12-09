@@ -245,16 +245,44 @@ select.btn.env-pick { max-width: 145px; }
 
 /* The Logs tab: a stream list and a terminal that follows the tail. */
 .logs-layout { flex: 1; min-height: 0; display: flex; }
-.logs-streams { flex: none; width: 220px; min-height: 0; overflow-y: auto; padding: 10px 8px 16px; background: var(--s1); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
+.logs-streams { flex: none; width: 264px; min-height: 0; overflow-y: auto; padding: 10px 8px 16px; background: var(--s1); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
 .logs-group { display: flex; flex-direction: column; gap: 1px; }
-.logs-group h2 { margin: 0 8px 4px; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--t3); }
+.logs-group h2 { margin: 0 8px 4px; font-size: 12px; font-weight: 500; color: var(--t2); }
 .logs-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 0 8px; border-radius: 6px; color: var(--t2); font-size: 12px; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .logs-item:hover { background: var(--s2); color: var(--t1); }
 .logs-item[aria-current='true'] { background: var(--s3); color: var(--t1); }
 .logs-item:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
 .logs-item .dot { width: 6px; height: 6px; }
 .logs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.logs-size { flex: none; font: 10.5px var(--mono); color: var(--t3); font-variant-numeric: tabular-nums; }
+.logs-size { flex: none; font: 10.5px var(--mono); color: var(--t2); font-variant-numeric: tabular-nums; }
+.logs-item[data-nested] { padding-left: 28px; }
+.logs-fail { flex: none; font: 11px var(--mono); color: var(--bad); }
+/* Status is a shape as well as a colour: running pulses, a failed attempt is a circle, the rest are squares. */
+.logs-sq { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--line-3); }
+.logs-sq[data-s='done'] { background: var(--ok); }
+.logs-sq[data-s='running'] { background: var(--accent); }
+.logs-sq[data-s='failed'] { background: var(--bad); border-radius: 50%; }
+.logs-round { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 10px auto auto minmax(0, 1fr); align-items: center; gap: 7px; min-height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font-size: 12px; color: var(--t1); transition: background-color 120ms ease-out; }
+.logs-round:hover { background: var(--s2); }
+.logs-round:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
+.logs-round .chev { width: 7px; height: 8px; background: var(--t2); clip-path: polygon(0 0, 100% 50%, 0 100%); transition: transform 140ms var(--ease); }
+.logs-round[aria-expanded='true'] .chev { transform: rotate(90deg); }
+.logs-rn { min-width: 1.4em; font: 11.5px var(--mono); color: var(--t2); text-align: right; font-variant-numeric: tabular-nums; }
+.logs-sqs { display: flex; gap: 3px; }
+.logs-check { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); }
+.logs-check[data-s='running'] { color: var(--accent); }
+.logs-check[data-s='failed'] { color: var(--bad); }
+.logs-state { margin-left: 8px; font: 11px var(--mono); }
+.logs-state[data-s='running'] { color: var(--accent); }
+.logs-state[data-s='failed'] { color: var(--bad); }
+.logs-state[data-s='done'] { color: var(--t2); }
+.logs-meta { font: 11.5px var(--mono); color: var(--t2); }
+.logs-tabs { flex: none; display: flex; gap: 2px; padding: 0 12px; background: var(--s1); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.logs-tabs button { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: baseline; gap: 6px; padding: 7px 10px 8px; font-size: 12px; color: var(--t2); border-bottom: 2px solid transparent; cursor: pointer; }
+.logs-tabs button:hover { color: var(--t1); }
+.logs-tabs button[aria-selected='true'] { color: var(--t1); border-bottom-color: var(--t1); }
+.logs-tabs button:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
+.logs-tabs small { font: 10.5px var(--mono); color: var(--t2); }
 
 .logs-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--s0); }
 .logs-bar { flex: none; min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--s1); }
@@ -282,7 +310,7 @@ select.btn.env-pick { max-width: 145px; }
 .logs-jump { position: absolute; right: 16px; bottom: 16px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
 
 @media (prefers-reduced-motion: reduce) {
-  .tab, .logs-item, .err-detail > summary, .err-detail > summary::before { transition: none; }
+  .tab, .logs-item, .logs-round, .logs-round .chev, .err-detail > summary, .err-detail > summary::before { transition: none; }
 }
 
 /* A run's toolbar: the breadcrumb keeps enough width to read the routine and the run id, and the spend line can clip

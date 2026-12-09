@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LogStream } from '../api-types.ts'
-import type { Live } from '../demo.ts'
+import { endedOf, type Live } from '../demo.ts'
 import { forEnv } from './client.ts'
-import { copyText, groupStreams, mergeChunk, renderLogLines, type LogBuffer } from './logs-view.ts'
+import { buildTree, checkText, copyText, mergeChunk, renderLogLines, TAB_LABEL, type LogBuffer, type LogUnit } from './logs-view.ts'
 
 const STREAM_MS = 1_000
 const STREAM_SLOW_MS = 10_000
@@ -18,10 +18,10 @@ const sizeLabel = (bytes: number) =>
  * scrolling up holds the place you are reading and offers a jump back to the tail. Agent and judge transcripts are
  * formatted by default, with Raw behind a toggle; commands and stderr are always verbatim.
  */
-export function LogsView({ env, project, run, live, selectedStream, onSelectStream, system, commandLogs }: {
+export function LogsView({ env, project, run, live, selectedStream, onSelectStream, system, commandLogs, rounds, attempts }: {
   env?: string; project: string; run: string; live: boolean
   selectedStream?: string; onSelectStream: (id: string) => void
-  system: Live['system']; commandLogs?: Live['commandLogs']
+  system: Live['system']; commandLogs?: Live['commandLogs']; rounds?: Live['rounds']; attempts?: Live['attempts']
 }) {
   const [streams, setStreams] = useState<LogStream[]>()
   const [streamError, setStreamError] = useState<string>()
@@ -33,11 +33,19 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   const [formatted, setFormatted] = useState(true)
   const [errorsOnly, setErrorsOnly] = useState(false)
   const [copied, setCopied] = useState(false)
+  // Iterations the reader opened or closed by hand; the rest follow the default (the live and latest ones are open).
+  const [folded, setFolded] = useState<Record<string, boolean>>({})
   const term = useRef<HTMLDivElement>(null)
   // The byte offset to resume from, kept per stream: ending a run must not reread the whole tail and double the text.
   const read = useRef<{ id?: string; offset?: number }>({})
 
-  const wanted = selectedStream || 'harness'
+  const tree = useMemo(
+    () => buildTree(streams ?? [], rounds ?? [], (step, n) => endedIn(rounds, step, n) ?? (attempts?.[step]?.n === n ? endedOf(attempts[step]!) : undefined)),
+    [streams, rounds, attempts],
+  )
+  // With no stream chosen, follow the attempt that is running now; a finished run opens on its run log.
+  const running = [...tree.steps, ...tree.rounds.flatMap((r) => r.units)].filter((u) => u.state === 'running').at(-1)
+  const wanted = selectedStream || running?.files[0]?.id || 'harness'
   const active = streams && !streams.some((s) => s.id === wanted) ? 'harness' : wanted
   const activeStream = streams?.find((s) => s.id === active)
   const activeKind = activeStream?.kind ?? 'harness'
@@ -46,6 +54,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   const pinned = pin.id === active ? pin.pinned : true
   // A command's stream is named after its slug; the command-log event carries the label the person knows it by.
   const commandLabels = useMemo(() => new Map((commandLogs ?? []).map((c) => [c.stream, c.label])), [commandLogs])
+  const activeUnit = [...tree.steps, ...tree.judges, ...tree.rounds.flatMap((r) => r.units)].find((u) => u.files.some((f) => f.id === active))
   const labelOf = (s: LogStream) => (s.kind === 'command' ? commandLabels.get(s.id) ?? s.label : s.label)
 
   // The stream list: what the run folder holds right now. A run that has ended only needs an occasional check.
@@ -114,6 +123,7 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   // memo is sound (every input is a primitive), so keep it and silence that one diagnostic.
   // eslint-disable-next-line react/preserve-manual-memoization
   const lines = useMemo(() => renderLogLines(text, { kind: activeKind, formatted, errorsOnly }), [text, activeKind, formatted, errorsOnly])
+  const loops = new Set((rounds ?? []).map((r) => r.loop))
   const wrongStream = streams !== undefined && wanted !== active
   const transcript = activeKind === 'agent' || activeKind === 'judge'
 
@@ -135,30 +145,55 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
   return (
     <div className="logs-layout">
       <aside className="logs-streams" aria-label="Log streams">
-        {groupStreams(streams ?? []).map((group) => (
-          <div className="logs-group" key={group.title}>
-            <h2>{group.title}</h2>
-            {group.items.map((s) => (
-              <button
-                key={s.id}
-                className="logs-item"
-                aria-current={s.id === active ? 'true' : undefined}
-                onClick={() => onSelectStream(s.id)}
-                title={s.id}
-              >
-                {(s.error || s.live) && <span className="dot" data-state={s.error ? 'failed' : 'running'} aria-hidden="true" />}
-                <span className="logs-name">{labelOf(s)}</span>
-                <span className="logs-size">{sizeLabel(s.size)}</span>
-              </button>
-            ))}
+        {tree.harness && <StreamRow id="harness" name="Run log" size={tree.harness.size} live={tree.harness.live} active={active === 'harness'} onSelect={onSelectStream} />}
+        {tree.commands.length > 0 && (
+          <div className="logs-group">
+            <h2>Commands</h2>
+            {tree.commands.map((c) => <StreamRow key={c.id} id={c.id} name={labelOf(c)} size={c.size} active={active === c.id} onSelect={onSelectStream} />)}
           </div>
-        ))}
+        )}
+        {tree.steps.length > 0 && (
+          <div className="logs-group">
+            <h2>Steps</h2>
+            {tree.steps.map((u) => <UnitRow key={u.key} unit={u} active={u === activeUnit} onSelect={onSelectStream} />)}
+          </div>
+        )}
+        {tree.rounds.length > 0 && (
+          <div className="logs-group">
+            <h2>{loops.size === 1 ? `Loop · ${[...loops][0]}` : 'Loops'}</h2>
+            {tree.rounds.map(({ round, units }, i) => {
+              const key = `${round.loop}/${round.n}`
+              const live = units.some((u) => u.state === 'running')
+              const open = folded[key] ?? (live || units.includes(activeUnit as LogUnit) || i >= tree.rounds.length - 2)
+              const text = live ? 'running' : round.check ? checkText(round.check) : units.some((u) => u.state === 'failed') ? 'failed' : ''
+              const label = `${loops.size > 1 ? `${round.loop} ` : 'Iteration '}${round.n}: ${text || 'no result'}. ${units.map((u) => `${u.label} ${WORD[u.state]}`).join(', ')}`
+              return (
+                <div key={key}>
+                  <button className="logs-round" aria-expanded={open} aria-label={label} title={round.check?.detail} onClick={() => setFolded({ ...folded, [key]: !open })}>
+                    <span className="chev" aria-hidden="true" />
+                    <span className="logs-rn">{loops.size > 1 ? `${round.loop} ${round.n}` : round.n}</span>
+                    <span className="logs-sqs" aria-hidden="true">{units.map((u) => <span key={u.key} className="logs-sq" data-s={u.state} />)}</span>
+                    <span className="logs-check" data-s={live ? 'running' : text === 'failed' || (round.check && !round.check.pass && /not verified|fail/i.test(round.check.detail)) ? 'failed' : undefined}>{text}</span>
+                  </button>
+                  {open && units.map((u) => <UnitRow key={u.key} unit={u} nested active={u === activeUnit} onSelect={onSelectStream} />)}
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {tree.judges.length > 0 && (
+          <div className="logs-group">
+            <h2>Judges</h2>
+            {tree.judges.map((u) => <UnitRow key={u.key} unit={u} active={u === activeUnit} onSelect={onSelectStream} />)}
+          </div>
+        )}
         {!streams && <p className="empty">{streamError ?? 'Loading streams…'}</p>}
         {streams?.length === 0 && <p className="empty">No logs yet.</p>}
       </aside>
       <section className="logs-main" aria-label="Log viewer">
         <div className="logs-bar">
-          <span className="logs-title">{activeStream ? labelOf(activeStream) : 'Outer harness'}</span>
+          <span className="logs-title">{activeUnit ? <>{activeUnit.label}{activeUnit.state !== 'idle' && <span className="logs-state" data-s={activeUnit.state}>{WORD[activeUnit.state]}</span>}</> : activeStream && active !== 'harness' ? labelOf(activeStream) : 'Run log'}</span>
+          {activeUnit && <span className="logs-meta">{activeUnit.judge ? '' : `attempt ${activeUnit.n}`}</span>}
           {wrongStream && <span className="logs-wrong" title={wanted}>Stream not found, showing the outer harness</span>}
           {transcript && (
             <div className="logs-seg" role="group" aria-label="Transcript format">
@@ -174,6 +209,13 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
           {chunkError && <span className="note" data-bad role="alert">{chunkError}</span>}
           <button className="btn err-act" disabled={lines.length === 0} onClick={() => void copyLog()}>{copied ? 'Copied' : 'Copy log'}</button>
         </div>
+        {activeUnit && (
+          <div className="logs-tabs" role="tablist" aria-label="Files of this attempt">
+            {activeUnit.files.map((f) => (
+              <button key={f.id} role="tab" aria-selected={f.id === active} onClick={() => onSelectStream(f.id)}>{TAB_LABEL[f.tab]} <small>{sizeLabel(f.size)}</small></button>
+            ))}
+          </div>
+        )}
         {active === 'harness' && system.length > 0 && (
           <ul className="logs-system" aria-label="Run messages">
             {system.slice(-6).map((m, i) => (
@@ -191,5 +233,35 @@ export function LogsView({ env, project, run, live, selectedStream, onSelectStre
         {!pinned && <button className="btn accent logs-jump" onClick={jump}>Jump to live</button>}
       </section>
     </div>
+  )
+}
+
+const WORD = { running: 'running', failed: 'failed', done: 'done', idle: '' } as const
+
+/** How an attempt ended, from the iterations the run log recorded (the latest attempt per step is in `attempts`). */
+function endedIn(rounds: Live['rounds'] | undefined, step: string, n: number): string | undefined {
+  for (const r of rounds ?? []) for (const a of r.attempts) if (a.step === step && a.n === n) return a.ended
+  return undefined
+}
+
+function StreamRow({ id, name, size, live, active, onSelect }: { id: string; name: string; size: number; live?: boolean; active: boolean; onSelect: (id: string) => void }) {
+  return (
+    <button className="logs-item" aria-current={active ? 'true' : undefined} onClick={() => onSelect(id)} title={id}>
+      {live && <span className="dot" data-state="running" aria-hidden="true" />}
+      <span className="logs-name">{name}</span>
+      <span className="logs-size">{sizeLabel(size)}</span>
+    </button>
+  )
+}
+
+/** One attempt or judge: a row that opens its transcript, with the other files as tabs once it is open. */
+function UnitRow({ unit, nested, active, onSelect }: { unit: LogUnit; nested?: boolean; active: boolean; onSelect: (id: string) => void }) {
+  return (
+    <button className="logs-item" data-nested={nested ? '' : undefined} aria-current={active ? 'true' : undefined} onClick={() => onSelect(unit.files[0]!.id)} title={unit.key}>
+      <span className="logs-sq" data-s={unit.state} aria-hidden="true" />
+      <span className="logs-name">{unit.label}</span>
+      {unit.state === 'failed' && <span className="logs-fail">failed</span>}
+      <span className="logs-size">{unit.judge ? '' : `#${unit.n}`}</span>
+    </button>
   )
 }

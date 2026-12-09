@@ -276,3 +276,36 @@ test('an old failed run with no reported failure still gets a readable one from 
     hint: 'Open the logs to see what the step reported before it stopped.',
   })
 })
+
+test('the fold files each attempt under the loop iteration it ran in, and what the check said', () => {
+  const ev = (event: LogLine['event'], seq = 0): LogLine => ({ seq, at, event })
+  const log = [
+    ev({ type: 'attempt-start', step: 'preflight', n: 1, dir: 'preflight/1' }),
+    ev({ type: 'iteration', loop: 'build', n: 1 }),
+    ev({ type: 'attempt-start', step: 'implement', n: 1, dir: 'implement/1' }),
+    ev({ type: 'attempt', step: 'implement', attempt: { n: 1, usd: 0, dir: 'implement/1', ended: 'success' } }),
+    ev({ type: 'attempt-start', step: 'verify', n: 1, dir: 'verify/1' }),
+    ev({ type: 'attempt', step: 'verify', attempt: { n: 1, usd: 0, dir: 'verify/1', ended: 'error' } }),
+    ev({ type: 'verdict', at: 'build', verdict: { pass: false, authority: 'deterministic', detail: 'not yet' } }),
+    ev({ type: 'iteration', loop: 'build', n: 2 }),
+    ev({ type: 'attempt-start', step: 'implement', n: 2, dir: 'implement/2' }),
+    ev({ type: 'verdict', at: 'build', verdict: { pass: true, authority: 'deterministic', detail: 'done' } }),
+    ev({ type: 'attempt-start', step: 'summarize', n: 1, dir: 'summarize/1' }),
+  ]
+  const s = toActions(log, -1).reduce(reduce, fresh())
+  assert.deepEqual(s.rounds, [
+    { loop: 'build', n: 1, attempts: [{ step: 'implement', n: 1, ended: 'success' }, { step: 'verify', n: 1, ended: 'error' }], check: { pass: false, detail: 'not yet' }, closed: true },
+    // A passing check closes the loop (all its iterations): the step after it, and the one before the first iteration, belong to no iteration.
+    { loop: 'build', n: 2, attempts: [{ step: 'implement', n: 2 }], check: { pass: true, detail: 'done' }, closed: true },
+  ])
+})
+
+test('an attempt whose session exited cleanly but carries a failure counts as failed in its iteration', () => {
+  const failure: FailureInfo = { code: 'result-missing', source: 'agent-contract', at: 'verify', summary: 'no result', rawError: '', hint: '' }
+  const log: LogLine[] = [
+    { seq: 0, at, event: { type: 'iteration', loop: 'build', n: 1 } },
+    { seq: 1, at, event: { type: 'attempt-start', step: 'verify', n: 1, dir: 'verify/1' } },
+    { seq: 2, at, event: { type: 'attempt', step: 'verify', attempt: { n: 1, usd: 0, dir: 'verify/1', ended: 'success', failure } } },
+  ]
+  assert.equal(toActions(log, -1).reduce(reduce, fresh()).rounds[0]!.attempts[0]!.ended, 'error')
+})

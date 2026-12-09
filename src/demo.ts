@@ -7,6 +7,9 @@ import { run, type Attempt, type Executor, type RunEvent } from './core/run.ts'
 // attempt so the feedback path shows, and the human gate waits for a click.
 // The real runner drives everything the canvas shows.
 
+/** One pass of a loop's body: the attempts that ran in it, in order, and what the loop's check said when it ended. */
+export type Round = { loop: string; n: number; attempts: { step: string; n: number; ended?: string }[]; check?: { pass: boolean; detail: string }; closed?: boolean }
+
 export type Live = {
   states: Record<string, RunState>
   verdicts: Record<string, Verdict>
@@ -37,6 +40,8 @@ export type Live = {
   calls: Record<string, string>
   /** Every judge session behind a block's verdicts, in order: its files are in judges/<n>/. */
   judges: Record<string, NonNullable<Verdict['judge']>[]>
+  /** Every loop iteration so far, oldest first, so a log view can show which attempts ran in which iteration. */
+  rounds: Round[]
   usd: number
   started: number
   finished?: string
@@ -44,10 +49,22 @@ export type Live = {
 
 export const fresh = (): Live => ({
   states: {}, verdicts: {}, iterations: {}, outputs: {}, feedback: {}, exits: {}, log: [], attempts: {}, runningAttempts: {}, failures: [], system: [], commandLogs: [],
-  pins: {}, escalations: {}, routes: {}, routeValues: {}, items: {}, joins: {}, calls: {}, judges: {}, usd: 0, started: Date.now(),
+  pins: {}, escalations: {}, routes: {}, routeValues: {}, items: {}, joins: {}, calls: {}, judges: {}, rounds: [], usd: 0, started: Date.now(),
 })
 
 export type Action = RunEvent | { type: 'log'; line: string } | { type: 'output'; id: string; output: Record<string, unknown>; usd: number } | { type: 'reset' }
+
+/** How an attempt ended, for a log view: a session that exited cleanly but carries a failure (no result file, say) still failed. */
+export const endedOf = (a: Attempt): string => (a.failure ? 'error' : a.ended)
+
+/** A loop that has exited takes no more attempts: a step after it belongs to no iteration. */
+const closeLoop = (rounds: Round[], loop: string): Round[] => rounds.map((r) => (r.loop === loop && !r.closed ? { ...r, closed: true } : r))
+
+/** An attempt joins the loop iteration still open, if any; a step outside every loop joins none. */
+const attachAttempt = (rounds: Round[], step: string, n: number): Round[] => {
+  const at = rounds.findLastIndex((r) => !r.closed)
+  return at < 0 ? rounds : rounds.map((r, i) => (i === at ? { ...r, attempts: [...r.attempts, { step, n }] } : r))
+}
 
 const judgesIn = (v: Verdict): NonNullable<Verdict['judge']>[] => [...(v.judge ? [v.judge] : []), ...(v.children ?? []).flatMap(judgesIn)]
 
@@ -59,17 +76,19 @@ export function reduce(s: Live, a: Action): Live {
       // A new round clears the last round's verdict and outcome; its feedback stays visible until a verdict replaces it.
       const { [a.loop]: _v, ...verdicts } = s.verdicts
       const { [a.loop]: _e, ...exits } = s.exits
-      return { ...s, iterations: { ...s.iterations, [a.loop]: a.n }, verdicts, exits }
+      return { ...s, iterations: { ...s.iterations, [a.loop]: a.n }, verdicts, exits, rounds: [...s.rounds, { loop: a.loop, n: a.n, attempts: [] }] }
     }
     case 'verdict': {
       const found = judgesIn(a.verdict).filter((j) => !(s.judges[a.at] ?? []).some((k) => k.n === j.n))
+      const last = s.rounds.findLastIndex((r) => r.loop === a.at)
+      const checked = last < 0 ? s.rounds : s.rounds.map((r, i) => (i === last ? { ...r, check: { pass: a.verdict.pass, detail: a.verdict.detail } } : r))
       return {
-        ...s, verdicts: { ...s.verdicts, [a.at]: a.verdict }, feedback: { ...s.feedback, [a.at]: a.verdict.pass ? '' : a.verdict.detail },
+        ...s, rounds: a.verdict.pass && last >= 0 ? closeLoop(checked, a.at) : checked, verdicts: { ...s.verdicts, [a.at]: a.verdict }, feedback: { ...s.feedback, [a.at]: a.verdict.pass ? '' : a.verdict.detail },
         ...(found.length ? { judges: { ...s.judges, [a.at]: [...(s.judges[a.at] ?? []), ...found] } } : {}),
       }
     }
     case 'exit': return {
-      ...s,
+      ...s, rounds: closeLoop(s.rounds, a.at),
       exits: { ...s.exits, [a.at]: { state: a.state, reason: a.reason } },
       states: { ...s.states, [a.at]: a.state === 'done' ? 'done' : a.state === 'limit' ? 'limit' : a.state === 'waiting' ? 'waiting' : a.state === 'paused' ? 'paused' : 'failed' },
       ...(a.failure ? { failures: [...s.failures, a.failure] } : {}),
@@ -121,10 +140,12 @@ export function reduce(s: Live, a: Action): Live {
     case 'attempt': {
       // The attempt's files exist now, so it is no longer the one running.
       const { [a.step]: _running, ...runningAttempts } = s.runningAttempts
-      return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, runningAttempts, usd: s.usd + a.attempt.usd }
+      const rounds = s.rounds.map((r) => ({ ...r, attempts: r.attempts.map((x) => (x.step === a.step && x.n === a.attempt.n ? { ...x, ended: endedOf(a.attempt) } : x)) }))
+      return { ...s, attempts: { ...s.attempts, [a.step]: a.attempt }, runningAttempts, rounds, usd: s.usd + a.attempt.usd }
     }
     case 'attempt-start': return {
       ...s,
+      rounds: attachAttempt(s.rounds, a.step, a.n),
       runningAttempts: {
         ...s.runningAttempts,
         [a.step]: { n: a.n, dir: a.dir, ...(a.harness ? { harness: a.harness } : {}), ...(a.model ? { model: a.model } : {}) },
