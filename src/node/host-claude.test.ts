@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -194,6 +194,7 @@ test('a minute budget kills the session', async () => {
   const out = await start(spec)
   delete process.env.FAKE_PID
   assert.equal(out.ended, 'timeout')
+  assert.equal(out.usd, 0.0123) // interrupted, so its spend is still counted
   assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`)
   const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
@@ -211,15 +212,38 @@ test('an unwritable transcript ends as error, not a throw', async () => {
   assert.match(out.error ?? '', /ENOENT/)
 })
 
+// Aborts once the fixture has written its pid, which it does after installing its SIGINT handler: a fixed delay
+// races the fixture's start on a loaded machine, and a signal that lands first reads as a session with no spend.
+const abortWhenStarted = (pidFile: string, ac: AbortController) => {
+  const tick = () => existsSync(pidFile) ? ac.abort() : setTimeout(tick, 10)
+  tick()
+}
+
 test('an abort kills the session and it ends cancelled', async () => {
-  const { spec } = setup('sleep')
+  const { dir, spec } = setup('sleep')
   const ac = new AbortController()
-  setTimeout(() => ac.abort(), 100)
+  process.env.FAKE_PID = join(dir, 'pid')
+  abortWhenStarted(process.env.FAKE_PID, ac)
   const t0 = Date.now()
   const out = await start({ ...spec, signal: ac.signal })
+  delete process.env.FAKE_PID
   assert.equal(out.ended, 'cancelled')
   assert.equal(out.error, 'cancelled')
+  assert.equal(out.usd, 0.0123)
   assert.ok(Date.now() - t0 < 2000)
+})
+
+test('a session that ignores the interrupt is still killed', { timeout: 10_000 }, async () => {
+  const { dir, spec } = setup('deaf')
+  const ac = new AbortController()
+  process.env.FAKE_PID = join(dir, 'pid')
+  abortWhenStarted(process.env.FAKE_PID, ac)
+  const t0 = Date.now()
+  const out = await start({ ...spec, signal: ac.signal })
+  delete process.env.FAKE_PID
+  assert.equal(out.ended, 'cancelled')
+  // Only the SIGTERM fallback can end it, so it dies at INTERRUPT_MS (1.5 s), inside the CLI's 2 s stop grace.
+  assert.ok(Date.now() - t0 >= 1000, `took ${Date.now() - t0} ms`)
 })
 
 test('an aborted signal never spawns', async () => {

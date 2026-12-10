@@ -414,7 +414,8 @@ test('SIGTERM logs a stop and ends failed', async () => {
   assert.equal(await r.exited, 1)
   const log = readLog(dir).map((l) => l.event)
   assert.deepEqual(log.at(-2), { type: 'exit', at: 'one-step', state: 'failed', reason: 'stopped from the app' })
-  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'failed' })
+  // Stop interrupts the session rather than killing it outright, so its spend is still in the run's total.
+  assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'failed', usd: 0.0123 })
   // Its session process went with it.
   await until(() => { try { process.kill(agent, 0); return false } catch { return true } })
 })

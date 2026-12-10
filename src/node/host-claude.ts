@@ -55,6 +55,8 @@ const ENDED: Record<string, SessionOutcome['ended']> = {
   success: 'success', error_max_turns: 'max_turns', error_max_budget_usd: 'max_budget',
 }
 
+const INTERRUPT_MS = 1500
+
 function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
   const args = ['-p', spec.prompt, '--output-format', 'stream-json', '--verbose', '--include-hook-events',
     '--append-system-prompt-file', spec.instructionsFile, ...which]
@@ -124,17 +126,23 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
       }
     })
 
-    // There is no minutes flag, so the host enforces the minute budget itself.
-    // ponytail: SIGTERM only; add a SIGKILL follow-up if a real claude ever ignores it.
-    const timer = spec.budget?.minutes === undefined ? undefined
-      : setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, spec.budget.minutes * 60_000)
+    // SIGINT first: claude then writes its result line, which is the only place its spend is reported.
+    // SIGTERM writes none, so it is the fallback. Keep the wait under the CLI's STOP_GRACE_MS.
+    // ponytail: no SIGKILL follow-up; add one if a real claude ever ignores SIGTERM too.
+    let fallback: NodeJS.Timeout | undefined
+    const interrupt = () => { child.kill('SIGINT'); fallback ??= setTimeout(() => child.kill('SIGTERM'), INTERRUPT_MS) }
 
-    const onAbort = () => { cancelled = true; child.kill('SIGTERM') }
+    // There is no minutes flag, so the host enforces the minute budget itself.
+    const timer = spec.budget?.minutes === undefined ? undefined
+      : setTimeout(() => { timedOut = true; interrupt() }, spec.budget.minutes * 60_000)
+
+    const onAbort = () => { cancelled = true; interrupt() }
     spec.signal?.addEventListener('abort', onAbort, { once: true })
 
     // A spawn failure (ENOENT: claude is not installed) arrives here, never as a throw.
     child.on('error', async (e) => {
       clearTimeout(timer)
+      clearTimeout(fallback)
       spec.signal?.removeEventListener('abort', onAbort)
       await io.close()
       io.settle(out, null)
@@ -142,6 +150,7 @@ function session(spec: SessionSpec, which: string[]): Promise<SessionOutcome> {
     })
     child.on('close', async (code) => {
       clearTimeout(timer)
+      clearTimeout(fallback)
       spec.signal?.removeEventListener('abort', onAbort)
       await finished(transcript).catch(() => {})
       await io.close()

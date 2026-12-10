@@ -36,6 +36,63 @@ test('start resolves with the run id and leaves the run going', async () => {
   assert.ok(await gone(pid))
 })
 
+test('stop counts what the interrupted claude session had spent', { timeout: 20_000 }, async () => {
+  const dir = project()
+  writeFileSync(path.join(dir, '.lattice/routines/a.json'), JSON.stringify({
+    name: 'a', trigger: { kind: 'manual' },
+    blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'example', budget: { usd: 0.1 } } }],
+  }))
+  process.env.FAKE_SCENARIO = 'sleep'
+  const launcher = createLauncher({ claudeBin: here('./fixtures/fake-claude.mjs') })
+  const { run } = await launcher.start(dir, 'a.json', { harness: 'claude' })
+  delete process.env.FAKE_SCENARIO
+  const runDir = path.join(dir, '.lattice/runs', run)
+  const transcript = path.join(runDir, 'work/1/transcript.jsonl')
+  for (let i = 0; i < 200 && !(existsSync(transcript) && readFileSync(transcript, 'utf8')); i++) await new Promise((r) => setTimeout(r, 25))
+  const pid = Number(readFileSync(path.join(runDir, 'pid'), 'utf8'))
+  assert.deepEqual(launcher.stop(dir, run), { stopped: true })
+  assert.ok(await gone(pid))
+  const end = JSON.parse(readFileSync(path.join(runDir, 'log.jsonl'), 'utf8').trim().split('\n').at(-1) as string).event
+  assert.deepEqual([end.type, end.usd], ['end', 0.0123])
+})
+
+test('stop takes an agy and a pi session with it, since only the runner is signalled', { timeout: 30_000 }, async () => {
+  // The group signal is the fallback now, so each host has to interrupt its own child through the abort signal.
+  const pidFile = (dir: string) => path.join(dir, 'agent.pid')
+  const cases = [
+    { harness: 'agy' as const, launcher: (bin: string) => createLauncher({ agyBin: bin }), bin: here('./fixtures/fake-agy.mjs') },
+    { harness: 'pi' as const, launcher: (bin: string) => createLauncher({ piBin: bin }), bin: here('./fixtures/fake-pi.mjs') },
+  ]
+  for (const c of cases) {
+    const dir = project()
+    writeFileSync(path.join(dir, '.lattice/routines/a.json'), JSON.stringify({
+      name: 'a', trigger: { kind: 'manual' },
+      blocks: [{ kind: 'step', id: 'work', run: { kind: 'agent', role: 'example', budget: { usd: 0.1 } } }],
+    }))
+    process.env.FAKE_SCENARIO = 'sleep'
+    process.env.FAKE_PID = pidFile(dir)
+    const launcher = c.launcher(c.bin)
+    let run: string
+    try { run = (await launcher.start(dir, 'a.json', { harness: c.harness })).run }
+    finally { delete process.env.FAKE_SCENARIO }
+    const runDir = path.join(dir, '.lattice/runs', run)
+    const transcript = path.join(runDir, 'work/1/transcript.jsonl')
+    for (let i = 0; i < 400 && !(existsSync(transcript) && readFileSync(transcript, 'utf8')); i++) await new Promise((r) => setTimeout(r, 25))
+    const agent = Number(readFileSync(pidFile(dir), 'utf8'))
+    delete process.env.FAKE_PID
+    const t0 = Date.now()
+    assert.deepEqual(launcher.stop(dir, run), { stopped: true })
+    assert.ok(await gone(Number(readFileSync(path.join(runDir, 'pid'), 'utf8'))), `${c.harness}: the runner exited`)
+    assert.ok(await gone(agent), `${c.harness}: the session went with the run`)
+    // Under the CLI's 2 s stop grace: only a host that aborts its own child ends the run this promptly.
+    const ms = Date.now() - t0
+    assert.ok(ms < 1500, `${c.harness}: took ${ms} ms to stop`)
+    const log = readFileSync(path.join(runDir, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).event)
+    assert.partialDeepStrictEqual(log.at(-1), { type: 'end', state: 'failed' }, `${c.harness}: the run still says it ended`)
+    assert.ok(log.some((e) => e.type === 'step' && e.id === 'work' && e.state === 'cancelled'), `${c.harness}: the step ended cancelled, not killed`)
+  }
+})
+
 test('start rejects with the reason when the routine does not load', async () => {
   const dir = project()
   await assert.rejects(createLauncher().start(dir, 'nope.json', { harness: 'claude' }), /nope\.json/)

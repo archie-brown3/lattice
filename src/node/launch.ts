@@ -65,8 +65,9 @@ export function createLauncher(o: { claudeBin?: string; agyBin?: string; piBin?:
       let pid: number
       try { pid = Number(readFileSync(path.join(project, '.lattice/runs', run, 'pid'), 'utf8')) } catch { return notRunning }
       if (!Number.isInteger(pid) || pid <= 0) return notRunning
-      // The group, so Claude sessions stop with the run; the process alone if it was started by hand.
-      for (const target of [-pid, pid]) {
+      // The runner alone, so it can interrupt its sessions and record their spend; it then signals its group.
+      // A group signal here would kill them first. The group is the fallback for a runner that has died.
+      for (const target of [pid, -pid]) {
         try { process.kill(target, 'SIGTERM'); return { stopped: true } } catch { /* try the next */ }
       }
       return notRunning
