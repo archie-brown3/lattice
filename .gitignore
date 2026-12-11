@@ -36,3 +36,6 @@ examples/starter/names.js
 # Local agent state and scratch (briefs, mockups, handoffs)
 .pi/
 tmp/
+
+# Lattice loop scratch (notes shared between rounds): local only
+**/.lattice/scratch/
