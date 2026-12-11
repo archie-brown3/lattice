@@ -206,6 +206,8 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
   const [adding, setAdding] = useState(false)
   // A save of its own makes `onInsert` go away; the menu waits for the answer.
   if (menu && !onInsert && !adding) setMenu(undefined)
+  // The "+" buttons go away with `onInsert` and send no blur or mouseleave.
+  if (hovered && !onInsert) setHovered(undefined)
   const openMenu = menu && !menu.closing ? menu : undefined
   const pointed = openMenu?.point.place ?? (onInsert ? hovered : undefined)
   const closeMenu = useCallback((refocus: boolean) => {
