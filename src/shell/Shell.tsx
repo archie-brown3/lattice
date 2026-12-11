@@ -435,6 +435,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
         canUndo={canUndo}
         onUndo={() => void editor.undo()}
         note={!selected ? editor.error : undefined}
+        saving={editor.saving}
         onStart={(o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject)}
       />
       {!d ? <Note mono={!!detail.error} bad={!!detail.error}>{detail.error ?? 'Loading…'}</Note>

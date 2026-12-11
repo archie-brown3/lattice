@@ -147,10 +147,9 @@ test('starting confirms when the ceiling is unknown, unbounded or above $5, and 
     ...(usd === undefined ? {} : { ceiling: { usd, unbounded: [] } }),
   })
   assert.deepEqual(startRules(d(0.3)), { canStart: true })
-  assert.deepEqual(startRules(d(5)), { canStart: true })
-  assert.deepEqual(startRules(d(7)), { canStart: true, confirm: 'This run could spend up to $7.00. Start?' })
-  assert.deepEqual(startRules(d(null)), { canStart: true, confirm: 'This run has no spending ceiling. Start?' })
-  assert.equal(startRules(d(undefined)).confirm, 'This run has no spending ceiling. Start?')
+  // The cost is the Preflight sheet's to say: a high or missing ceiling asks nothing here.
+  assert.deepEqual(startRules(d(7)), { canStart: true })
+  assert.deepEqual(startRules(d(null)), { canStart: true })
   assert.equal(startRules(d(0.3, 1)).canStart, false)
   assert.equal(startRules(undefined).canStart, false)
 })

@@ -3,6 +3,7 @@
   --s0: #1b1c1e; --s1: #222326; --s2: #2a2b2e; --s3: #333438;
   --line: #333438; --line-2: #404145; --line-3: #52545a;
   --t1: #e6e7e9; --t2: #a4a6ab; --t3: #92959b;
+  --on-accent: #1b1c1e;
   --accent: #f2662e; --accent-tint: rgb(242 102 46 / 0.12);
   --claim: #c7a566; --ok: #a6dd5b;--wait: #8c9bff; --wait-tint: rgb(140 155 255 / 0.12); --bad: #ff6b6b;
   --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;

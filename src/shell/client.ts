@@ -6,7 +6,6 @@ import type {
   ApiError, AttemptDetail, AuthStatus, BlockRun, EnvironmentStatus, Harness, HarnessInfo, LogChunk, LogStream, ProjectSummary, QuestionItem, Reply, RoutineDetail, RoutineSummary, RunSummary, ServerInfo, StartOptions,
 } from '../api-types.ts'
 import type { Routine } from '../core/model.ts'
-import { money } from '../graph.ts'
 import { clock } from '../live.ts'
 
 const seg = encodeURIComponent
@@ -163,14 +162,9 @@ export function routineFile(list: RoutineSummary[] | undefined, name: string): s
   return (named.length === 1 ? named[0] : named.find((r) => stem(r.file) === name))?.file
 }
 
-const CONFIRM_ABOVE_USD = 5 // graph's rule: confirm when the ceiling is unbounded or above this
-
-/** Whether a routine can start, and what to ask first. One rule for Start run and Run again. */
-export function startRules(d?: RoutineDetail): { canStart: boolean; confirm?: string } {
-  const canStart = !!d?.routine && !d.issues.some((i) => i.level === 'error')
-  const usd = d?.ceiling?.usd
-  if (usd == null) return { canStart, confirm: 'This run has no spending ceiling. Start?' }
-  return usd > CONFIRM_ABOVE_USD ? { canStart, confirm: `This run could spend up to ${money(usd)}. Start?` } : { canStart }
+/** Whether a routine can start. One rule for Start run and Run again; what it may cost is the Preflight sheet's to show. */
+export function startRules(d?: RoutineDetail): { canStart: boolean } {
+  return { canStart: !!d?.routine && !d.issues.some((i) => i.level === 'error') }
 }
 
 /** How long an ended run took, as m:ss. */

@@ -11,3 +11,5 @@ export const BLOCK_ICONS: Record<PaletteKind, ReactNode> = {
   branch: <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M4 3v10M4 8c0-2 2-3 4-3h4M4 8c0 2 2 3 4 3h4" stroke="var(--wait)" strokeWidth="1.4" strokeLinecap="round" /></svg>,
   parallel: <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M3 8h10M3 12h10" stroke="var(--t2)" strokeWidth="1.4" strokeLinecap="round" /></svg>,
 }
+
+export const PLAY = <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3l8 5-8 5V3z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>
