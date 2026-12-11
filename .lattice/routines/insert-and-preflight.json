@@ -1,0 +1,136 @@
+{
+  "name": "insert-and-preflight",
+  "trigger": {
+    "kind": "manual"
+  },
+  "blocks": [
+    {
+      "kind": "step",
+      "id": "preflight",
+      "title": "Branch, plan and dependencies ready",
+      "run": {
+        "kind": "command",
+        "command": "test \"$(git rev-parse --abbrev-ref HEAD)\" = feat/insert-and-preflight && test -f docs/plans/2026-12-11-insert-and-preflight.md && mkdir -p .lattice/scratch && touch .lattice/scratch/insert-preflight-notes.md && { test -d node_modules || npm ci --no-audit --no-fund >/dev/null 2>&1; } && echo ready"
+      }
+    },
+    {
+      "kind": "gate",
+      "id": "preflight-gate",
+      "title": "Preflight passed",
+      "pass": {
+        "kind": "check",
+        "ref": "preflight.code",
+        "op": "==",
+        "value": 0,
+        "label": "preflight exited 0"
+      },
+      "onFail": "stop"
+    },
+    {
+      "kind": "loop",
+      "id": "build",
+      "title": "Implement, then verify against Pen and the real app, until every plan task is verified",
+      "until": {
+        "kind": "check",
+        "ref": "verify.findings",
+        "op": "==",
+        "value": "VERIFIED",
+        "label": "verify.findings is exactly VERIFIED: every plan task verified with fresh evidence"
+      },
+      "checkAfter": "verify",
+      "pin": [
+        "docs/plans/2026-12-11-insert-and-preflight.md"
+      ],
+      "limits": {
+        "iterations": 20,
+        "usd": 40,
+        "minutes": 600
+      },
+      "body": [
+        {
+          "kind": "step",
+          "id": "implement",
+          "title": "Build the next plan task from the Pen board, or fix what the verifier found",
+          "in": [
+            "build.feedback"
+          ],
+          "out": [
+            "task",
+            "commits",
+            "summary"
+          ],
+          "run": {
+            "kind": "agent",
+            "role": "ui-builder",
+            "harness": "pi",
+            "model": "openrouter/~anthropic/claude-sonnet-latest",
+            "effort": "medium",
+            "budget": {
+              "usd": 2.5,
+              "minutes": 45
+            },
+            "prompt": "You implement one task of the plan docs/plans/2026-12-11-insert-and-preflight.md: Blocks option B (insert where you point) and Top bar option C (Preflight). First read the whole shared notes file .lattice/scratch/insert-preflight-notes.md: the memory of every earlier round. Then read the plan. Then read the board images the plan names, with the read tool: design/exports/b1-resting.png through b5-placed.png for the Blocks option, c1-resting.png through c4-running.png for Preflight. The image is the design: match its layout, sizes, spacing, colours, copy and states wherever the plan does not say otherwise. Where the plan text and a board differ, the plan text wins. Never edit design/design.pen. build.feedback holds the verifier's findings from the last round, if any. If they say a task is NOT VERIFIED, fix exactly what they say. Otherwise take the lowest-numbered plan task with no \"VERIFIED task <n>\" line in the notes. Work test-first where the logic is testable; then run npm test, npx tsc -b and npm run lint, and fix what they report. Do not start a dev server on 5173. Commit with explicit paths (never git add -A, never amend) and a conventional message naming the task. Before you finish, append to .lattice/scratch/insert-preflight-notes.md (never rewrite earlier entries) a section \"## implement: task <n>\" with what you changed, the boards you matched, what did not work and why, each command with its result, and your commit hashes. Report outputs { \"task\": <n>, \"commits\": [\"<short hash>\"], \"summary\": \"<one paragraph>\" }."
+          }
+        },
+        {
+          "kind": "step",
+          "id": "verify",
+          "title": "Verify against the Pen board and the running app",
+          "in": [
+            "implement.task",
+            "implement.commits",
+            "implement.summary"
+          ],
+          "out": [
+            "findings",
+            "task"
+          ],
+          "run": {
+            "kind": "agent",
+            "role": "verifier",
+            "harness": "pi",
+            "model": "openrouter/~anthropic/claude-sonnet-latest",
+            "effort": "medium",
+            "budget": {
+              "usd": 1.5,
+              "minutes": 35
+            },
+            "prompt": "You verify the implementer's work on the plan docs/plans/2026-12-11-insert-and-preflight.md against the boards. First read the whole notes file .lattice/scratch/insert-preflight-notes.md. The implementer's outputs are claims, not evidence. 1) git log and git show the reported commits; the diff matches the task and touches nothing the plan rules out. 2) Run fresh and in full: npm test, npx tsc -b, npm run lint. Read exit codes and count failures. 3) Look at the task's board: read its PNG in design/exports/ with the read tool. This host is headless: no GUI and no Cua Driver. Start this worktree's dev server on port 5174 (npx vite --port 5174 --strictPort), drive the app with headless Google Chrome over the DevTools protocol (google-chrome --headless=new --remote-debugging-port=9347 --user-data-dir=$(mktemp -d) --window-size=1440,900 about:blank; Node 26 has a built-in WebSocket, so a small script in .lattice/scratch can navigate, click, type and screenshot; .lattice/scratch/browser.mjs, when present, already does: start, goto, shot, click, type, key, stop), exercise the task's interactions and states (mouse and keyboard, per the plan's acceptance checks), screenshot them, and compare with the board: layout, sizes, spacing, colours, copy, states. Save screenshots under .lattice/scratch/shots/. Stop the dev server and Chrome. 4) git status: nothing uncommitted is left except .lattice/scratch. Then append to .lattice/scratch/insert-preflight-notes.md (never rewrite earlier entries) a section \"## verify: task <n>\" that starts with the line \"VERIFIED task <n>\" or \"NOT VERIFIED task <n>\", then each command with exit code and counts, each screenshot path, and for each problem the evidence, the file and line, and what must change. Edit no other file. Report outputs { \"task\": <n>, \"findings\": <text> }. findings is exactly the string VERIFIED only when the notes hold a \"VERIFIED task <n>\" line for every numbered task in the plan and npm test, npx tsc -b and npm run lint passed in this session. If this task is verified but others remain, findings is \"Task <n> verified. Next: task <m>.\" Otherwise findings lists every problem concretely. Never write \"should\", \"probably\" or \"seems\"."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "step",
+      "id": "final-checks",
+      "title": "Tests, typecheck, lint and build, run by the runner",
+      "run": {
+        "kind": "command",
+        "command": "out=$(npm test 2>&1 && npx tsc -b 2>&1 && npm run lint 2>&1 && npm run build 2>&1); code=$?; printf \"%s\\n\" \"$out\" | tail -n 40; exit $code"
+      }
+    },
+    {
+      "kind": "gate",
+      "id": "final-checks-gate",
+      "title": "All offline checks pass",
+      "pass": {
+        "kind": "check",
+        "ref": "final-checks.code",
+        "op": "==",
+        "value": 0,
+        "label": "tests, tsc, lint and build exited 0"
+      },
+      "onFail": "stop"
+    },
+    {
+      "kind": "gate",
+      "id": "archie-review",
+      "title": "Archie tries it in the app and approves",
+      "pass": {
+        "kind": "approval",
+        "who": "you"
+      },
+      "onFail": "stop"
+    }
+  ]
+}

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RoutineDetail } from '../api-types.ts'
 import { tryEdit, type Edit, type Place } from '../core/edit.ts'
 import type { Routine } from '../core/model.ts'
-import { asPaletteKind, makeBlock, type PaletteKind } from './blocks.ts'
+import { makeBlock, type PaletteKind } from './blocks.ts'
 import { forEnv } from './client.ts'
 import { createCommits, type Base, type Built } from './commit.ts'
 
@@ -84,13 +84,10 @@ export function useEditor(
   }), [apply])
 
   const addBlock = useCallback(async (kind: PaletteKind, at: Place = {}): Promise<string | undefined> => {
-    // Every drop lands here, and a drop carries whatever was dragged: text from elsewhere is not a block, so nothing is added.
-    const wanted = asPaletteKind(kind)
-    if (!wanted) return undefined
     let made: string | undefined
     // The id has to come from the routine the save will start from, so the block is built inside the job.
     const res = await apply((routine) => {
-      const block = makeBlock(wanted, routine, latest.current?.roles?.[0] ?? 'builder')
+      const block = makeBlock(kind, routine, latest.current?.roles?.[0] ?? 'builder')
       made = block.id
       const edit = tryEdit(routine, { op: 'add', block, at })
       if (edit.introduced.length > 0) return { error: edit.introduced[0]!.message }

@@ -20,6 +20,10 @@ _Avoid_: patch, mutation, change (too general)
 One unit of a routine: a step, loop, gate, branch, parallel, map or call. Order inside a block is the edge between its children.
 _Avoid_: node (reserve for the canvas), stage
 
+**Insert point**:
+The `+` the canvas shows where a block can go: before or after a block, at the end of a loop or map body, or in an empty branch case. Opens the insert menu (or `/` from the selected block).
+_Avoid_: drop zone, slot
+
 **Condition**:
 An entity a loop or gate is judged against: tests, a check on an output, a judge, a turn count or an approval.
 _Avoid_: criterion, stop rule
@@ -37,6 +41,10 @@ _Avoid_: config, assets
 **Run**:
 One execution of a routine, from start to finish or pause, with its own id and folder.
 _Avoid_: job, execution, instance
+
+**Preflight**:
+The review sheet shown before a run starts: where the run goes (the environment and its copy of the routine), which harness and model each step will use, and the cost ceiling with its rounds. Starting from it is the confirmation; it also reopens from **Run again**, where the steps are read-only.
+_Avoid_: confirm dialog, start prompt
 
 **Runner**:
 The part of Lattice that walks a routine during a run, starts sessions, evaluates conditions and writes the run log.

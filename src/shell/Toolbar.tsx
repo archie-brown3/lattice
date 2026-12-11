@@ -1,24 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import type { Harness, HarnessInfo, ModelOption, RoutineDetail, StartOptions } from '../api-types.ts'
-import type { Effort, RunState } from '../core/model.ts'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import type { HarnessInfo, RoutineDetail, StartOptions } from '../api-types.ts'
+import type { RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
-import { harnessOptions, reconcileStart, reconcileTarget, startRules } from './client.ts'
-import { copyText } from './logs-view.ts'
-import { EFFORT_LABELS } from './inspect.ts'
-
-/** The reasoning levels shown before the server has said which ones a harness takes. */
-const FALLBACK_EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-
-/** A harness's models as options, grouped by provider when it names one (pi does). */
-const modelOptions = (models: ModelOption[]) => {
-  const option = (m: ModelOption) => <option key={m.id} value={m.id}>{m.label}</option>
-  if (!models.some((m) => m.provider)) return models.map(option)
-  const byProvider = new Map<string, ModelOption[]>()
-  for (const m of models) byProvider.set(m.provider ?? '', [...(byProvider.get(m.provider ?? '') ?? []), m])
-  return [...byProvider].map(([provider, list]) => (provider
-    ? <optgroup key={provider} label={provider}>{list.map(option)}</optgroup>
-    : list.map(option)))
-}
+import { forEnv, reconcileTarget, startRules } from './client.ts'
+import { PLAY } from './blockIcons.tsx'
+import { progress } from './preflight.ts'
+import { Preflight } from './Preflight.tsx'
 
 export type RunTargetOption = {
   id: string
@@ -32,195 +19,163 @@ export type RunTargetOption = {
 }
 
 /**
- * The environment, harness, model and reasoning pickers, the start button, and its confirmation. Shared by Design's
- * Start run (inline) and a run's Run again (behind a small disclosure, so a crowded run bar stays readable).
+ * The start button and the Preflight sheet it opens (CONTEXT.md). Shared by Design's Start run and a run's Run again;
+ * the choices, the target and the start error live here so they last while the bar stays mounted.
  */
-function Start({ label, detail, harnesses, activeEnv = 'local', targets, onStart, inPopover }: {
-  label: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]
-  activeEnv?: string; targets?: RunTargetOption[]
+/** What the sheet may change in the routine: a step's own model, saved to the file. */
+export type StepEdit = { setModel: (id: string, model: string | undefined) => Promise<boolean>; error?: string }
+
+function Start({ label, file, detail, harnesses, activeEnv = 'local', targets, saving, edit, onStart, again }: {
+  label: string; file?: string; edit?: StepEdit; detail?: RoutineDetail; harnesses?: HarnessInfo[]
+  activeEnv?: string; targets?: RunTargetOption[]; saving?: boolean
   onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
-  /** Put the pickers in a native disclosure under `label` instead of inline in the bar. */
-  inPopover?: boolean
+  /** A run's Run again: a plain button with a caret, not the accent Start run. */
+  again?: boolean
 }) {
   const [opts, setOpts] = useState<StartOptions>({ harness: 'claude' })
   const [pickedEnv, setPickedEnv] = useState<string>(activeEnv)
-  const [confirming, setConfirming] = useState(false)
+  const [sheet, setSheet] = useState<{ instant: boolean; closing?: boolean }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(timer)
-  }, [copied])
+  const root = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
 
   const activeTarget = targets?.find((t) => t.id === pickedEnv) ?? targets?.find((t) => t.id === activeEnv)
   const targetEnvId = activeTarget?.id ?? activeEnv
   // Models, reasoning levels and harnesses are the target's own: this machine's list says nothing about another environment.
   const effectiveHarnesses = targetEnvId === activeEnv ? harnesses ?? activeTarget?.harnesses : activeTarget?.harnesses
-  const { canStart: baseCanStart, confirm: costConfirm } = startRules(detail)
+  const remote = targetEnvId !== activeEnv
+  // A remote environment runs its own copy of the routine: the sheet shows that one.
+  const remoteProject = remote ? activeTarget?.projectId : undefined
+  const askRemote = Boolean(sheet && remoteProject && file && activeTarget?.hasRoutine)
+  const [there, setThere] = useState<{ key: string; detail: RoutineDetail }>()
+  const thereKey = `${targetEnvId}/${remoteProject}/${file}`
+  useEffect(() => {
+    if (!askRemote) return
+    let alive = true
+    void forEnv(targetEnvId).routine(remoteProject!, file!).then((d) => { if (alive) setThere({ key: thereKey, detail: d }) }, () => undefined)
+    return () => { alive = false }
+  }, [askRemote, thereKey, targetEnvId, remoteProject, file])
+  const shown = remote ? (there?.key === thereKey ? there.detail : undefined) : detail
+  const loaded = startRules(detail).canStart
   const missingOnTarget = Boolean(activeTarget && activeTarget.id !== activeEnv && activeTarget.hasRoutine === false)
   const unknownOnTarget = Boolean(activeTarget && activeTarget.id !== activeEnv && activeTarget.hasRoutine === undefined)
   const unavailableTarget = Boolean(activeTarget && (!activeTarget.online || !activeTarget.projectId))
-  const canStart = baseCanStart && !missingOnTarget && !unknownOnTarget && !unavailableTarget
-  // A name-only match is never assumed to be the same project: say so, and ask before a run starts in it.
-  const asks = [
-    activeTarget?.nameOnly && `Matched by name only: check the folder on ${activeTarget.name}.`,
-    activeTarget?.warning,
-    costConfirm,
-  ].filter((s): s is string => Boolean(s))
-  const confirm = asks.length === 0 ? undefined
-    : costConfirm ? asks.join(' ')
-    : activeTarget ? `${asks.join(' ')} Start on ${activeTarget.name}?`
-    : asks.join(' ')
-
+  const canStart = loaded && (!remote || Boolean(shown?.routine)) && !missingOnTarget && !unknownOnTarget && !unavailableTarget && !saving && !busy
   // Shown as it will be sent: a model or reasoning level the target never advertised is not displayed as chosen.
   const chosen = reconcileTarget(opts, effectiveHarnesses)
-  const info = effectiveHarnesses?.find((h) => h.id === chosen.harness)
-  const efforts = info?.efforts ?? FALLBACK_EFFORTS
+  const open = Boolean(sheet && !sheet.closing)
 
+  const show = (instant: boolean) => { setError(undefined); setSheet({ instant }) }
+  const close = () => {
+    setSheet((s) => s && { instant: false, closing: true })
+    // A frame later, so a click outside does not take the focus straight back.
+    requestAnimationFrame(() => button.current?.focus())
+  }
   const start = async () => {
-    setConfirming(false); setBusy(true); setError(undefined)
+    setBusy(true); setError(undefined)
     // Reconciled in this render, which is the moment it is sent: the target's list may have arrived after the picker was set.
-    try { await onStart(chosen, targetEnvId, activeTarget?.projectId) } catch (e) { setError((e as Error).message); setBusy(false) }
+    try { await onStart(chosen, targetEnvId, activeTarget?.projectId); setSheet(undefined) } catch (e) { setError((e as Error).message) }
+    setBusy(false)
   }
 
-  const envPicker = targets && targets.length > 1 ? (
-    <select
-      className="btn env-pick"
-      aria-label="Run environment"
-      value={targetEnvId}
-      onChange={(e) => {
-        const nextId = e.target.value
-        setPickedEnv(nextId)
-        setError(undefined)
-        const nextHarnesses = targets.find((t) => t.id === nextId)?.harnesses
-        setOpts((prev) => reconcileTarget(prev, nextHarnesses))
-      }}
-    >
-      {targets.map((t) => {
-        const disabled = !t.online || !t.projectId
-        const suffix = !t.online ? ' (offline)' : !t.projectId ? ' (project not here)' : ''
-        return <option key={t.id} value={t.id} disabled={disabled}>{inPopover ? '' : 'On: '}{t.name}{suffix}</option>
-      })}
-    </select>
-  ) : null
-  const harnessPicker = (
-    <select className="btn" aria-label="Default harness" title="Default harness for steps that do not set their own" value={chosen.harness} onChange={(e) => setOpts((prev) => reconcileStart(reconcileTarget(prev, effectiveHarnesses), e.target.value as Harness, effectiveHarnesses))}>
-      {harnessOptions(effectiveHarnesses).map((h) => <option key={h.id} value={h.id} disabled={!h.available}>{inPopover ? '' : 'Default: '}{h.available ? h.label : `${h.label} (not on ${activeTarget?.name ?? 'this machine'})`}</option>)}
-    </select>
-  )
-  const modelPicker = (
-    <select className="btn model-pick" aria-label="Default model" title="Default model for steps that do not set their own" value={chosen.model ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), model: e.target.value || undefined }))}>
-      <option value="">{inPopover ? 'Harness default' : 'Default model'}</option>
-      {modelOptions(info?.models ?? [])}
-    </select>
-  )
-  const effortPicker = (
-    <select className="btn" aria-label="Default reasoning" title="Default reasoning level for steps that do not set their own" value={chosen.effort ?? ''} onChange={(e) => setOpts((prev) => ({ ...reconcileTarget(prev, effectiveHarnesses), effort: (e.target.value || undefined) as Effort | undefined }))}>
-      <option value="">{inPopover ? 'Harness default' : 'Default reasoning'}</option>
-      {efforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
-    </select>
-  )
-
-  /** The pickers inline, or each one under a plain-English label when they sit in the disclosure. */
-  const pickers = (labelled: boolean) => {
-    const field = (name: string, control: ReactNode) => (labelled
-      ? <label className="run-opts-field"><span>{name}</span>{control}</label>
-      : control)
-    return (
-      <>
-        {envPicker && field('Run on', envPicker)}
-        {field('Default harness', harnessPicker)}
-        {field('Default model', modelPicker)}
-        {field('Default reasoning', effortPicker)}
-      </>
-    )
-  }
-
-  const notices = (
-    <>
-      {error && (
-        <>
-          <span className="note" data-bad role="alert" title={error}>{error}</span>
-          <button className="btn" onClick={async () => { if (await copyText(error)) setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</button>
-        </>
-      )}
-      {!error && missingOnTarget && activeTarget && <span className="note" data-bad>Routine not on {activeTarget.name} yet</span>}
-      {!error && !missingOnTarget && unknownOnTarget && activeTarget && <span className="note">Checking {activeTarget.name} for this routine…</span>}
-    </>
-  )
-
-  const actions = (
-    <>
-      {confirming && <span className="note">{confirm}</span>}
-      {confirming ? (
-        <>
-          <button className="btn accent" onClick={start}>Start</button>
-          <button className="btn" onClick={() => setConfirming(false)}>Cancel</button>
-        </>
-      ) : (
-        <button className="btn accent" disabled={!canStart || busy} onClick={() => (confirm ? setConfirming(true) : void start())}>{busy ? 'Starting…' : label}</button>
-      )}
-    </>
-  )
-
-  if (inPopover) {
-    return (
-      <details
-        className="run-opts"
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return
-          e.currentTarget.open = false
-          e.currentTarget.querySelector('summary')?.focus()
-        }}
-      >
-        <summary className="btn run-opts-btn">{label}<span className="run-opts-caret" aria-hidden="true">▾</span></summary>
-        <div className="run-opts-panel">
-          <p className="run-opts-title">{label} with…</p>
-          {notices}
-          {pickers(true)}
-          <div className="run-opts-actions">{actions}</div>
-        </div>
-      </details>
-    )
-  }
+  const onShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.repeat || e.defaultPrevented) return
+    if ((e.target as Element).closest?.('input, textarea')) return
+    if (open) { e.preventDefault(); if (canStart) void start() }
+    else if (loaded) { e.preventDefault(); show(true) }
+  })
+  const onOutside = useEffectEvent((e: PointerEvent) => { if (open && !root.current?.contains(e.target as Node)) close() })
+  useEffect(() => {
+    window.addEventListener('keydown', onShortcut)
+    document.addEventListener('pointerdown', onOutside, true)
+    return () => { window.removeEventListener('keydown', onShortcut); document.removeEventListener('pointerdown', onOutside, true) }
+  }, [])
 
   return (
-    <>
-      {notices}
-      {confirming ? actions : <>{pickers(false)}{actions}</>}
-    </>
+    <div
+      ref={root}
+      className="preflight-anchor"
+      onKeyDown={(e) => {
+        if (!open) return
+        // The sheet's keys are its own: Escape must not also close the inspector, nor "/" open the insert menu under it.
+        if (e.key === 'Escape' || e.key === '/') e.stopPropagation()
+        if (e.key === 'Escape') close()
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className={again ? 'btn' : 'btn accent start-btn'}
+        disabled={!loaded}
+        title={detail?.issues.some((i) => i.level === 'error') ? 'Fix the errors before starting' : undefined}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => (open ? close() : show(false))}
+      >
+        {!again && PLAY}{label}{again && <span className="start-caret" aria-hidden="true">▾</span>}
+      </button>
+      {sheet && (shown?.routine || remote) && (
+        <Preflight
+          routine={shown?.routine ?? { name: '', blocks: [] } as never}
+          ceiling={shown?.ceiling}
+          edit={remote || again ? undefined : edit}
+          start={chosen}
+          harnesses={effectiveHarnesses}
+          targets={targets}
+          target={activeTarget}
+          remote={remote}
+          instant={sheet.instant}
+          closing={sheet.closing}
+          busy={busy}
+          canStart={canStart}
+          status={missingOnTarget ? { text: `Routine not on ${activeTarget?.name} yet`, bad: true }
+            : unknownOnTarget && !unavailableTarget ? { text: `Checking ${activeTarget?.name} for this routine…` }
+            : undefined}
+          error={error}
+          onTarget={(id) => {
+            setPickedEnv(id)
+            setError(undefined)
+            setOpts((prev) => reconcileTarget(prev, targets?.find((t) => t.id === id)?.harnesses))
+          }}
+          onChange={setOpts}
+          onStart={() => void start()}
+          onCancel={close}
+          onClosed={() => setSheet(undefined)}
+        />
+      )}
+    </div>
   )
 }
 
-/** The toolbar over a routine: what it is, whether it is sound, what a run may cost, Undo, and Start. */
-export function DesignBar({ name, detail, harnesses, activeEnv, targets, canUndo, onUndo, note, onStart }: {
-  name: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]; activeEnv?: string; targets?: RunTargetOption[]
-  canUndo?: boolean; onUndo?: () => void; note?: string
+/** The toolbar over a routine: what it is, whether it is sound, Undo, and Start run. */
+export function DesignBar({ name, file, edit, detail, harnesses, activeEnv, targets, canUndo, onUndo, note, saving, onStart }: {
+  name: string; file?: string; edit?: StepEdit; detail?: RoutineDetail; harnesses?: HarnessInfo[]; activeEnv?: string; targets?: RunTargetOption[]
+  canUndo?: boolean; onUndo?: () => void; note?: string; saving?: boolean
   onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
 }) {
   const errors = detail?.issues.filter((i) => i.level === 'error').length ?? 0
   const warnings = (detail?.issues.length ?? 0) - errors
   // A routine is only called valid once the server has opened and checked it; until then nothing is claimed.
-  const valid = !detail ? undefined : detail.loadError ? 'Could not load' : errors ? `${errors} error${errors > 1 ? 's' : ''}` : warnings ? `${warnings} warning${warnings > 1 ? 's' : ''}` : 'Valid routine'
-  const cost = detail?.ceiling
+  const problem = detail?.loadError ? 'Could not load' : errors ? `${errors} error${errors > 1 ? 's' : ''}` : warnings ? `${warnings} warning${warnings > 1 ? 's' : ''}` : undefined
 
   return (
-    <header className="bar">
-      <span className="crumb">Routines <span>/</span> <b>{name}</b></span>
-      {valid && <span className="valid" data-bad={errors > 0 || !!detail?.loadError || undefined} title={detail?.issues.map((i) => `${i.level}: ${i.message}`).join('\n')}>{valid}</span>}
+    <header className="bar design-bar">
+      <b className="routine-name">{name}</b>
+      {detail && (problem
+        ? <span className="valid" data-bad={errors > 0 || !!detail.loadError || undefined} title={detail.issues.map((i) => `${i.level}: ${i.message}`).join('\n')}>{problem}</span>
+        : <span className="valid-dot" role="img" title="Valid routine" aria-label="Valid routine" />)}
       {note && <span className="note" data-bad role="alert">{note}</span>}
       <span className="grow" />
       {canUndo && onUndo && <button className="btn" onClick={onUndo} title="Undo last edit (⌘Z)">Undo</button>}
-      {detail?.routine && <span className="ceiling">{cost ? (cost.usd === null ? 'No ceiling' : `Ceiling ${money(cost.usd)}`) : ''}</span>}
-      <Start label="Start run" detail={detail} harnesses={harnesses} activeEnv={activeEnv} targets={targets} onStart={onStart} />
+      <Start label="Start run" file={file} edit={edit} detail={detail} harnesses={harnesses} activeEnv={activeEnv} targets={targets} saving={saving} onStart={onStart} />
     </header>
   )
 }
 
 /** What a run that is no longer live offers: the routine it came from, to look at or to start again. */
 export type Again = {
+  file?: string
   detail?: RoutineDetail
   targets?: RunTargetOption[]
   onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
@@ -228,8 +183,9 @@ export type Again = {
 }
 
 /** The run's toolbar: where it is; the Canvas | Logs switch; Stop while it is live (unless the question strip has its own); after, Run again. */
-export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, errorCount, again, harnesses, activeEnv, onStop }: {
+export function RunBar({ routine, runId, status, live, usd, took, steps, ceilingUsd, tab, onTab, errorCount, again, harnesses, activeEnv, onStop }: {
   routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; usd: number; took?: string
+  steps?: ReturnType<typeof progress>; ceilingUsd?: number | null
   tab: 'canvas' | 'logs'; onTab: (tab: 'canvas' | 'logs') => void; errorCount?: number
   again?: Again; harnesses?: HarnessInfo[]; activeEnv?: string; onStop?: () => Promise<string | undefined>
 }) {
@@ -247,12 +203,22 @@ export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, er
         </button>
       </div>
       <span className="grow" />
-      <span className="ceiling" title="Spent so far, judges included once the run ends">Spent {money(usd)}{took && ` · took ${took}`}</span>
+      {live && steps && steps.total > 0 && (
+        <>
+          {steps.total <= 24 && (
+            <span className="segments" role="img" aria-label={`${steps.done} of ${steps.total} steps finished`}>
+              {steps.states.map((st, i) => <span key={i} className="seg" data-state={st} />)}
+            </span>
+          )}
+          {steps.running && <span className="where">{steps.running}</span>}
+        </>
+      )}
+      <span className="ceiling" title="Spent so far, judges included once the run ends">{live && ceilingUsd != null ? `${money(usd)} of ${money(ceilingUsd)}` : `Spent ${money(usd)}`}{took && ` · took ${took}`}</span>
       {note && <span className="note" role="status">{note}</span>}
       {!live && again && (
         <>
           <button className="btn" onClick={again.onOpen}>Open in Design</button>
-          <Start label="Run again" detail={again.detail} harnesses={harnesses} activeEnv={activeEnv} targets={again.targets} onStart={again.onStart} inPopover />
+          <Start label="Run again" file={again.file} detail={again.detail} harnesses={harnesses} activeEnv={activeEnv} targets={again.targets} onStart={again.onStart} again />
         </>
       )}
       {live && onStop && (confirming ? (

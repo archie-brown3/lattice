@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ReactFlow, Background, BackgroundVariant, useNodesState, useReactFlow, type Edge, type Node } from '@xyflow/react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ReactFlow, Background, BackgroundVariant, useNodesState, useReactFlow, useViewport, ViewportPortal, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
 import { ExitNode, JoinNode, LoopNode, StepNode, type ExitData, type ExitRow, type JoinData, type LoopData, type StepData } from './nodes'
 import { blockIdForNode, callHref, conditionOf, exitId, failureReason, inspected, joinId, judgeText, keyOpens, money, pinHelp, roundLabel, toGraph } from './graph.ts'
@@ -11,7 +11,8 @@ import { find } from './core/walk.ts'
 import type { Block, Join, Routine, RunState } from './core/model.ts'
 import type { Place } from './core/edit.ts'
 import type { PaletteKind } from './shell/blocks.ts'
-import { DRAG_MIME } from './shell/Palette.tsx'
+import { emptyCases, insertPoints, pointFor, type InsertPoint, type Rect } from './insert.ts'
+import { InsertMenu } from './InsertMenu.tsx'
 
 const none: Record<string, boolean> = {}
 const nodeTypes = { step: StepNode, loop: LoopNode, exit: ExitNode, join: JoinNode }
@@ -45,11 +46,17 @@ const summary = (o?: Record<string, unknown>) => o && Object.keys(o).length
 /** What the canvas shows and how it is driven: the scripted demo can be paused and restarted; a real run is only watched. */
 export type Source = { live: Live; runId?: string; paused?: boolean; waitingOn?: string | null; togglePause?: () => void; approve?: () => void; restart?: () => void }
 
-export function Canvas({ routine, source: demo, selected, onSelect, dragging, onDropBlock, changed }: {
+export function Canvas({ routine, source: demo, selected, onSelect, changed, onInsert, slashAt, insertError, children }: {
   routine: Routine; source: Source; selected?: string; onSelect?: (id: string | null) => void
-  dragging?: PaletteKind | null; onDropBlock?: (kind: PaletteKind, at: Place) => void
   /** Blocks the prompt bar just added or changed. */
   changed?: string[]
+  /** Offered while the routine can take a new block: draws the "+" points. Answers the new block's id, or nothing if refused. */
+  onInsert?: (kind: PaletteKind, place: Place) => Promise<string | undefined>
+  insertError?: string
+  /** Where "/" adds: asked at the key press. */
+  slashAt?: () => Place
+  /** Overlays on the canvas area. */
+  children?: ReactNode
 }) {
   const { live } = demo
   const graph = useMemo(() => toGraph(routine), [routine])
@@ -60,12 +67,27 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
   const elapsed = Math.max(0, (now - live.started) / 1000)
-  const { fitView } = useReactFlow()
+  const { fitView, screenToFlowPosition } = useReactFlow()
 
   // Nodes report their own rendered size; the layout re-runs whenever one changes.
   const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({})
   const onSize = useCallback((id: string, width: number, height: number) =>
     setSizes((s) => (s[id]?.width === width && s[id]?.height === height ? s : { ...s, [id]: { width, height } })), [])
+
+  // The "+" the pointer or focus is on, and the one whose menu is open.
+  const [hovered, setHovered] = useState<Place>()
+  const [menu, setMenu] = useState<{ point: InsertPoint; instant?: boolean; closing?: boolean; refused?: boolean }>()
+  const [adding, setAdding] = useState(false)
+  const openId = menu && !menu.closing ? menu.point.id : undefined
+  // An empty case has no canvas point: its chip's "+" opens the menu where it sits.
+  const addCases = !!onInsert || adding
+  const toggleCase = useCallback((branch: string, key: string, button: Element) => {
+    const id = `case:${branch}:${key}`
+    const r = button.getBoundingClientRect()
+    const at = screenToFlowPosition({ x: r.x + r.width / 2, y: r.y + r.height / 2 }, { snapToGrid: false })
+    setMenu((m) => (m && !m.closing && m.point.id === id ? { ...m, closing: true }
+      : { point: { id, place: { in: branch, case: key }, ...at, label: `Add a block to case ${key}` } }))
+  }, [screenToFlowPosition])
 
   const data = useMemo(() => {
     const d: Record<string, StepData | ExitData | LoopData | JoinData> = {}
@@ -92,6 +114,9 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
         const child = live.calls[b.id]
         d[b.id] = {
           id: b.id, title: b.title ?? b.id, ...info, state, expanded,
+          emptyCases: addCases ? emptyCases(b) : undefined,
+          openCase: openId?.startsWith(`case:${b.id}:`) ? openId.slice(`case:${b.id}:`.length) : undefined,
+          onAddCase: (key, button) => toggleCase(b.id, key, button),
           command: b.kind === 'step' && b.run.kind === 'command' ? b.run.command : undefined,
           cases: b.kind === 'branch' ? [...Object.keys(b.cases), ...(b.else ? ['else'] : [])] : undefined,
           result: state === 'running' ? undefined : [attempt && `#${attempt.n} · ${money(attempt.usd)}`, summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
@@ -104,7 +129,6 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
           escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
           stats: agent ? [['spent', money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
-          onDropAfter: onDropBlock ? (k) => onDropBlock(k, { after: b.id }) : undefined,
         } satisfies StepData
       } else if (n.kind === 'join' && n.block && (n.block.kind === 'parallel' || n.block.kind === 'map')) {
         const b = n.block
@@ -151,7 +175,6 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
         pinned: live.pins[l.id],
         pinHelp: pinHelp(l.pin),
         outcome: live.exits[l.id]?.state,
-        onDropInside: onDropBlock ? (k) => onDropBlock(k, { in: l.id }) : undefined,
       } satisfies LoopData
     }
     for (const m of graph.maps) {
@@ -160,11 +183,10 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
         icon: 'map', title: m.title ?? m.id,
         round: it ? `item ${it.index + 1} of ${it.of}` : `up to ${m.max} items`,
         meters: [], outcome: live.exits[m.id]?.state,
-        onDropInside: onDropBlock ? (k) => onDropBlock(k, { in: m.id }) : undefined,
       } satisfies LoopData
     }
     return d
-  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed, onDropBlock])
+  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed, addCases, openId, toggleCase])
 
   const frames = graph.order.flatMap((id) => graph.loops.find((l) => l.id === id) ?? graph.maps.find((m) => m.id === id) ?? [])
   const buildNodes = useCallback((): Node[] => [
@@ -193,14 +215,35 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
     [nodes, data, routine, selected, changed],
   )
 
+  // A save of its own makes `onInsert` go away; the menu waits for the answer.
+  if (menu && !onInsert && !adding) setMenu(undefined)
+  // The "+" buttons go away with `onInsert` and send no blur or mouseleave.
+  if (hovered && !onInsert) setHovered(undefined)
+  const openMenu = menu && !menu.closing ? menu : undefined
+  const pointed = openMenu?.point.place ?? (onInsert ? hovered : undefined)
+  const closeMenu = useCallback((refocus: boolean) => {
+    if (refocus) document.querySelector<HTMLElement>('[data-insert][aria-expanded="true"]')?.focus({ preventScroll: true })
+    setMenu((m) => (m && !m.closing ? { ...m, closing: true } : m))
+  }, [])
+  const pick = async (kind: PaletteKind) => {
+    if (!onInsert || !menu) return
+    setAdding(true)
+    setHovered(undefined) // the "+" under the pointer goes away without saying so
+    const id = await onInsert(kind, menu.point.place)
+    setAdding(false)
+    setMenu((m) => (m ? { ...m, closing: !!id, refused: !id } : m))
+  }
+
   const edges: Edge[] = useMemo(() => graph.edges.map(({ source, target, label }) => {
     // Edges that merge turn late, just above their target, so a long one never runs behind a card on the way.
     const merges = graph.edges.filter((e) => e.target === target).length > 1
     const t = live.states[target]
     const flowing = t === 'running' || t === 'waiting'
     const down = edgeAxis(graph, source, target) === 'DOWN'
-    return { id: `${source}-${target}`, source, target, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', label, type: 'smoothstep', animated: flowing, className: flowing ? 'live' : undefined, pathOptions: { borderRadius: 10, stepPosition: merges ? 0.85 : 0.5 } }
-  }), [graph, live.states])
+    const hot = pointed && ('before' in pointed ? pointed.before === target : 'after' in pointed && pointed.after === source)
+    const className = [flowing && 'live', hot && 'hot'].filter(Boolean).join(' ') || undefined
+    return { id: `${source}-${target}`, source, target, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', label, type: 'smoothstep', animated: flowing, className, pathOptions: { borderRadius: 10, stepPosition: merges ? 0.85 : 0.5 } }
+  }), [graph, live.states, pointed])
 
   const sizeable = graph.nodes.map((n) => n.id)
   const key = sizeable.map((id) => `${id}:${sizes[id]?.width}x${sizes[id]?.height}`).join('|')
@@ -226,18 +269,40 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
   }, [key, structureKey, fonts]) // eslint-disable-line react-hooks/exhaustive-deps
 
 
+  const points = useMemo(() => {
+    const byId = new Map(nodes.map((n) => [n.id, n]))
+    const rects: Record<string, Rect> = {}
+    for (const n of nodes) {
+      const width = n.measured?.width, height = n.measured?.height
+      if (!width || !height) continue
+      let { x, y } = n.position
+      for (let p = byId.get(n.parentId ?? ''); p; p = byId.get(p.parentId ?? '')) { x += p.position.x; y += p.position.y }
+      rects[n.id] = { x, y, width, height }
+    }
+    return insertPoints(routine, graph, rects)
+  }, [routine, graph, nodes])
+  const shown = phase === 'loading' ? [] : onInsert ? points : adding && menu ? points.filter((p) => p.id === menu.point.id) : []
+
+  useEffect(() => {
+    if (!onInsert || !slashAt || phase === 'loading') return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      const point = pointFor(routine, points, slashAt())
+      if (!point) return
+      e.preventDefault()
+      setMenu({ point, instant: true })
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [onInsert, slashAt, phase, routine, points])
+
   return (
       <ReactFlow
-        className={[phase === 'settled' ? 'settled' : phase === 'loading' ? 'loading' : '', dragging ? 'dragging-block' : ''].filter(Boolean).join(' ') || undefined}
+        onMoveStart={() => closeMenu(false)}
+        className={phase === 'ready' ? undefined : phase}
         nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange as never}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
-        onDragOver={(e) => { if (!onDropBlock) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
-        onDrop={(e) => {
-          if (!onDropBlock) return
-          e.preventDefault()
-          const k = (e.dataTransfer.getData(DRAG_MIME) || e.dataTransfer.getData('text/plain')) as PaletteKind
-          if (k) onDropBlock(k, {})
-        }}
         onKeyDown={(e) => {
           // Only the node itself: Enter on its expand button or call link keeps its own meaning.
           const el = e.target as HTMLElement
@@ -248,6 +313,38 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
         minZoom={0.25} maxZoom={1.5}
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#34312d" />
+        <InsertButtons points={shown} openId={openMenu?.point.id} onHover={setHovered}
+          onToggle={(point) => (openMenu?.point.id === point.id ? closeMenu(false) : setMenu({ point }))} />
+        {menu && (onInsert || adding) && <MenuAt key={menu.point.id} point={menu.point} instant={menu.instant} adding={adding} closing={!!menu.closing} error={menu.refused ? insertError : undefined}
+          onPick={(k) => void pick(k)} onClose={closeMenu} onGone={() => setMenu(undefined)} />}
+        {children}
       </ReactFlow>
   )
+}
+
+/** The "+" buttons, in canvas coordinates so they pan and zoom with the graph, and the same size on screen at any zoom. */
+function InsertButtons({ points, openId, onHover, onToggle }: {
+  points: InsertPoint[]; openId?: string; onHover: (place?: Place) => void; onToggle: (point: InsertPoint) => void
+}) {
+  const { zoom } = useViewport()
+  // The last point is the one under the whole routine: always visible, and joined to it by a short line.
+  const end = points.at(-1)?.id
+  return (
+    <ViewportPortal>
+      {points.map((p) => (
+        <button key={p.id} type="button" className="insert-point nopan nodrag" data-insert="" aria-label={p.label} aria-expanded={p.id === openId} aria-haspopup="listbox"
+          data-end={p.id === end && (p.id === 'end' || p.id.startsWith('after:')) ? '' : undefined}
+          style={{ left: p.x, top: p.y, transform: `translate(-50%, -50%) scale(${1 / zoom})`, '--stem': `${Math.max(0, Math.min(13, 24 * zoom - 10))}px` } as React.CSSProperties}
+          onMouseEnter={() => onHover(p.place)} onMouseLeave={() => onHover()} onFocus={() => onHover(p.place)} onBlur={() => onHover()}
+          onClick={(e) => { e.stopPropagation(); onToggle(p) }}>
+          <span aria-hidden="true"><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><path d="M6 2v8M2 6h8" /></svg></span>
+        </button>
+      ))}
+    </ViewportPortal>
+  )
+}
+
+function MenuAt({ point, ...rest }: Omit<Parameters<typeof InsertMenu>[0], 'at'> & { point: InsertPoint }) {
+  const { x, y, zoom } = useViewport()
+  return <InsertMenu at={{ x: point.x * zoom + x, y: point.y * zoom + y }} {...rest} />
 }

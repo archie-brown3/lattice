@@ -9,7 +9,7 @@ import { fresh, type Live } from '../demo.ts'
 import { fetchRoutine, markWaiting, runFailure, runStatus, useRunLog } from '../live.ts'
 import type { Routine, RunState } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
-import { makeBlock, type PaletteKind } from './blocks.ts'
+import { makeBlock, PALETTE_ITEMS, type PaletteKind } from './blocks.ts'
 import { changedLine, changes, type Changes } from './changes.ts'
 import {
   api, duration, firstOpenable, forEnv, gitMismatchWarning, matchProjectOnTarget, routineFile, runBase, useRoute, type Route,
@@ -19,10 +19,11 @@ import { ErrorBanner } from './ErrorBanner.tsx'
 import { loadFailure, shapeErrors } from './inspect.ts'
 import { Inspector } from './Inspector.tsx'
 import { LogsView } from './LogsView.tsx'
-import { Palette } from './Palette.tsx'
 import { PromptBar, type Done } from './PromptBar.tsx'
 import { Questions } from './Questions.tsx'
 import { Sidebar } from './Sidebar.tsx'
+import { Toast } from './Toast.tsx'
+import { progress } from './preflight.ts'
 import { DesignBar, RunBar, type RunTargetOption } from './Toolbar.tsx'
 
 const SLOW_MS = 10_000
@@ -358,7 +359,6 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
   const detail = usePoll<RoutineDetail>(`${env}/${project}/${file}`, () => forEnv(env).routine(project, file), 5000)
   const d = detail.data
   const [live] = useState(fresh) // a routine at rest: every block idle
-  const [dragging, setDragging] = useState<PaletteKind | null>(null)
   // What the last prompt did to this routine. It holds only while the file is as the prompt left it.
   const [reviewed, setReviewed] = useState<{ before: Routine; version: string; changes: Changes }>()
   const review = reviewed && d?.version === reviewed.version ? reviewed : undefined
@@ -409,16 +409,21 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
     if (sel.kind === 'loop' || sel.kind === 'map') return { in: sel.id }
     return { after: sel.id }
   }
-  const dropBlock = async (kind: PaletteKind, at: Place) => {
-    setDragging(null)
+  const [toast, setToast] = useState<{ text: string; n: number }>()
+  const insert = async (kind: PaletteKind, at: Place) => {
     const id = await editor.addBlock(kind, at)
     if (id) onSelect(id)
+    const label = PALETTE_ITEMS.find((i) => i.kind === kind)?.label
+    if (id) setToast((t) => ({ text: `${label} added`, n: (t?.n ?? 0) + 1 }))
+    return id
   }
 
   return (
     <>
       <DesignBar
         name={d?.routine?.name ?? d?.name ?? file}
+        file={file}
+        edit={editor.editable ? { setModel: (id, m) => editor.setField(id, 'run.model', m), error: editor.error } : undefined}
         detail={d}
         harnesses={harnesses}
         activeEnv={env}
@@ -426,6 +431,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
         canUndo={canUndo}
         onUndo={() => void editor.undo()}
         note={!selected ? editor.error : undefined}
+        saving={editor.saving}
         onStart={(o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject)}
       />
       {!d ? <Note mono={!!detail.error} bad={!!detail.error}>{detail.error ?? 'Loading…'}</Note>
@@ -434,13 +440,6 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
         : badShape.length > 0 ? <Note mono bad>{d.issues.map((i) => `${i.level} [${i.rule}] ${i.message}`).join('\n')}</Note>
         : d.routine ? (
           <div className="stage">
-            {editor.editable && (
-              <Palette
-                disabled={editor.saving || running}
-                onDragChange={setDragging}
-                onPick={(kind) => void dropBlock(kind, pickAt())}
-              />
-            )}
             <Boundary key={file} resetKey={d.version}>
               <Canvas
                 key={file}
@@ -448,10 +447,13 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
                 source={{ live }}
                 selected={selected}
                 onSelect={onSelect}
-                dragging={dragging}
                 changed={marked}
-                onDropBlock={editor.editable && !running ? (k, at) => void dropBlock(k, at) : undefined}
-              />
+                onInsert={editor.editable && !running && !editor.saving ? insert : undefined}
+                insertError={editor.error}
+                slashAt={pickAt}
+              >
+                {toast && editor.canUndo && <Toast key={toast.n} text={toast.text} onUndo={() => void editor.undo()} onClose={() => setToast(undefined)} />}
+              </Canvas>
             </Boundary>
             <Panel routine={d.routine} id={selected} live={live} issues={d.issues} env={env} ssh={ssh} projectPath={projectPath} project={project} editor={editor} locked={running} harnesses={harnesses} onClose={() => onSelect(null)} />
           </div>
@@ -493,15 +495,16 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
   const name = summary?.routine ?? (found && 'routine' in found ? found.routine.name : run)
   const latestFailure = runFailure(live, summary)
   // The routine as it is now, which is what Run again starts: not the run's snapshot.
-  const current = usePoll(!running && file ? `${env}/${project}/${file}` : undefined, () => forEnv(env).routine(project, file!), SLOW_MS)
+  const current = usePoll(file ? `${env}/${project}/${file}` : undefined, () => forEnv(env).routine(project, file!), SLOW_MS)
 
   return (
     <>
       <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
+        steps={found && 'routine' in found ? progress(found.routine, live) : undefined} ceilingUsd={current.data?.ceiling?.usd}
         tab={tab} onTab={onTab} errorCount={latestFailure ? Math.max(live.failures.length, 1) : 0}
         harnesses={harnesses}
         activeEnv={env}
-        again={file ? { detail: current.data, targets, onOpen: () => onDesign(file), onStart: (o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject) } : undefined}
+        again={file ? { file, detail: current.data, targets, onOpen: () => onDesign(file), onStart: (o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject) } : undefined}
         onStop={open.kind === 'escalation' ? undefined : async () => {
           try { const r = await forEnv(env).stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
         }} />

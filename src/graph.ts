@@ -70,6 +70,16 @@ export const blockIdForNode = (r: Routine, id?: string): string | undefined => {
 /** The block a key press on a focused canvas node opens: Enter or Space, as a click would. */
 export const keyOpens = (r: Routine, key: string, id?: string) => ((key === 'Enter' || key === ' ') ? blockIdForNode(r, id) : undefined)
 
+/**
+ * The way a node is entered and left: the routine flows down; a frame's steps run across; a frame inside a frame
+ * flows down again.
+ */
+export function flow(g: Graph, id: string): 'DOWN' | 'RIGHT' {
+  let depth = 0
+  for (let p = g.parentOf[id]; p !== undefined; p = g.parentOf[p]) depth++
+  return depth % 2 === 0 ? 'DOWN' : 'RIGHT'
+}
+
 export const exitId = (loopId: string) => `${loopId}:exit`
 export const joinId = (id: string) => `${id}:join`
 
@@ -94,20 +104,14 @@ export function toGraph(r: Routine): Graph {
   const edge = (source: string, target: string, label?: string) => {
     if (!edges.some((e) => e.source === source && e.target === target)) edges.push({ source, target, label })
   }
-  // The label on an edge is what the target reads from the source, if anything.
-  const label = (source: string, target?: Block) => {
-    const id = source.replace(/:join$/, '')
-    const ref = target?.kind === 'step' ? target.in?.find((r) => r.split('.')[0] === id) : undefined
-    return ref?.split('.').slice(1).join('.') || undefined
-  }
   const node = (id: string, n: Omit<GraphNode, 'id'>) => { order.push(id); nodes.push({ id, ...n }) }
 
-  /** Lays the blocks out after the `entry` ids and returns the ids the next block follows. `first` labels the edges into the first block. */
+  /** Lays the blocks out after the `entry` ids and returns the ids the next block follows. `first`, a branch's case, labels the edges into the first block. */
   const seq = (blocks: Block[], parent: string | undefined, entry: string[] = [], first?: string): string[] => {
     let prev = entry
     blocks.forEach((b, i) => {
       parentOf[b.id] = parent
-      for (const p of prev) edge(p, b.id, i === 0 && first ? first : label(p, b))
+      for (const p of prev) edge(p, b.id, i === 0 ? first : undefined)
       prev = block(b, parent)
     })
     return prev

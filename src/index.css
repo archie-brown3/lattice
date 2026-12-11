@@ -3,12 +3,14 @@
   --s0: #1b1c1e; --s1: #222326; --s2: #2a2b2e; --s3: #333438;
   --line: #333438; --line-2: #404145; --line-3: #52545a;
   --t1: #e6e7e9; --t2: #a4a6ab; --t3: #92959b;
+  --on-accent: #1b1c1e;
   --accent: #f2662e; --accent-tint: rgb(242 102 46 / 0.12);
   --claim: #c7a566; --ok: #a6dd5b;--wait: #8c9bff; --wait-tint: rgb(140 155 255 / 0.12); --bad: #ff6b6b;
   --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   --r-input: 6px; --r-node: 10px; --r-loop: 14px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --shadow-float: 0 14px 34px rgb(0 0 0 / 0.45);
   color-scheme: dark;
 }
 html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
@@ -72,7 +74,6 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .step[data-kind='command'][data-state='idle'] { background: #161719; }
 .step[data-kind='person'][data-state='idle'] { background: linear-gradient(180deg, rgb(140 155 255 / 0.06), var(--s0)); border-color: rgb(140 155 255 / 0.28); }
 .step[data-kind='gate'][data-state='idle'] { border-color: rgb(199 165 102 / 0.35); }
-.step[data-drop-over] { border-color: var(--accent) !important; box-shadow: 0 0 0 2px var(--accent-tint); }
 .kind-glyph { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; flex: none; background: var(--s2); color: var(--t2); }
 .kind-glyph[data-k='agent'] { background: var(--accent-tint); color: var(--accent); }
 .kind-glyph[data-k='command'] { background: rgb(166 221 91 / 0.12); color: var(--ok); }
@@ -82,6 +83,11 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 .step-cmd { margin: 6px 14px 0 32px; padding: 4px 8px; border-radius: 5px; background: var(--s0); border: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step-cmd code { font-size: 11.5px; color: var(--ok); }
 .step-cases { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 14px 0 32px; }
+.case { display: inline-flex; align-items: center; gap: 4px; }
+.chip-add { position: relative; width: 14px; height: 14px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--s2); border: 1px solid var(--line-3); color: var(--t2); cursor: pointer; }
+.chip-add::after { content: ''; position: absolute; inset: -4px; }
+.chip-add:is(:hover, :focus-visible, [aria-expanded='true']) { background: var(--accent); border-color: var(--accent); color: var(--s0); }
+.chip-add:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
 .case-chip { font: 11px var(--mono); color: var(--t2); background: var(--s2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; }
 .step[data-state='idle'] .step-title, .step[data-state='cancelled'] .step-title { color: var(--t2); }
 .step[data-state='running'] { border-color: var(--accent); }
@@ -177,11 +183,6 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 /* Loop frames */
 .loop { position: relative; width: 100%; height: 100%; border-radius: var(--r-loop); border: 1px solid var(--line-2); background: rgb(34 35 38 / 0.6); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
 .loop[data-inner] { background: rgb(42 43 46 / 0.55); border-style: dashed; }
-.loop[data-drop-over] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-tint); background: rgb(242 102 46 / 0.06); }
-.loop-drop-hint { display: none; position: absolute; bottom: 10px; left: 16px; right: 16px; padding: 5px 10px; border-radius: 7px; border: 1.5px dashed var(--line-3); text-align: center; font-size: 11.5px; color: var(--t3); pointer-events: none; }
-.dragging-block .react-flow__node-loop { pointer-events: all !important; }
-.dragging-block .loop-drop-hint { display: block; }
-.dragging-block .loop[data-drop-over] .loop-drop-hint { border-color: var(--accent); color: var(--accent); background: var(--accent-tint); font-weight: 500; }
 .loop-head { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .loop-title { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; }
 .loop-title svg { color: var(--t3); }
@@ -206,4 +207,56 @@ code, .stats, .meter, input { font-family: var(--mono); font-variant-numeric: ta
 @media (prefers-reduced-motion: reduce) {
   .react-flow__node { transition: none; }
   .react-flow__edge.animated path, .pixels.busy span { animation: none; }
+}
+
+/* Insert where you point: a 40px hit area around a 20px "+", the same size on screen at any zoom. */
+.insert-point { position: absolute; width: 40px; height: 40px; padding: 0; border: 0; background: none; display: grid; place-items: center; cursor: pointer; pointer-events: all; outline: none; }
+.settled .insert-point { transition: left 320ms var(--ease), top 320ms var(--ease); }
+.insert-point > span { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--s2); border: 1px solid var(--line-3); color: var(--t2);
+  opacity: 0; scale: 0.9; transition: opacity 125ms var(--ease), scale 125ms var(--ease), background-color 125ms var(--ease), border-color 125ms var(--ease); }
+.insert-point:is(:hover, :focus, [aria-expanded='true'], [data-end]) > span { opacity: 1; scale: 1; }
+.insert-point:is(:hover, :focus-visible, [aria-expanded='true']) > span { background: var(--accent); border-color: var(--accent); color: var(--s0); }
+.insert-point:focus-visible > span { outline: 2px solid var(--t1); outline-offset: 2px; }
+.insert-point[data-end]::before { content: ''; position: absolute; left: calc(50% - 0.5px); bottom: calc(50% + 10px); height: var(--stem); width: 1px; background: var(--line-2); }
+.react-flow__edge-path { transition: stroke 125ms var(--ease); }
+.react-flow__edge.hot .react-flow__edge-path { stroke: var(--accent); }
+
+.insert-menu { position: absolute; z-index: 6; width: 264px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 12px; background: var(--s1); border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-float); animation: menu-in 160ms var(--ease); }
+.insert-menu[data-instant]:not([data-closing]) { animation: none; }
+.insert-menu[data-closing] { animation: fade-out 120ms var(--ease) forwards; pointer-events: none; }
+.insert-search { height: 32px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; background: var(--s0); border: 1px solid var(--line-2); color: var(--t3); }
+.insert-search[data-query] { border-color: var(--accent); }
+.insert-search svg { flex: none; }
+.insert-search input { flex: 1; min-width: 0; border: 0; padding: 0; background: none; color: var(--t1); font: 13px var(--sans); outline: none; }
+.insert-search input::placeholder { color: var(--t3); }
+.shell .insert-search input:focus-visible { outline: none; }
+.insert-list { display: flex; flex-direction: column; gap: 2px; }
+.insert-row { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 0; border-radius: 8px; background: none; text-align: left; white-space: nowrap; cursor: pointer; }
+.insert-row[aria-selected='true'] { background: var(--s3); }
+.insert-row:disabled { opacity: 0.45; cursor: default; }
+.insert-icon { width: 15px; flex: none; display: grid; place-items: center; }
+.insert-icon svg { width: 15px; height: 15px; }
+.insert-name { width: 76px; flex: none; font-size: 13px; color: var(--t1); }
+.insert-desc { font-size: 12px; color: var(--t3); }
+.insert-none, .insert-error { margin: 0; padding: 6px 10px; font-size: 12px; color: var(--t3); overflow-wrap: anywhere; }
+.insert-error { color: var(--bad); }
+
+.toast { position: absolute; z-index: 6; left: 50%; bottom: 19px; translate: -50% 0; display: flex; align-items: center; gap: 16px; padding: 10px 14px; border-radius: 10px; background: var(--s3); border: 1px solid var(--line-3);
+  font-size: 13px; white-space: nowrap; animation: toast-in 160ms var(--ease); }
+/* The inspector covers the canvas's right 340px. */
+.stage:has(> .inspector) .toast { left: calc((100% - 340px) / 2); }
+.toast[data-leaving] { animation: fade-out 120ms var(--ease) forwards; }
+.toast button { border: 0; padding: 0; background: none; color: var(--accent); font-weight: 500; cursor: pointer; }
+.toast button:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
+
+@keyframes menu-in { from { opacity: 0; scale: 0.96; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .settled .insert-point, .insert-point > span { transition: opacity 125ms var(--ease); }
+  .insert-point > span { scale: 1; }
+  .insert-menu:not([data-closing]), .toast:not([data-leaving]) { animation: fade-in 160ms var(--ease); }
 }
