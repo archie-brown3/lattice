@@ -70,6 +70,16 @@ export const blockIdForNode = (r: Routine, id?: string): string | undefined => {
 /** The block a key press on a focused canvas node opens: Enter or Space, as a click would. */
 export const keyOpens = (r: Routine, key: string, id?: string) => ((key === 'Enter' || key === ' ') ? blockIdForNode(r, id) : undefined)
 
+/**
+ * The way a node is entered and left: the routine flows down; a frame's steps run across; a frame inside a frame
+ * flows down again.
+ */
+export function flow(g: Graph, id: string): 'DOWN' | 'RIGHT' {
+  let depth = 0
+  for (let p = g.parentOf[id]; p !== undefined; p = g.parentOf[p]) depth++
+  return depth % 2 === 0 ? 'DOWN' : 'RIGHT'
+}
+
 export const exitId = (loopId: string) => `${loopId}:exit`
 export const joinId = (id: string) => `${id}:join`
 

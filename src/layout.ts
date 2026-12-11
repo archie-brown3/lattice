@@ -1,25 +1,20 @@
 import ELK, { type ElkNode, type ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js'
-import type { Graph } from './graph.ts'
+import { flow, type Graph } from './graph.ts'
 
 const elk = new ELK()
 export const LOOP_HEADER = 76
 /** A map's header is only a title and its item count. */
 export const MAP_HEADER = 48
 
-type Dir = 'DOWN' | 'RIGHT'
 const container = (g: Graph, id: string) => g.parentOf[id] ?? 'root'
-
-// The routine flows down; a frame's steps run across; a frame inside a frame flows down again.
-function direction(g: Graph, id: string): Dir {
-  let depth = 0
-  for (let p = id; p !== 'root'; p = container(g, p)) depth++
-  return depth % 2 === 0 ? 'DOWN' : 'RIGHT'
-}
 
 /** Loops and maps are frames that hold their blocks; everything else is a card. */
 const framed = (g: Graph, id: string) => g.loops.some((l) => l.id === id) || g.maps.some((m) => m.id === id)
 
 const chain = (g: Graph, id: string) => { const c = [id]; while (c[0] !== 'root') c.unshift(container(g, c[0])); return c }
+
+/** The way a container lays out its children. */
+const direction = (g: Graph, id: string) => (id === 'root' ? 'DOWN' : flow(g, id) === 'DOWN' ? 'RIGHT' : 'DOWN')
 
 /** The deepest container holding both ends, and the children of it that contain them. */
 function common(g: Graph, s: string, t: string) {
@@ -30,7 +25,7 @@ function common(g: Graph, s: string, t: string) {
 }
 
 /** The container an edge lives in decides which sides it leaves and enters by. */
-export const edgeAxis = (g: Graph, s: string, t: string): Dir => direction(g, common(g, s, t).box)
+export const edgeAxis = (g: Graph, s: string, t: string) => direction(g, common(g, s, t).box)
 
 /** Lays the graph out from measured node sizes; each frame (loop or map) grows exactly as much as its contents need. */
 export async function layout(g: Graph, sizes: Record<string, { width: number; height: number }>) {
