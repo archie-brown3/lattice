@@ -23,7 +23,7 @@ No new dependencies. No change to `src/core/model.ts`, `src/core/run.ts`, `src/a
 ## Decisions made while writing (default, review)
 
 1. **Inside a loop** (blocks side by side) a `+` sits on every connector between neighbours, one in the frame's left padding before the first block, and one on the connector to the exit node. Same rule everywhere (see "Insert points"), so there is no special case.
-2. **Dragging blocks goes.** B has no palette, so the palette, the drag data and every drop target are deleted.
+2. **The Blocks palette and drag-and-drop stay** (Archie, 2026-12-11). The `+` points and `/` are a second way to add a block, beside the palette. Where the B board shows no palette, the palette stays as it is today.
 3. **The app still switches to the run view** when a run starts, as today. C4's step segments go into the existing run bar. Merging design and run into one screen is not part of this work.
 4. **The Preflight sheet has Harness and Model rows** that the board lacks. Without them the app would lose the run-level default harness and model.
 5. **Model and Reasoning are native selects**, not the board's segmented controls: `pi` lists hundreds of models and up to seven reasoning levels.
@@ -38,7 +38,7 @@ No new dependencies. No change to `src/core/model.ts`, `src/core/run.ts`, `src/a
 
 | State | What shows |
 | --- | --- |
-| Resting (B1) | No palette. One `+` below the last top-level block, joined to it by a 1px `--line-2` line 13px long. Canvas takes the whole width left of the sidebar (the palette's 200px is returned). |
+| Resting (B1) | The Blocks palette as today. One `+` below the last top-level block, joined to it by a 1px `--line-2` line 13px long. |
 | Pointing (B2) | The `+` for the pointed connector fades in, filled accent. The edge into the target block turns `--accent`. |
 | Menu open (B3, B4) | The `+` stays filled. Menu beside it. |
 | Placed (B5) | New block in place, selected (existing `[data-selected]` outline), inspector open, toast at the bottom of the canvas. |
@@ -92,7 +92,7 @@ Draw the buttons in `<ViewportPortal>` from `@xyflow/react`, using each node's a
 | `Branch` | `Route by outcome` | `--wait` |
 | `Parallel` | `Run side by side` | `--t2` |
 
-The list is `PALETTE_ITEMS` from `src/shell/blocks.ts`. The icons are the SVGs now in `src/shell/Palette.tsx`; move them.
+The list is `PALETTE_ITEMS` from `src/shell/blocks.ts`. The icons are the SVGs in `src/shell/Palette.tsx`; export them from there and share them, do not copy them.
 
 - **Filter:** case-insensitive substring of name or description. No match: one 12px `--t3` row `No block matches “<query>”`.
 - **Error:** if the edit is refused, the menu stays open and shows `editor.error` under the list, 12px `--bad`, wrapping, `role="alert"`.
@@ -137,12 +137,12 @@ Bottom centre of the canvas area, 19px above the prompt bar. Background `--s3`, 
 | --- | --- |
 | `src/insert.ts` (new) | `insertPoints(routine, graph, rects)` → `{ id, place, x, y, label }[]`, pure. `rects` = absolute position and size per node id. |
 | `src/InsertMenu.tsx` (new) | Menu, search, keyboard. |
-| `src/canvas.tsx` | Props `dragging` and `onDropBlock` become `onInsert?: (kind, place) => Promise<string \| undefined>`. Render insert points and menu; mark edges whose target is the hovered slot with class `hot`; remove `onDragOver`, `onDrop`, `DRAG_MIME`. |
-| `src/nodes.tsx` | Remove `readDragKind`, `onDropAfter`, `onDropInside`, drop state and `.loop-drop-hint`. Add the empty-case `+`. |
-| `src/shell/Shell.tsx` | Remove `<Palette>` and `dragging`. Keep `pickAt` (it now serves `/`) and `dropBlock` (rename `insert`). Pass `onInsert` only when `editor.editable && !running && !editor.saving`. Render the toast. |
-| `src/shell/Palette.tsx` | Delete. |
-| `src/index.css` | Add insert, menu, toast styles and `.react-flow__edge.hot .react-flow__edge-path { stroke: var(--accent) }`. Delete `.dragging-block`, `.loop[data-drop-over]`, `.loop-drop-hint`, `.step[data-drop-over]`. |
-| `src/shell/shell.css` | Delete `.palette*` and `.pal-*`. |
+| `src/canvas.tsx` | Keep `dragging` and `onDropBlock`; add `onInsert?: (kind, place) => Promise<string \| undefined>`. Render insert points and menu; mark edges whose target is the hovered slot with class `hot`; keep `onDragOver`, `onDrop` and `DRAG_MIME`. |
+| `src/nodes.tsx` | Keep the drag-and-drop code as it is. Add the empty-case `+`. |
+| `src/shell/Shell.tsx` | Keep `<Palette>` and `dragging`. Keep `pickAt` (it now serves `/`) and `dropBlock` (the `+` menu and `/` call it too). Pass `onInsert` only when `editor.editable && !running && !editor.saving`. Render the toast. |
+| `src/shell/Palette.tsx` | Keep; export the block icons for the menu. |
+| `src/index.css` | Add insert, menu, toast styles and `.react-flow__edge.hot .react-flow__edge-path { stroke: var(--accent) }`. |
+| `src/shell/shell.css` | No palette changes. |
 
 ---
 
@@ -270,12 +270,12 @@ Take them in order. Each ends with `npm test`, `npx tsc -b` and `npm run lint` p
 1. **Insert points.** `src/insert.ts`, `src/insert.test.ts`. Proof: tests give the exact `place` list for a flat list, a loop, a parallel, a branch with an empty case and an empty routine, and each `place` applied with `tryEdit` introduces no error and lands in the expected list and index.
 2. **Insert menu and `+` on the canvas.** `src/InsertMenu.tsx`, `src/canvas.tsx`, `src/index.css`, `src/shell/Shell.tsx`. Proof: acceptance B1–B5.
 3. **`/`, toast and empty-case `+`.** `src/shell/Shell.tsx`, `src/nodes.tsx`, `src/index.css`. Proof: B6–B8.
-4. **Delete the palette and drag code.** `src/shell/Palette.tsx` (delete), `src/nodes.tsx`, `src/canvas.tsx`, `src/shell/Shell.tsx`, both CSS files. Proof: `grep -rnE "DRAG_MIME|onDropBlock|onDropAfter|onDropInside|dragging-block|pal-item" src` prints nothing; B9.
+4. **Palette and `+` together.** `src/shell/Palette.tsx` (export icons only), `src/shell/Shell.tsx`. Proof: dragging a block from the palette between two blocks and into a loop still works exactly as before (existing tests pass, and the verifier drags one in the browser); the menu shows the same icons as the palette.
 5. **Preflight rules.** `src/shell/preflight.ts`, `src/shell/preflight.test.ts`. Proof: tests cover every model-label rule above, judge model, rounds with 0, 1 and 2 loops, and progress counts.
 6. **The sheet and new design bar.** `src/shell/Preflight.tsx`, `src/shell/Toolbar.tsx`, `src/shell/Shell.tsx`, `src/shell/client.ts`, `src/shell/client.test.ts`, `src/shell/shell.css`. Proof: C1–C4, C8.
 7. **Per-step model edit and remote target.** Same files. Proof: C5, C6.
 8. **Run bar progress.** `src/shell/Toolbar.tsx`, `src/shell/Shell.tsx`, `src/shell/shell.css`. Proof: C7.
-9. **Words.** `CONTEXT.md` gains **Preflight** (the review shown before a run starts: where it runs, what each step runs on, and the cost ceiling); `README.md` and `skills/lattice/` lose any mention of the Blocks palette or dragging. Proof: `grep -rniE "palette|drag" README.md skills` shows nothing about adding blocks.
+9. **Words.** `CONTEXT.md` gains **Preflight** (the review shown before a run starts: where it runs, what each step runs on, and the cost ceiling); `README.md` and `skills/lattice/` describe the `+` points and `/` beside the palette. Proof: `grep -n "Blocks palette" README.md` still matches, and README names the `+` and `/`.
 
 ## Acceptance checks
 
@@ -299,7 +299,7 @@ A `pin-tests` warning on `flow.json` is expected, so its bar shows `1 warning` w
 
 | # | Do | Expect |
 | --- | --- | --- |
-| B1 | Open `flow.json` | No palette; canvas starts at the sidebar's edge; one visible `+` under the last block. |
+| B1 | Open `flow.json` | Palette as today; one visible `+` under the last block. |
 | B2 | Hover between `First` and the loop | An accent `+` appears and that edge turns accent. |
 | B3 | Click it | Menu with `Add a block` and seven rows in the table's order. |
 | B4 | Type `loo` | Only `Loop`. `Escape` closes it; focus is on the `+`. |
