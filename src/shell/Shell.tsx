@@ -462,6 +462,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
                 onDropBlock={editor.editable && !running ? (k, at) => void dropBlock(k, at) : undefined}
                 onInsert={editor.editable && !running && !editor.saving ? insert : undefined}
                 insertError={editor.error}
+                slashAt={pickAt}
               >
                 {toast && editor.canUndo && <Toast key={toast.n} text={toast.text} onUndo={() => void editor.undo()} onClose={() => setToast(undefined)} />}
               </Canvas>

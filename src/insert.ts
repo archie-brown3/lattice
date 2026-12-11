@@ -84,3 +84,33 @@ export function insertPoints(routine: Routine, graph: Graph, rects: Record<strin
   }
   return out
 }
+
+/** The keys of a branch's empty cases (`else` included): they have no canvas point, so their chip carries the "+". */
+export const emptyCases = (b: Block): string[] => b.kind !== 'branch' ? []
+  : [...Object.entries(b.cases), ...(b.else ? [['else', b.else] as const] : [])].flatMap(([key, list]) => (list.length ? [] : [key]))
+
+/** The "+" that stands for `place` (a loop's or map's end, after a block, or the end): where "/" opens the menu. */
+export function pointFor(routine: Routine, points: InsertPoint[], place: Place): InsertPoint | undefined {
+  const at = (id: string) => points.find((p) => p.id === id)
+  const find = (list: Block[], id: string): { list: Block[]; i: number } | undefined => {
+    for (const [i, b] of list.entries()) {
+      if (b.id === id) return { list, i }
+      for (const inner of lists(b)) {
+        const found = find(inner.list, id)
+        if (found) return found
+      }
+    }
+  }
+  let found: InsertPoint | undefined
+  if (place.in) {
+    const host = find(routine.blocks, place.in)
+    const b = host?.list[host.i]
+    const z = b && lists(b)[0]?.list.at(-1)
+    found = at(z ? `after:${z.id}` : `in:${place.in}`)
+  } else if (place.after) {
+    const here = find(routine.blocks, place.after)
+    // A block that is not last has no point after it; the one before its neighbour inserts in the same place.
+    found = at(`after:${place.after}`) ?? at(`before:${here?.list[here.i + 1]?.id}`)
+  }
+  return found ?? points.at(-1)
+}

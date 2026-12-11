@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import type { Block, Routine } from './core/model.ts'
 import { tryEdit, type Place } from './core/edit.ts'
 import { toGraph } from './graph.ts'
-import { insertPoints, type Rect } from './insert.ts'
+import { emptyCases, insertPoints, pointFor, type Rect } from './insert.ts'
 
 const cmd = (id: string): Block => ({ kind: 'step', id, run: { kind: 'command', command: 'true' } })
 const routine = (...blocks: Block[]): Routine => ({ name: 'r', trigger: { kind: 'manual' }, blocks })
@@ -113,4 +113,24 @@ test('a branch that ends the routine: the end point clears the case point', () =
 test('a node not yet measured has no point', () => {
   const r = routine(cmd('a'))
   assert.deepEqual(insertPoints(r, toGraph(r), {}), [])
+})
+
+test('"/" opens at the end of a loop body, after the selected block, or at the end', () => {
+  const r = routine(cmd('a'), loop('l', [cmd('x'), cmd('y')]), loop('e', []), cmd('z'))
+  const all = points(r)
+  const at = (p: Place) => pointFor(r, all, p)?.id
+  assert.equal(at({ in: 'l' }), 'after:y')
+  assert.equal(at({ in: 'e' }), 'in:e')
+  assert.equal(at({ after: 'a' }), 'before:l') // not last: the next block's point inserts in the same place
+  assert.equal(at({ after: 'x' }), 'before:y')
+  assert.equal(at({ after: 'y' }), 'after:y')
+  assert.equal(at({}), 'after:z')
+})
+
+test('only the empty cases of a branch get a "+" on their chip', () => {
+  const b: Block = { kind: 'branch', id: 'b', on: 'k', cases: { pass: [cmd('p')], fail: [] }, else: [] }
+  assert.deepEqual(emptyCases(b), ['fail', 'else'])
+  assert.deepEqual(emptyCases(cmd('a')), [])
+  const added = tryEdit(routine(b), { op: 'add', block: cmd('n'), at: { in: 'b', case: 'else' } })
+  assert.ok('routine' in added)
 })

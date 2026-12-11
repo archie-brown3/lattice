@@ -20,6 +20,11 @@ export type StepData = Sized & {
   state: RunState
   command?: string
   cases?: string[]
+  /** Cases with no blocks yet; their chip gets a "+". */
+  emptyCases?: string[]
+  /** The case whose insert menu is open. */
+  openCase?: string
+  onAddCase?: (key: string, button: Element) => void
   result?: string
   /** Why it failed or hit a limit. */
   reason?: string
@@ -150,7 +155,17 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
       {!compact && <div className="step-meta">{data.kind} · {data.meta}</div>}
       {!compact && data.command && <div className="step-cmd"><code>$ {data.command}</code></div>}
       {!compact && data.cases && data.cases.length > 0 && (
-        <div className="step-cases">{data.cases.map((c) => <span key={c} className="case-chip">{c}</span>)}</div>
+        <div className="step-cases">{data.cases.map((c) => (
+          <span key={c} className="case">
+            <span className="case-chip">{c}</span>
+            {data.emptyCases?.includes(c) && (
+              <button type="button" className="chip-add nopan nodrag" data-insert="" aria-label={`Add a block to case ${c}`} aria-haspopup="listbox" aria-expanded={data.openCase === c}
+                onClick={(e) => { e.stopPropagation(); data.onAddCase?.(c, e.currentTarget) }}>
+                <svg width="8" height="8" viewBox="0 0 12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg>
+              </button>
+            )}
+          </span>
+        ))}</div>
       )}
       {!compact && data.result && <div className="step-result"><code>{data.result}</code></div>}
       {!compact && data.verdict && <div className="step-result">{data.verdict}</div>}

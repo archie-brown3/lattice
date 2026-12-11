@@ -6,8 +6,10 @@ const GAP = 14
 const EDGE = 8
 
 /** The "+" menu. `at` is the "+" in the canvas area's own pixels, so the menu never scales with zoom. */
-export function InsertMenu({ at, adding, closing, error, onPick, onClose, onGone }: {
-  at: { x: number; y: number }; adding: boolean; closing: boolean; error?: string
+export function InsertMenu({ at, instant, adding, closing, error, onPick, onClose, onGone }: {
+  at: { x: number; y: number }
+  /** Opened from the keyboard: no opening animation. */
+  instant?: boolean; adding: boolean; closing: boolean; error?: string
   onPick: (kind: PaletteKind) => void
   /** `refocus`: give focus back to the "+". */
   onClose: (refocus: boolean) => void
@@ -29,8 +31,9 @@ export function InsertMenu({ at, adding, closing, error, onPick, onClose, onGone
     const width = cover === undefined ? a.width : Math.min(a.width, cover - a.left)
     const left = at.x + GAP + el.offsetWidth > width - EDGE
     const up = at.y + GAP + el.offsetHeight > a.height - EDGE
-    el.style.left = `${Math.max(EDGE, left ? Math.min(at.x - GAP, width - EDGE) - el.offsetWidth : at.x + GAP)}px`
-    el.style.top = `${Math.max(EDGE, up ? at.y - GAP - el.offsetHeight : at.y + GAP)}px`
+    // The "+" may be panned out of view ("/"): the menu still opens inside the canvas.
+    el.style.left = `${Math.max(EDGE, Math.min(width - EDGE - el.offsetWidth, left ? at.x - GAP - el.offsetWidth : at.x + GAP))}px`
+    el.style.top = `${Math.max(EDGE, Math.min(a.height - EDGE - el.offsetHeight, up ? at.y - GAP - el.offsetHeight : at.y + GAP))}px`
     el.style.transformOrigin = `${up ? 'bottom' : 'top'} ${left ? 'right' : 'left'}`
     input.current?.focus({ preventScroll: true })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -39,7 +42,7 @@ export function InsertMenu({ at, adding, closing, error, onPick, onClose, onGone
     const outside = (e: PointerEvent) => {
       const t = e.target as Element
       // The open "+" closes the menu with its own click.
-      if (!box.current?.contains(t) && !t.closest?.('.insert-point[aria-expanded="true"]')) onClose(false)
+      if (!box.current?.contains(t) && !t.closest?.('[data-insert][aria-expanded="true"]')) onClose(false)
     }
     document.addEventListener('pointerdown', outside, true)
     return () => document.removeEventListener('pointerdown', outside, true)
@@ -64,7 +67,7 @@ export function InsertMenu({ at, adding, closing, error, onPick, onClose, onGone
   }
 
   return (
-    <div ref={box} className="insert-menu nowheel nopan" data-closing={closing || undefined} onKeyDown={onKeyDown}
+    <div ref={box} className="insert-menu nowheel nopan" data-closing={closing || undefined} data-instant={instant || undefined} onKeyDown={onKeyDown}
       onAnimationEnd={() => { if (closing) onGone() }}>
       <label className="insert-search" data-query={query ? '' : undefined}>
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
