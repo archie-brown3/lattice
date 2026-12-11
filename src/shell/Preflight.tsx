@@ -9,7 +9,7 @@ import { harnessOptions, reconcileStart, reconcileTarget } from './client.ts'
 import { EFFORT_LABELS } from './inspect.ts'
 import { copyText } from './logs-view.ts'
 import { preflightRows, roundsLine, type PreflightRow } from './preflight.ts'
-import type { RunTargetOption } from './Toolbar.tsx'
+import type { RunTargetOption, StepEdit } from './Toolbar.tsx'
 
 const WARN_ABOVE_USD = 5 // graph's rule (src/node/cli.ts): look twice above this
 
@@ -55,8 +55,8 @@ function Segmented({ label, value, choices, onPick }: { label: string; value: st
   )
 }
 
-export function Preflight({ routine, ceiling, start, harnesses, targets, target, remote, instant, closing, busy, canStart, status, error, onTarget, onChange, onStart, onCancel, onClosed }: {
-  routine: Routine; ceiling: RoutineDetail['ceiling']; start: StartOptions; harnesses?: HarnessInfo[]
+export function Preflight({ edit, routine, ceiling, start, harnesses, targets, target, remote, instant, closing, busy, canStart, status, error, onTarget, onChange, onStart, onCancel, onClosed }: {
+  edit?: StepEdit; routine: Routine; ceiling: RoutineDetail['ceiling']; start: StartOptions; harnesses?: HarnessInfo[]
   targets?: RunTargetOption[]; target?: RunTargetOption; remote: boolean
   instant: boolean; closing?: boolean; busy: boolean; canStart: boolean
   status?: { text: string; bad?: boolean }; error?: string
@@ -67,6 +67,10 @@ export function Preflight({ routine, ceiling, start, harnesses, targets, target,
   // The sheet takes the focus, not Start, so a plain Enter cannot spend money.
   useEffect(() => { sheet.current?.focus() }, [])
   const [copied, setCopied] = useState(false)
+  const [edited, setEdited] = useState<string[]>([])
+  const pickModel = async (id: string, value: string) => {
+    if (await edit?.setModel(id, value || undefined)) setEdited((e) => [...new Set([...e, id])])
+  }
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(false), 1500)
@@ -126,13 +130,22 @@ export function Preflight({ routine, ceiling, start, harnesses, targets, target,
               {ICONS[r.icon]}
               <div className="preflight-step"><span title={r.title}>{r.title}</span><span>{r.sub}</span></div>
               {r.right.kind === 'note' ? <span className="preflight-value" data-note title={r.right.text}>{r.right.text}</span>
-                : <span className="preflight-value">{r.right.kind === 'judge' ? r.right.model : r.right.label}</span>}
+                : r.right.kind === 'model' && edit
+                  ? (
+                    <select className="preflight-model" aria-label={`Model for ${r.title}`} value={r.right.value} data-edited={edited.includes(r.id) || undefined}
+                      onChange={(e) => void pickModel(r.id, e.target.value)}>
+                      <option value="">{r.right.defaultLabel}</option>
+                      {modelOptions(r.right.options)}
+                    </select>
+                  )
+                  : <span className="preflight-value">{r.right.kind === 'judge' ? r.right.model : r.right.label}</span>}
             </li>
           ))}
         </ul>
         <div className="preflight-foot">
           {status && <p data-bad={status.bad || undefined}>{status.text}</p>}
           {warnings.map((w) => <p key={w}>{w}</p>)}
+          {edit?.error && <p data-bad role="alert">{edit.error}</p>}
           {error && (
             <p className="preflight-error" data-bad>
               <span role="alert">{error}</span>

@@ -428,6 +428,8 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
     <>
       <DesignBar
         name={d?.routine?.name ?? d?.name ?? file}
+        file={file}
+        edit={editor.editable ? { setModel: (id, m) => editor.setField(id, 'run.model', m), error: editor.error } : undefined}
         detail={d}
         harnesses={harnesses}
         activeEnv={env}
@@ -516,7 +518,7 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
         tab={tab} onTab={onTab} errorCount={latestFailure ? Math.max(live.failures.length, 1) : 0}
         harnesses={harnesses}
         activeEnv={env}
-        again={file ? { detail: current.data, targets, onOpen: () => onDesign(file), onStart: (o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject) } : undefined}
+        again={file ? { file, detail: current.data, targets, onOpen: () => onDesign(file), onStart: (o, targetEnv, targetProject) => onStart(file, o, targetEnv, targetProject) } : undefined}
         onStop={open.kind === 'escalation' ? undefined : async () => {
           try { const r = await forEnv(env).stop(project, run); onChanged(); return r.stopped ? undefined : 'Not running' } catch (e) { return (e as Error).message }
         }} />

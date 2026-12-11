@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { HarnessInfo, RoutineDetail, StartOptions } from '../api-types.ts'
 import type { RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
-import { reconcileTarget, startRules } from './client.ts'
+import { forEnv, reconcileTarget, startRules } from './client.ts'
 import { PLAY } from './blockIcons.tsx'
 import { Preflight } from './Preflight.tsx'
 
@@ -21,8 +21,11 @@ export type RunTargetOption = {
  * The start button and the Preflight sheet it opens (CONTEXT.md). Shared by Design's Start run and a run's Run again;
  * the choices, the target and the start error live here so they last while the bar stays mounted.
  */
-function Start({ label, detail, harnesses, activeEnv = 'local', targets, saving, onStart, again }: {
-  label: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]
+/** What the sheet may change in the routine: a step's own model, saved to the file. */
+export type StepEdit = { setModel: (id: string, model: string | undefined) => Promise<boolean>; error?: string }
+
+function Start({ label, file, detail, harnesses, activeEnv = 'local', targets, saving, edit, onStart, again }: {
+  label: string; file?: string; edit?: StepEdit; detail?: RoutineDetail; harnesses?: HarnessInfo[]
   activeEnv?: string; targets?: RunTargetOption[]; saving?: boolean
   onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
   /** A run's Run again: a plain button with a caret, not the accent Start run. */
@@ -40,11 +43,24 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, saving,
   const targetEnvId = activeTarget?.id ?? activeEnv
   // Models, reasoning levels and harnesses are the target's own: this machine's list says nothing about another environment.
   const effectiveHarnesses = targetEnvId === activeEnv ? harnesses ?? activeTarget?.harnesses : activeTarget?.harnesses
+  const remote = targetEnvId !== activeEnv
+  // A remote environment runs its own copy of the routine: the sheet shows that one.
+  const remoteProject = remote ? activeTarget?.projectId : undefined
+  const askRemote = Boolean(sheet && remoteProject && file && activeTarget?.hasRoutine)
+  const [there, setThere] = useState<{ key: string; detail: RoutineDetail }>()
+  const thereKey = `${targetEnvId}/${remoteProject}/${file}`
+  useEffect(() => {
+    if (!askRemote) return
+    let alive = true
+    void forEnv(targetEnvId).routine(remoteProject!, file!).then((d) => { if (alive) setThere({ key: thereKey, detail: d }) }, () => undefined)
+    return () => { alive = false }
+  }, [askRemote, thereKey, targetEnvId, remoteProject, file])
+  const shown = remote ? (there?.key === thereKey ? there.detail : undefined) : detail
   const loaded = startRules(detail).canStart
   const missingOnTarget = Boolean(activeTarget && activeTarget.id !== activeEnv && activeTarget.hasRoutine === false)
   const unknownOnTarget = Boolean(activeTarget && activeTarget.id !== activeEnv && activeTarget.hasRoutine === undefined)
   const unavailableTarget = Boolean(activeTarget && (!activeTarget.online || !activeTarget.projectId))
-  const canStart = loaded && !missingOnTarget && !unknownOnTarget && !unavailableTarget && !saving && !busy
+  const canStart = loaded && (!remote || Boolean(shown?.routine)) && !missingOnTarget && !unknownOnTarget && !unavailableTarget && !saving && !busy
   // Shown as it will be sent: a model or reasoning level the target never advertised is not displayed as chosen.
   const chosen = reconcileTarget(opts, effectiveHarnesses)
   const open = Boolean(sheet && !sheet.closing)
@@ -98,15 +114,16 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, saving,
       >
         {!again && PLAY}{label}{again && <span className="start-caret" aria-hidden="true">▾</span>}
       </button>
-      {sheet && detail?.routine && (
+      {sheet && (shown?.routine || remote) && (
         <Preflight
-          routine={detail.routine}
-          ceiling={detail.ceiling}
+          routine={shown?.routine ?? { name: '', blocks: [] } as never}
+          ceiling={shown?.ceiling}
+          edit={remote || again ? undefined : edit}
           start={chosen}
           harnesses={effectiveHarnesses}
           targets={targets}
           target={activeTarget}
-          remote={targetEnvId !== activeEnv}
+          remote={remote}
           instant={sheet.instant}
           closing={sheet.closing}
           busy={busy}
@@ -131,8 +148,8 @@ function Start({ label, detail, harnesses, activeEnv = 'local', targets, saving,
 }
 
 /** The toolbar over a routine: what it is, whether it is sound, Undo, and Start run. */
-export function DesignBar({ name, detail, harnesses, activeEnv, targets, canUndo, onUndo, note, saving, onStart }: {
-  name: string; detail?: RoutineDetail; harnesses?: HarnessInfo[]; activeEnv?: string; targets?: RunTargetOption[]
+export function DesignBar({ name, file, edit, detail, harnesses, activeEnv, targets, canUndo, onUndo, note, saving, onStart }: {
+  name: string; file?: string; edit?: StepEdit; detail?: RoutineDetail; harnesses?: HarnessInfo[]; activeEnv?: string; targets?: RunTargetOption[]
   canUndo?: boolean; onUndo?: () => void; note?: string; saving?: boolean
   onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
 }) {
@@ -150,13 +167,14 @@ export function DesignBar({ name, detail, harnesses, activeEnv, targets, canUndo
       {note && <span className="note" data-bad role="alert">{note}</span>}
       <span className="grow" />
       {canUndo && onUndo && <button className="btn" onClick={onUndo} title="Undo last edit (⌘Z)">Undo</button>}
-      <Start label="Start run" detail={detail} harnesses={harnesses} activeEnv={activeEnv} targets={targets} saving={saving} onStart={onStart} />
+      <Start label="Start run" file={file} edit={edit} detail={detail} harnesses={harnesses} activeEnv={activeEnv} targets={targets} saving={saving} onStart={onStart} />
     </header>
   )
 }
 
 /** What a run that is no longer live offers: the routine it came from, to look at or to start again. */
 export type Again = {
+  file?: string
   detail?: RoutineDetail
   targets?: RunTargetOption[]
   onStart: (o: StartOptions, targetEnv: string, targetProject?: string) => Promise<void>
@@ -188,7 +206,7 @@ export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, er
       {!live && again && (
         <>
           <button className="btn" onClick={again.onOpen}>Open in Design</button>
-          <Start label="Run again" detail={again.detail} harnesses={harnesses} activeEnv={activeEnv} targets={again.targets} onStart={again.onStart} again />
+          <Start label="Run again" file={again.file} detail={again.detail} harnesses={harnesses} activeEnv={activeEnv} targets={again.targets} onStart={again.onStart} again />
         </>
       )}
       {live && onStop && (confirming ? (
