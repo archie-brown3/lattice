@@ -63,7 +63,7 @@
             "kind": "agent",
             "role": "ui-builder",
             "harness": "pi",
-            "model": "opencode-go/gpt-6-luna",
+            "model": "openrouter/~anthropic/claude-sonnet-latest",
             "effort": "medium",
             "budget": {
               "usd": 2.5,
@@ -89,7 +89,7 @@
             "kind": "agent",
             "role": "verifier",
             "harness": "pi",
-            "model": "opencode-go/gpt-6-luna",
+            "model": "openrouter/~anthropic/claude-sonnet-latest",
             "effort": "medium",
             "budget": {
               "usd": 1.5,
