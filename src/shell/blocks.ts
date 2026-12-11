@@ -115,3 +115,9 @@ export function makeBlock(kind: PaletteKind, routine: Routine, defaultRole = 'bu
     }
   }
 }
+
+/** The blocks whose name or description holds `query`, in menu order. */
+export function matchingBlocks(query: string): PaletteItem[] {
+  const q = query.toLowerCase()
+  return PALETTE_ITEMS.filter((i) => i.label.toLowerCase().includes(q) || i.desc.toLowerCase().includes(q))
+}

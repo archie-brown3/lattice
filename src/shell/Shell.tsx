@@ -9,7 +9,7 @@ import { fresh, type Live } from '../demo.ts'
 import { fetchRoutine, markWaiting, runFailure, runStatus, useRunLog } from '../live.ts'
 import type { Routine, RunState } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
-import { makeBlock, type PaletteKind } from './blocks.ts'
+import { makeBlock, PALETTE_ITEMS, type PaletteKind } from './blocks.ts'
 import { changedLine, changes, type Changes } from './changes.ts'
 import {
   api, duration, firstOpenable, forEnv, gitMismatchWarning, matchProjectOnTarget, routineFile, runBase, useRoute, type Route,
@@ -23,6 +23,7 @@ import { Palette } from './Palette.tsx'
 import { PromptBar, type Done } from './PromptBar.tsx'
 import { Questions } from './Questions.tsx'
 import { Sidebar } from './Sidebar.tsx'
+import { Toast } from './Toast.tsx'
 import { DesignBar, RunBar, type RunTargetOption } from './Toolbar.tsx'
 
 const SLOW_MS = 10_000
@@ -413,6 +414,14 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
     setDragging(null)
     const id = await editor.addBlock(kind, at)
     if (id) onSelect(id)
+    return id
+  }
+  const [toast, setToast] = useState<{ text: string; n: number }>()
+  const insert = async (kind: PaletteKind, at: Place) => {
+    const id = await dropBlock(kind, at)
+    const label = PALETTE_ITEMS.find((i) => i.kind === kind)?.label
+    if (id) setToast((t) => ({ text: `${label} added`, n: (t?.n ?? 0) + 1 }))
+    return id
   }
 
   return (
@@ -451,7 +460,11 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
                 dragging={dragging}
                 changed={marked}
                 onDropBlock={editor.editable && !running ? (k, at) => void dropBlock(k, at) : undefined}
-              />
+                onInsert={editor.editable && !running && !editor.saving ? insert : undefined}
+                insertError={editor.error}
+              >
+                {toast && editor.canUndo && <Toast key={toast.n} text={toast.text} onUndo={() => void editor.undo()} onClose={() => setToast(undefined)} />}
+              </Canvas>
             </Boundary>
             <Panel routine={d.routine} id={selected} live={live} issues={d.issues} env={env} ssh={ssh} projectPath={projectPath} project={project} editor={editor} locked={running} harnesses={harnesses} onClose={() => onSelect(null)} />
           </div>
