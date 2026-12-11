@@ -45,7 +45,9 @@ export function Inspector({ block, editBlock, live, issues, env, ssh, projectPat
   const iteration = source && block.kind === 'loop' && !summary.state ? live!.iterations[block.id] : undefined
   const state = summary.state ?? (iteration === undefined ? 'idle' : source!.running ? 'running' : 'cancelled')
   const rows = source ? attemptRows(live!, block.id, source.running, now ?? 0) : []
-  const agent = block.kind === 'step' && block.run.kind === 'agent' ? block.run : undefined
+  // The Settings tag sums up what the form below edits: the file's block when there is one, else the run's.
+  const shown = editing ?? block
+  const agent = shown.kind === 'step' && shown.run.kind === 'agent' ? shown.run : undefined
   const gist = source && agent ? [agent.role, agent.effort, agent.budget?.usd === undefined ? undefined : `$${agent.budget.usd.toFixed(2)} cap`].filter(Boolean).join(' · ') : ''
   // With a run selected, the rows the form cannot carry still belong to the run, so they stay listed under it.
   const rest = run && editing ? details.filter(([k]) => !formRows(editing).includes(k)) : []
