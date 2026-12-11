@@ -73,7 +73,7 @@ export function Inspector({ block, editBlock, live, issues, env, ssh, projectPat
 
         {source && <RunReport source={source} block={block.id} routine={routine!} state={state} rows={rows} failure={live!.failures.findLast((f) => f.at === block.id)} />}
 
-        <details className="insp-level" open={!run}>
+        <details className="insp-level" open={!run || Boolean(agent && canEdit)}>
           <summary>{source ? 'Settings' : 'Details'}{problems.length > 0 && <span className="tag bad">{problems.length} issue{problems.length > 1 ? 's' : ''}</span>}{gist && <span className="tag">{gist}</span>}</summary>
           {canEdit && editor && editing
             ? <>
