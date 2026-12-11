@@ -2,9 +2,9 @@
 
 Archie chose Blocks option **B** and Top bar option **C** on 2026-12-11. This file is the spec for both.
 
-**Who builds it (Archie):** Claude **Sonnet** workers at **medium** effort only, for building and verifying. All work happens in the worktree `~/dev/worktrees/graph-wizard-prototype/insert-preflight`, branch `feat/insert-and-preflight`.
+**Who builds it (Archie):** `pi` workers on `opencode-go/gpt-6-luna` at **medium** effort, for building and verifying (rounds 1-7 on 2026-12-11 ran on Claude Sonnet on the Mac; the loop moved to the VPS at task 7). All work happens in the worktree `~/dev/worktrees/graph-wizard-prototype/insert-preflight`, branch `feat/insert-and-preflight`.
 
-**References.** PNG exports of the boards are in `design/exports/` and need no Pencil. The source is `design/design.pen` in the main checkout (pages `Blocks exploration` and `Top bar exploration`; read-only; tools are `mcp__pencil__execute` with `Get` and `TakeScreenshot`). Where a PNG and this text differ, **this text wins**: the PNGs use sample data and Inter / Roboto Mono. The app uses `var(--sans)` and `var(--mono)`.
+**References.** PNG exports of the boards are in `design/exports/`; read them with the read tool. The source is `design/design.pen` in the main checkout (pages `Blocks exploration` and `Top bar exploration`; read-only). Where a PNG and this text differ, **this text wins**: the PNGs use sample data and Inter / Roboto Mono. The app uses `var(--sans)` and `var(--mono)`.
 
 | Board | File |
 | --- | --- |
