@@ -34,10 +34,12 @@ export async function layout(g: Graph, sizes: Record<string, { width: number; he
     const { box, from, to } = common(g, source, target)
     ;(local[box] ??= []).push({ id: `${source}-${target}`, sources: [from], targets: [to] })
   }
+  // A case's name sits on its edge: in a frame, where the edge runs across, the gap has to be wide enough for it.
+  const across = (id: string) => Math.max(72, ...g.edges.map((e) => (e.label && common(g, e.source, e.target).box === id ? e.label.length * 7 + 28 : 0)))
   const opts = (id: string, padded: boolean) => ({
     'elk.algorithm': 'layered',
     'elk.direction': direction(g, id),
-    'elk.layered.spacing.nodeNodeBetweenLayers': direction(g, id) === 'RIGHT' ? '72' : '48',
+    'elk.layered.spacing.nodeNodeBetweenLayers': direction(g, id) === 'RIGHT' ? String(across(id)) : '48',
     'elk.spacing.nodeNode': '24',
     'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
     // Pull each node toward its sources, so the first blocks of a branch's cases line up in one row.

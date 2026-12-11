@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { PaletteKind } from './blocks.ts'
 
-// The block icons, shared by the Blocks palette and the insert menu.
+// The block icons, for the insert menu.
 export const BLOCK_ICONS: Record<PaletteKind, ReactNode> = {
   agent: <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2l1.8 4.2L14 8l-4.2 1.8L8 14l-1.8-4.2L2 8l4.2-1.8L8 2z" stroke="var(--accent)" strokeWidth="1.4" strokeLinejoin="round" /></svg>,
   command: <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 5l3 3-3 3M8 11h5" stroke="var(--ok)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>,

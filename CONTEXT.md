@@ -21,7 +21,7 @@ One unit of a routine: a step, loop, gate, branch, parallel, map or call. Order 
 _Avoid_: node (reserve for the canvas), stage
 
 **Insert point**:
-The `+` the canvas shows where a block can go: before or after a block, at the end of a loop or map body, or in an empty branch case. Opens the insert menu (or `/` from the selected block); the Blocks palette stays beside it as a second way to add a block.
+The `+` the canvas shows where a block can go: before or after a block, at the end of a loop or map body, or in an empty branch case. Opens the insert menu (or `/` from the selected block).
 _Avoid_: drop zone, slot
 
 **Condition**:

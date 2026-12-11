@@ -1,17 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { Handle, NodeToolbar, Position, useViewport, type NodeProps, type Node } from '@xyflow/react'
 import type { Answer, Authority, Evidence, RunState } from './core/model.ts'
-import type { PaletteKind } from './shell/blocks.ts'
-import { DRAG_MIME } from './shell/Palette.tsx'
 
 type Sized = { onSize: (id: string, width: number, height: number) => void }
-type DropHandler = (kind: PaletteKind) => void
-
-function readDragKind(e: DragEvent): PaletteKind | null {
-  const raw = e.dataTransfer.getData(DRAG_MIME) || e.dataTransfer.getData('text/plain')
-  return raw ? (raw as PaletteKind) : null
-}
-
 export type StepData = Sized & {
   id: string
   kind: string
@@ -39,7 +30,6 @@ export type StepData = Sized & {
   escalation?: { reason: string; answer?: Answer | null }
   log?: string[]
   stats?: [string, string][]
-  onDropAfter?: DropHandler
 }
 
 export type ExitRow = {
@@ -66,7 +56,6 @@ export type LoopData = {
   pinned?: { files: number; missing: string[]; changed: string[] }
   pinHelp?: { text: string; globs: string[]; always: string }
   outcome?: string
-  onDropInside?: DropHandler
 }
 
 const stateLabel: Record<RunState, string> = {
@@ -126,19 +115,10 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
   const compact = useZoomedOut()
   const open = data.expanded && !compact
   const busy = data.state === 'running'
-  const [dropOver, setDropOver] = useState(false)
   const kindKey = data.kind.toLowerCase()
   return (
-    <div ref={ref} className="step" data-kind={kindKey} data-state={data.state} data-open={open || undefined} data-lit={data.highlighted || undefined} data-drop-over={dropOver || undefined}
-      onClick={(e) => { if (fromCard(e)) data.toggle() }}
-      onDragOver={(e) => { if (!data.onDropAfter) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setDropOver(true) }}
-      onDragLeave={() => setDropOver(false)}
-      onDrop={(e) => {
-        if (!data.onDropAfter) return
-        e.preventDefault(); e.stopPropagation(); setDropOver(false)
-        const k = readDragKind(e)
-        if (k) data.onDropAfter(k)
-      }}>
+    <div ref={ref} className="step" data-kind={kindKey} data-state={data.state} data-open={open || undefined} data-lit={data.highlighted || undefined}
+      onClick={(e) => { if (fromCard(e)) data.toggle() }}>
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="t" type="target" position={Position.Top} />
       <div className="step-head">
@@ -295,17 +275,8 @@ function Pins({ count, help }: { count: number; help: NonNullable<LoopData['pinH
 export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
   const compact = useZoomedOut()
   const pinChanged = (data.pinned?.changed.length ?? 0) > 0
-  const [dropOver, setDropOver] = useState(false)
   return (
-    <div className="loop" data-outcome={data.outcome} data-flagged={pinChanged || undefined} data-drop-over={dropOver || undefined}
-      onDragOver={(e) => { if (!data.onDropInside) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setDropOver(true) }}
-      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setDropOver(false) }}
-      onDrop={(e) => {
-        if (!data.onDropInside) return
-        e.preventDefault(); e.stopPropagation(); setDropOver(false)
-        const k = readDragKind(e)
-        if (k) data.onDropInside(k)
-      }}>
+    <div className="loop" data-outcome={data.outcome} data-flagged={pinChanged || undefined}>
       <Handle id="t" type="target" position={Position.Top} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="b" type="source" position={Position.Bottom} />
@@ -334,7 +305,6 @@ export function LoopNode({ data }: NodeProps<Node<LoopData>>) {
           </div>
         )}
       </header>
-      {data.onDropInside && <div className="loop-drop-hint" aria-hidden="true">Drop inside {data.title}</div>}
     </div>
   )
 }

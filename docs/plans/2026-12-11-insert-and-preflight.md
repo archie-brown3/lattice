@@ -2,6 +2,8 @@
 
 Archie chose Blocks option **B** and Top bar option **C** on 2026-12-11. This file is the spec for both.
 
+**Changed after review (Archie, 2026-12-11):** the Blocks palette and drag-and-drop are removed; the `+` points and `/` are the only way to add a block. Edges carry branch-case names only, not data references. Where this file says otherwise, this paragraph wins.
+
 **Who builds it (Archie):** `pi` workers on `openrouter/~anthropic/claude-sonnet-latest` at **medium** effort, for building and verifying (rounds 1-7 on 2026-12-11 ran on Claude Sonnet on the Mac; the loop moved to the VPS at task 7). All work happens in the worktree `~/dev/worktrees/graph-wizard-prototype/insert-preflight`, branch `feat/insert-and-preflight`.
 
 **References.** PNG exports of the boards are in `design/exports/`; read them with the read tool. The source is `design/design.pen` in the main checkout (pages `Blocks exploration` and `Top bar exploration`; read-only). Where a PNG and this text differ, **this text wins**: the PNGs use sample data and Inter / Roboto Mono. The app uses `var(--sans)` and `var(--mono)`.

@@ -1,4 +1,4 @@
-// Valid-by-construction building-block templates for the Design palette.
+// Valid-by-construction building-block templates for the insert menu.
 import type { Block, Routine } from '../core/model.ts'
 import { walk } from '../core/walk.ts'
 
@@ -6,19 +6,18 @@ export type PaletteKind = 'agent' | 'command' | 'human' | 'gate' | 'loop' | 'bra
 
 export type PaletteItem = {
   kind: PaletteKind
-  group: 'work' | 'control'
   label: string
   desc: string
 }
 
 export const PALETTE_ITEMS: PaletteItem[] = [
-  { kind: 'agent', group: 'work', label: 'Agent', desc: 'AI does a task' },
-  { kind: 'command', group: 'work', label: 'Command', desc: 'Run a shell script' },
-  { kind: 'human', group: 'work', label: 'Person', desc: 'Ask a human' },
-  { kind: 'gate', group: 'control', label: 'Checkpoint', desc: 'Approve or verify' },
-  { kind: 'loop', group: 'control', label: 'Loop', desc: 'Repeat until done' },
-  { kind: 'branch', group: 'control', label: 'Branch', desc: 'Route by outcome' },
-  { kind: 'parallel', group: 'control', label: 'Parallel', desc: 'Run side by side' },
+  { kind: 'agent', label: 'Agent', desc: 'AI does a task' },
+  { kind: 'command', label: 'Command', desc: 'Run a shell script' },
+  { kind: 'human', label: 'Person', desc: 'Ask a human' },
+  { kind: 'gate', label: 'Checkpoint', desc: 'Approve or verify' },
+  { kind: 'loop', label: 'Loop', desc: 'Repeat until done' },
+  { kind: 'branch', label: 'Branch', desc: 'Route by outcome' },
+  { kind: 'parallel', label: 'Parallel', desc: 'Run side by side' },
 ]
 
 /** Picks the first unused safe block id in `routine` starting from `base`. */
@@ -30,15 +29,6 @@ export function nextId(routine: Routine, base: string, extra: Set<string> = new 
     const candidate = `${base}-${n}`
     if (!used.has(candidate)) return candidate
   }
-}
-
-/**
- * The palette kind a drag carries, or nothing. Text dropped from anywhere else is not a block, so it is ignored rather
- * than built: `makeBlock` would otherwise be handed something no case knows.
- */
-export function asPaletteKind(raw: string | null | undefined): PaletteKind | undefined {
-  const kind = raw?.trim()
-  return PALETTE_ITEMS.find((item) => item.kind === kind)?.kind
 }
 
 /** Builds a valid block ready to insert into any routine or loop. */

@@ -19,7 +19,6 @@ import { ErrorBanner } from './ErrorBanner.tsx'
 import { loadFailure, shapeErrors } from './inspect.ts'
 import { Inspector } from './Inspector.tsx'
 import { LogsView } from './LogsView.tsx'
-import { Palette } from './Palette.tsx'
 import { PromptBar, type Done } from './PromptBar.tsx'
 import { Questions } from './Questions.tsx'
 import { Sidebar } from './Sidebar.tsx'
@@ -360,7 +359,6 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
   const detail = usePoll<RoutineDetail>(`${env}/${project}/${file}`, () => forEnv(env).routine(project, file), 5000)
   const d = detail.data
   const [live] = useState(fresh) // a routine at rest: every block idle
-  const [dragging, setDragging] = useState<PaletteKind | null>(null)
   // What the last prompt did to this routine. It holds only while the file is as the prompt left it.
   const [reviewed, setReviewed] = useState<{ before: Routine; version: string; changes: Changes }>()
   const review = reviewed && d?.version === reviewed.version ? reviewed : undefined
@@ -411,15 +409,10 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
     if (sel.kind === 'loop' || sel.kind === 'map') return { in: sel.id }
     return { after: sel.id }
   }
-  const dropBlock = async (kind: PaletteKind, at: Place) => {
-    setDragging(null)
-    const id = await editor.addBlock(kind, at)
-    if (id) onSelect(id)
-    return id
-  }
   const [toast, setToast] = useState<{ text: string; n: number }>()
   const insert = async (kind: PaletteKind, at: Place) => {
-    const id = await dropBlock(kind, at)
+    const id = await editor.addBlock(kind, at)
+    if (id) onSelect(id)
     const label = PALETTE_ITEMS.find((i) => i.kind === kind)?.label
     if (id) setToast((t) => ({ text: `${label} added`, n: (t?.n ?? 0) + 1 }))
     return id
@@ -447,13 +440,6 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
         : badShape.length > 0 ? <Note mono bad>{d.issues.map((i) => `${i.level} [${i.rule}] ${i.message}`).join('\n')}</Note>
         : d.routine ? (
           <div className="stage">
-            {editor.editable && (
-              <Palette
-                disabled={editor.saving || running}
-                onDragChange={setDragging}
-                onPick={(kind) => void dropBlock(kind, pickAt())}
-              />
-            )}
             <Boundary key={file} resetKey={d.version}>
               <Canvas
                 key={file}
@@ -461,9 +447,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
                 source={{ live }}
                 selected={selected}
                 onSelect={onSelect}
-                dragging={dragging}
                 changed={marked}
-                onDropBlock={editor.editable && !running ? (k, at) => void dropBlock(k, at) : undefined}
                 onInsert={editor.editable && !running && !editor.saving ? insert : undefined}
                 insertError={editor.error}
                 slashAt={pickAt}

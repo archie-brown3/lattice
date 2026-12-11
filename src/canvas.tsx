@@ -11,7 +11,6 @@ import { find } from './core/walk.ts'
 import type { Block, Join, Routine, RunState } from './core/model.ts'
 import type { Place } from './core/edit.ts'
 import type { PaletteKind } from './shell/blocks.ts'
-import { DRAG_MIME } from './shell/Palette.tsx'
 import { emptyCases, insertPoints, pointFor, type InsertPoint, type Rect } from './insert.ts'
 import { InsertMenu } from './InsertMenu.tsx'
 
@@ -47,9 +46,8 @@ const summary = (o?: Record<string, unknown>) => o && Object.keys(o).length
 /** What the canvas shows and how it is driven: the scripted demo can be paused and restarted; a real run is only watched. */
 export type Source = { live: Live; runId?: string; paused?: boolean; waitingOn?: string | null; togglePause?: () => void; approve?: () => void; restart?: () => void }
 
-export function Canvas({ routine, source: demo, selected, onSelect, dragging, onDropBlock, changed, onInsert, slashAt, insertError, children }: {
+export function Canvas({ routine, source: demo, selected, onSelect, changed, onInsert, slashAt, insertError, children }: {
   routine: Routine; source: Source; selected?: string; onSelect?: (id: string | null) => void
-  dragging?: PaletteKind | null; onDropBlock?: (kind: PaletteKind, at: Place) => void
   /** Blocks the prompt bar just added or changed. */
   changed?: string[]
   /** Offered while the routine can take a new block: draws the "+" points. Answers the new block's id, or nothing if refused. */
@@ -131,7 +129,6 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
           escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
           stats: agent ? [['spent', money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
-          onDropAfter: onDropBlock ? (k) => onDropBlock(k, { after: b.id }) : undefined,
         } satisfies StepData
       } else if (n.kind === 'join' && n.block && (n.block.kind === 'parallel' || n.block.kind === 'map')) {
         const b = n.block
@@ -178,7 +175,6 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
         pinned: live.pins[l.id],
         pinHelp: pinHelp(l.pin),
         outcome: live.exits[l.id]?.state,
-        onDropInside: onDropBlock ? (k) => onDropBlock(k, { in: l.id }) : undefined,
       } satisfies LoopData
     }
     for (const m of graph.maps) {
@@ -187,11 +183,10 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
         icon: 'map', title: m.title ?? m.id,
         round: it ? `item ${it.index + 1} of ${it.of}` : `up to ${m.max} items`,
         meters: [], outcome: live.exits[m.id]?.state,
-        onDropInside: onDropBlock ? (k) => onDropBlock(k, { in: m.id }) : undefined,
       } satisfies LoopData
     }
     return d
-  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed, onDropBlock, addCases, openId, toggleCase])
+  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed, addCases, openId, toggleCase])
 
   const frames = graph.order.flatMap((id) => graph.loops.find((l) => l.id === id) ?? graph.maps.find((m) => m.id === id) ?? [])
   const buildNodes = useCallback((): Node[] => [
@@ -305,16 +300,9 @@ export function Canvas({ routine, source: demo, selected, onSelect, dragging, on
   return (
       <ReactFlow
         onMoveStart={() => closeMenu(false)}
-        className={[phase === 'settled' ? 'settled' : phase === 'loading' ? 'loading' : '', dragging ? 'dragging-block' : ''].filter(Boolean).join(' ') || undefined}
+        className={phase === 'ready' ? undefined : phase}
         nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange as never}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
-        onDragOver={(e) => { if (!onDropBlock) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
-        onDrop={(e) => {
-          if (!onDropBlock) return
-          e.preventDefault()
-          const k = (e.dataTransfer.getData(DRAG_MIME) || e.dataTransfer.getData('text/plain')) as PaletteKind
-          if (k) onDropBlock(k, {})
-        }}
         onKeyDown={(e) => {
           // Only the node itself: Enter on its expand button or call link keeps its own meaning.
           const el = e.target as HTMLElement

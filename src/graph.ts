@@ -104,20 +104,14 @@ export function toGraph(r: Routine): Graph {
   const edge = (source: string, target: string, label?: string) => {
     if (!edges.some((e) => e.source === source && e.target === target)) edges.push({ source, target, label })
   }
-  // The label on an edge is what the target reads from the source, if anything.
-  const label = (source: string, target?: Block) => {
-    const id = source.replace(/:join$/, '')
-    const ref = target?.kind === 'step' ? target.in?.find((r) => r.split('.')[0] === id) : undefined
-    return ref?.split('.').slice(1).join('.') || undefined
-  }
   const node = (id: string, n: Omit<GraphNode, 'id'>) => { order.push(id); nodes.push({ id, ...n }) }
 
-  /** Lays the blocks out after the `entry` ids and returns the ids the next block follows. `first` labels the edges into the first block. */
+  /** Lays the blocks out after the `entry` ids and returns the ids the next block follows. `first`, a branch's case, labels the edges into the first block. */
   const seq = (blocks: Block[], parent: string | undefined, entry: string[] = [], first?: string): string[] => {
     let prev = entry
     blocks.forEach((b, i) => {
       parentOf[b.id] = parent
-      for (const p of prev) edge(p, b.id, i === 0 && first ? first : label(p, b))
+      for (const p of prev) edge(p, b.id, i === 0 ? first : undefined)
       prev = block(b, parent)
     })
     return prev
