@@ -4,6 +4,7 @@ import type { RunState } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { forEnv, reconcileTarget, startRules } from './client.ts'
 import { PLAY } from './blockIcons.tsx'
+import { progress } from './preflight.ts'
 import { Preflight } from './Preflight.tsx'
 
 export type RunTargetOption = {
@@ -182,8 +183,9 @@ export type Again = {
 }
 
 /** The run's toolbar: where it is; the Canvas | Logs switch; Stop while it is live (unless the question strip has its own); after, Run again. */
-export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, errorCount, again, harnesses, activeEnv, onStop }: {
+export function RunBar({ routine, runId, status, live, usd, took, steps, ceilingUsd, tab, onTab, errorCount, again, harnesses, activeEnv, onStop }: {
   routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; usd: number; took?: string
+  steps?: ReturnType<typeof progress>; ceilingUsd?: number | null
   tab: 'canvas' | 'logs'; onTab: (tab: 'canvas' | 'logs') => void; errorCount?: number
   again?: Again; harnesses?: HarnessInfo[]; activeEnv?: string; onStop?: () => Promise<string | undefined>
 }) {
@@ -201,7 +203,17 @@ export function RunBar({ routine, runId, status, live, usd, took, tab, onTab, er
         </button>
       </div>
       <span className="grow" />
-      <span className="ceiling" title="Spent so far, judges included once the run ends">Spent {money(usd)}{took && ` · took ${took}`}</span>
+      {live && steps && steps.total > 0 && (
+        <>
+          {steps.total <= 24 && (
+            <span className="segments" role="img" aria-label={`${steps.done} of ${steps.total} steps finished`}>
+              {steps.states.map((st, i) => <span key={i} className="seg" data-state={st} />)}
+            </span>
+          )}
+          {steps.running && <span className="where">{steps.running}</span>}
+        </>
+      )}
+      <span className="ceiling" title="Spent so far, judges included once the run ends">{live && ceilingUsd != null ? `${money(usd)} of ${money(ceilingUsd)}` : `Spent ${money(usd)}`}{took && ` · took ${took}`}</span>
       {note && <span className="note" role="status">{note}</span>}
       {!live && again && (
         <>

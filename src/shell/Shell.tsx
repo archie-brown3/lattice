@@ -24,6 +24,7 @@ import { PromptBar, type Done } from './PromptBar.tsx'
 import { Questions } from './Questions.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { Toast } from './Toast.tsx'
+import { progress } from './preflight.ts'
 import { DesignBar, RunBar, type RunTargetOption } from './Toolbar.tsx'
 
 const SLOW_MS = 10_000
@@ -510,11 +511,12 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
   const name = summary?.routine ?? (found && 'routine' in found ? found.routine.name : run)
   const latestFailure = runFailure(live, summary)
   // The routine as it is now, which is what Run again starts: not the run's snapshot.
-  const current = usePoll(!running && file ? `${env}/${project}/${file}` : undefined, () => forEnv(env).routine(project, file!), SLOW_MS)
+  const current = usePoll(file ? `${env}/${project}/${file}` : undefined, () => forEnv(env).routine(project, file!), SLOW_MS)
 
   return (
     <>
       <RunBar routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
+        steps={found && 'routine' in found ? progress(found.routine, live) : undefined} ceilingUsd={current.data?.ceiling?.usd}
         tab={tab} onTab={onTab} errorCount={latestFailure ? Math.max(live.failures.length, 1) : 0}
         harnesses={harnesses}
         activeEnv={env}
