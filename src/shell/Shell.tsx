@@ -448,6 +448,7 @@ function DesignView({ env, ssh, projectPath, file, bar, harnesses, targets, sele
                 selected={selected}
                 onSelect={onSelect}
                 changed={marked}
+                harnesses={harnesses}
                 onInsert={editor.editable && !running && !editor.saving ? insert : undefined}
                 insertError={editor.error}
                 slashAt={pickAt}
@@ -496,6 +497,8 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
   const latestFailure = runFailure(live, summary)
   // The routine as it is now, which is what Run again starts: not the run's snapshot.
   const current = usePoll(file ? `${env}/${project}/${file}` : undefined, () => forEnv(env).routine(project, file!), SLOW_MS)
+  // Settings edited with a run selected change that file, never the run's own copy, so they take effect on the next run.
+  const editor = useEditor(project, file ?? '', current.data, current.replace, current.reload, env)
 
   return (
     <>
@@ -513,8 +516,8 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
       {tab === 'logs' ? <LogsView env={env} project={project} run={run} live={running} selectedStream={stream} onSelectStream={onStream} system={live.system} commandLogs={live.commandLogs} rounds={live.rounds} attempts={live.attempts} timing={live.timing} />
         : !found ? <Note>Loading run…</Note>
         : 'error' in found ? <Note mono bad>{found.error}</Note>
-        : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} /></Boundary>
-          <Panel routine={found.routine} id={selected} live={live} env={env} ssh={ssh} projectPath={projectPath} project={project} run={run} running={running} now={now} onOpenLog={onStream} harnesses={harnesses} onClose={() => onSelect(null)} /></div>}
+        : <div className="stage"><Boundary><Canvas routine={found.routine} source={source} selected={selected} onSelect={onSelect} harnesses={harnesses} /></Boundary>
+          <Panel routine={found.routine} editRoutine={current.data?.routine} id={selected} live={live} env={env} ssh={ssh} projectPath={projectPath} project={project} run={run} running={running} now={now} onOpenLog={onStream} harnesses={harnesses} editor={editor} locked={running} onClose={() => onSelect(null)} /></div>}
     </>
   )
 }
@@ -561,11 +564,14 @@ function EmptyRoutines({ onCreate }: { onCreate: (name: string, withLoop: boolea
 }
 
 /** The inspector for the selected node, or nothing when none is selected or the id is not in the routine. */
-function Panel({ routine, id, ...rest }: {
-  routine: Routine; id?: string; live: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string
+function Panel({ routine, editRoutine, id, ...rest }: {
+  routine: Routine; id?: string; editRoutine?: Routine; live: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string
   project: string; run?: string; running?: boolean; now?: number; onOpenLog?: (stream: string) => void
   editor?: Editor; locked?: boolean; harnesses?: HarnessInfo[]; onClose: () => void
 }) {
   const block = id ? find(routine, id) : undefined
-  return block ? <Inspector key={block.id} block={block} routine={routine.name} {...rest} /> : null
+  // With a run selected the canvas draws the run's snapshot; the form edits the file's block of the same kind, when it still has one.
+  const inFile = id && editRoutine ? find(editRoutine, id) : undefined
+  const editBlock = inFile && block && inFile.kind === block.kind ? inFile : undefined
+  return block ? <Inspector key={block.id} block={block} editBlock={editBlock} routine={routine.name} {...rest} /> : null
 }

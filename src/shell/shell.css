@@ -236,6 +236,8 @@ button.diag-row:focus-visible { outline: 2px solid var(--t1); outline-offset: -2
 .insp-lock { margin: 0; padding: 0; border: 0; min-width: 0; }
 .insp-lock:disabled { opacity: 0.55; }
 .insp-locked { margin: 0; padding: 8px 16px; font-size: 12px; color: var(--t2); background: var(--accent-tint); }
+/* Inside the form: what an edit made while a run is selected takes effect on. */
+.insp-note { margin: 0; padding: 0; font-size: 11.5px; color: var(--t3); }
 .insp-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .insp-row.insp-harness-row { grid-template-columns: 112px minmax(0, 1fr); }
 .insp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

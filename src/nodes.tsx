@@ -8,6 +8,8 @@ export type StepData = Sized & {
   kind: string
   title: string
   meta: string
+  /** What the step sets for itself — harness, model, reasoning — when any of it differs from the run default. */
+  settings?: string
   state: RunState
   command?: string
   cases?: string[]
@@ -133,6 +135,7 @@ export function StepNode({ data }: NodeProps<Node<StepData>>) {
         )}
       </div>
       {!compact && <div className="step-meta">{data.kind} · {data.meta}</div>}
+      {!compact && data.settings && <div className="step-settings"><code>{data.settings}</code></div>}
       {!compact && data.command && <div className="step-cmd"><code>$ {data.command}</code></div>}
       {!compact && data.cases && data.cases.length > 0 && (
         <div className="step-cases">{data.cases.map((c) => (

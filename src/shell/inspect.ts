@@ -1,6 +1,6 @@
 // What the Node Inspector says about one block, as data, so the three disclosure levels can be tested without rendering.
-import type { HarnessInfo } from '../api-types.ts'
-import { EFFORTS, type Block, type Condition, type Effort, type Harness, type RunState, type Verdict } from '../core/model.ts'
+import type { HarnessInfo, ModelOption } from '../api-types.ts'
+import { EFFORTS, type AgentRun, type Block, type Condition, type Effort, type Harness, type RunState, type Verdict } from '../core/model.ts'
 import type { Issue } from '../core/validate.ts'
 import type { Live } from '../demo.ts'
 import { describe } from '../core/conditions.ts'
@@ -9,6 +9,7 @@ import { conditionOf, failureReason, inspected, money } from '../graph.ts'
 export { money }
 
 export const EFFORT_LABELS: Record<Effort, string> = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
 
 export type Inspection = {
   summary: { kind: string; title: string; state?: RunState; line?: string; reason?: string }
@@ -137,17 +138,40 @@ export function resumeCommand(manifest: unknown, session?: string): string | und
 
 /** Model suggestions and reasoning levels for an agent step's chosen harness (or all harnesses when blank / run default). */
 export function stepHarnessOptions(harness: Harness | undefined, harnesses?: HarnessInfo[]): {
-  models: { id: string; label: string }[]
+  models: ModelOption[]
   efforts: readonly Effort[]
 } {
   if (harness) {
     const info = harnesses?.find((h) => h.id === harness)
-    if (info) return { models: info.models.map((m) => ({ id: m.id, label: m.label })), efforts: info.efforts }
+    if (info) return { models: info.models, efforts: info.efforts }
     return { models: [], efforts: EFFORTS }
   }
-  const seen = new Map<string, string>()
-  for (const h of harnesses ?? []) for (const m of h.models) if (!seen.has(m.id)) seen.set(m.id, m.label)
-  return { models: [...seen].map(([id, label]) => ({ id, label })), efforts: EFFORTS }
+  const seen = new Map<string, ModelOption>()
+  for (const h of harnesses ?? []) for (const m of h.models) if (!seen.has(m.id)) seen.set(m.id, m)
+  return { models: [...seen.values()], efforts: EFFORTS }
+}
+
+/** A step's model list with its own value kept when the harness no longer lists it, so the file is shown as it is. */
+export function withModel(models: ModelOption[], id: string | undefined): ModelOption[] {
+  return id && !models.some((m) => m.id === id) ? [...models, { id, label: id }] : models
+}
+
+/**
+ * A step's own model and reasoning level once its harness changes: a model or level the new harness does not offer is dropped.
+ * A step back on the run default keeps both, since every harness is then in play.
+ */
+export function reconcileStep(run: Pick<AgentRun, 'model' | 'effort'>, harness: Harness | undefined, harnesses?: HarnessInfo[]): Pick<AgentRun, 'model' | 'effort'> {
+  const info = harness ? harnesses?.find((h) => h.id === harness) : undefined
+  const model = info && run.model && !info.models.some((m) => m.id === run.model) ? undefined : run.model
+  const effort = info && run.effort && !info.efforts.includes(run.effort) ? undefined : run.effort
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+}
+
+/** What a step sets for itself — harness, model and reasoning — as one quiet line. Nothing when all three are run defaults. */
+export function stepSettings(run: AgentRun, harnesses?: HarnessInfo[]): string | undefined {
+  const model = run.model && (harnesses?.flatMap((h) => h.models).find((m) => m.id === run.model)?.label ?? run.model)
+  const parts = [run.harness && HARNESS_LABELS[run.harness], model, run.effort && EFFORT_LABELS[run.effort]]
+  return parts.filter(Boolean).join(' · ') || undefined
 }
 
 /** Whether Max turns currently shows "No limit" as active. */

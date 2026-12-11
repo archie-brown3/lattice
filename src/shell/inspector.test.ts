@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Gate, Step } from '../core/model.ts'
 import { fresh, reduce } from '../demo.ts'
-import { inspect, loadFailure, manifestView, maxTurnsNoLimit, money, resumeCommand, shapeErrors, stepHarnessOptions, toggleMaxTurnsNoLimit } from './inspect.ts'
+import { inspect, loadFailure, manifestView, maxTurnsNoLimit, money, reconcileStep, resumeCommand, shapeErrors, stepHarnessOptions, stepSettings, toggleMaxTurnsNoLimit, withModel } from './inspect.ts'
 
 const agent: Step = { kind: 'step', id: 'work', run: { kind: 'agent', role: 'builder', model: 'haiku', budget: { usd: 0.1, turns: 3 }, prompt: 'Write notes.md' }, in: ['plan'], out: ['file'] }
 const gate: Gate = { kind: 'gate', id: 'review', pass: { kind: 'tests', command: 'npm test' } }
@@ -154,4 +154,41 @@ test('Max turns "No limit" toggle starts on when unset and unsets budget.turns w
   assert.deepEqual(toggleMaxTurnsNoLimit(undefined, true), { editingCustom: false, unset: false })
   // Turning on when a turn cap is set unsets budget.turns
   assert.deepEqual(toggleMaxTurnsNoLimit(10, false), { editingCustom: false, unset: true })
+})
+
+const twoHarnesses = [
+  { id: 'claude' as const, label: 'Claude', efforts: ['low', 'medium', 'high'] as const, models: [{ id: 'haiku', label: 'Haiku' }, { id: 'sonnet', label: 'Sonnet' }] },
+  { id: 'pi' as const, label: 'pi', efforts: ['off', 'minimal', 'low', 'medium', 'high'] as const, models: [{ id: 'opencode-go/deepseek-v4.1-flash', label: 'deepseek-v4.1-flash', provider: 'opencode-go' }] },
+]
+
+test('a step keeps only a model and reasoning level its new harness offers', () => {
+  const pi = { model: 'opencode-go/deepseek-v4.1-flash', effort: 'off' as const }
+  // Same harness: nothing is dropped.
+  assert.deepEqual(reconcileStep(pi, 'pi', twoHarnesses as never), pi)
+  // claude lists neither the model nor `off`.
+  assert.deepEqual(reconcileStep(pi, 'claude', twoHarnesses as never), {})
+  // The level survives where both harnesses offer it.
+  assert.deepEqual(reconcileStep({ model: 'haiku', effort: 'high' }, 'pi', twoHarnesses as never), { effort: 'high' })
+  // Back to the run default, every harness is in play, so both stay.
+  assert.deepEqual(reconcileStep(pi, undefined, twoHarnesses as never), pi)
+  // Without a harness list there is nothing to check against.
+  assert.deepEqual(reconcileStep(pi, 'claude'), pi)
+})
+
+test('a model list keeps a step value the harness no longer lists, last', () => {
+  const models = [{ id: 'haiku', label: 'Haiku' }]
+  assert.deepEqual(withModel(models, 'haiku'), models)
+  assert.deepEqual(withModel(models, 'gone'), [{ id: 'haiku', label: 'Haiku' }, { id: 'gone', label: 'gone' }])
+  assert.deepEqual(withModel(models, undefined), models)
+})
+
+test('the canvas line names what a step set for itself, and says nothing when all of it is a run default', () => {
+  const run = (extra: Record<string, unknown>) => ({ kind: 'agent' as const, role: 'builder', ...extra })
+  assert.equal(stepSettings(run({})), undefined)
+  assert.equal(stepSettings(run({ harness: 'pi' })), 'pi')
+  // The model reads as its label, in the words the Inspector and Preflight use.
+  assert.equal(stepSettings(run({ harness: 'pi', model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' }), twoHarnesses as never), 'pi · deepseek-v4.1-flash · High')
+  // A model no harness lists still shows, as its id.
+  assert.equal(stepSettings(run({ model: 'custom-1' }), twoHarnesses as never), 'custom-1')
+  assert.equal(stepSettings(run({ effort: 'xhigh' })), 'Extra high')
 })

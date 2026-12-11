@@ -9,25 +9,37 @@ import { forEnv, remoteResumeCommand } from './client.ts'
 import type { Editor } from './editor.ts'
 import { RunReport, type RunSource } from './Diagnostics.tsx'
 import { attemptRows, resultWords, STATE_WORD, stateLine } from './diagnostics.ts'
-import { EFFORT_LABELS, inspect, manifestView, maxTurnsNoLimit, money, resumeCommand, stepHarnessOptions, toggleMaxTurnsNoLimit } from './inspect.ts'
+import { EFFORT_LABELS, HARNESS_LABELS, inspect, manifestView, maxTurnsNoLimit, money, reconcileStep, resumeCommand, stepHarnessOptions, toggleMaxTurnsNoLimit, withModel } from './inspect.ts'
+import { modelOptions } from './modelOptions.tsx'
 
-const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
+/** The rows EditFields carries for a block, so a run keeps the rest listed under the form. */
+function formRows(b: Block): string[] {
+  if (b.kind === 'gate') return ['Passes when', 'On fail']
+  if (b.kind === 'loop') return ['Until', 'Limits', 'Also pins']
+  if (b.kind !== 'step') return []
+  return b.run.kind === 'agent' ? ['Role', 'Harness', 'Model', 'Effort', 'Budget', 'Prompt']
+    : b.run.kind === 'command' ? ['Command'] : ['Who', 'Asks']
+}
 
 /**
  * The Node Inspector, over the canvas's right edge. In Design it edits the block (Details open, Engineering closed);
  * with a run selected it leads with how the block is doing, and its settings are one click down.
+ *
+ * `editBlock` is the file's own copy of the block when a run is selected: an edit changes the routine file, not the run's snapshot.
  */
-export function Inspector({ block, live, issues, env, ssh, projectPath, project, run, routine, running, now, onOpenLog, editor, locked, harnesses, onClose }: {
-  block: Block; live?: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string; project: string; run?: string
+export function Inspector({ block, editBlock, live, issues, env, ssh, projectPath, project, run, routine, running, now, onOpenLog, editor, locked, harnesses, onClose }: {
+  block: Block; editBlock?: Block; live?: Live; issues?: Issue[]; env?: string; ssh?: string; projectPath?: string; project: string; run?: string
   /** With a run: the routine's name, whether the run is still going, the time now and how to open a log stream. */
   routine?: string; running?: boolean; now?: number; onOpenLog?: (stream: string) => void
   editor?: Editor; harnesses?: HarnessInfo[]; onClose: () => void
-  /** The prompt bar is editing this routine. */
+  /** The prompt bar is editing this routine, or a run too young to edit past is still going. */
   locked?: boolean
 }) {
   const { summary, details, engineering } = inspect(block, live, issues)
   const problems = engineering.issues
-  const canEdit = Boolean(editor?.editable && !run)
+  // A run's settings may only be edited where the routine file still has the block; the run's copy is never written.
+  const editing = editBlock ?? (run ? undefined : block)
+  const canEdit = Boolean(editor?.editable && editing)
   const source: RunSource | undefined = run && live && onOpenLog ? { env, project, run, running: Boolean(running), onOpenLog } : undefined
   // A loop logs no state until it exits, so one still going (or cut off) is read from its iterations.
   const iteration = source && block.kind === 'loop' && !summary.state ? live!.iterations[block.id] : undefined
@@ -35,6 +47,8 @@ export function Inspector({ block, live, issues, env, ssh, projectPath, project,
   const rows = source ? attemptRows(live!, block.id, source.running, now ?? 0) : []
   const agent = block.kind === 'step' && block.run.kind === 'agent' ? block.run : undefined
   const gist = source && agent ? [agent.role, agent.effort, agent.budget?.usd === undefined ? undefined : `$${agent.budget.usd.toFixed(2)} cap`].filter(Boolean).join(' · ') : ''
+  // With a run selected, the rows the form cannot carry still belong to the run, so they stay listed under it.
+  const rest = run && editing ? details.filter(([k]) => !formRows(editing).includes(k)) : []
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     addEventListener('keydown', esc)
@@ -48,7 +62,7 @@ export function Inspector({ block, live, issues, env, ssh, projectPath, project,
         <button className="icon-btn" onClick={onClose} aria-label="Close inspector"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M2 2l8 8M10 2l-8 8" /></svg></button>
       </header>
       <div className="insp-body">
-        {locked && canEdit && <p className="insp-locked" role="status">The prompt bar is editing this routine…</p>}
+        {locked && canEdit && !run && <p className="insp-locked" role="status">The prompt bar is editing this routine…</p>}
         <section className="insp-summary" data-state={state}>
           <h2>{summary.title}</h2>
           <p className="insp-state"><span className="dot" aria-hidden="true" />{iteration !== undefined ? `${source!.running ? 'Running ·' : 'Stopped in'} iteration ${iteration}` : source ? stateLine(rows, state) : STATE_WORD[state]}</p>
@@ -61,8 +75,14 @@ export function Inspector({ block, live, issues, env, ssh, projectPath, project,
 
         <details className="insp-level" open={!run}>
           <summary>{source ? 'Settings' : 'Details'}{problems.length > 0 && <span className="tag bad">{problems.length} issue{problems.length > 1 ? 's' : ''}</span>}{gist && <span className="tag">{gist}</span>}</summary>
-          {canEdit && editor
-            ? <fieldset className="insp-lock" disabled={locked}><EditFields key={block.id} block={block} editor={editor} harnesses={harnesses} onRemoved={onClose} /></fieldset>
+          {canEdit && editor && editing
+            ? <>
+                <fieldset className="insp-lock" disabled={locked}>
+                  <EditFields key={editing.id} block={editing} editor={editor} harnesses={harnesses} onRemoved={onClose} canRemove={!run}
+                    note={run ? (locked ? 'Locked while the run is going. Settings apply to the next one.' : 'Changes apply to the next run.') : undefined} />
+                </fieldset>
+                {rest.length > 0 && <dl>{rest.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono={k === 'Reads' || k === 'Writes' || undefined}>{v}</dd></div>)}</dl>}
+              </>
             : <dl>{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-mono={k === 'Command' || k === 'Reads' || k === 'Writes' || undefined}>{v}</dd></div>)}</dl>}
           {problems.map((i, n) => <p key={n} className="insp-issue" data-level={i.level}><b>{i.level}</b> {i.message}</p>)}
         </details>
@@ -185,24 +205,31 @@ function MaxTurnsField({ value, onSave }: { value: number | undefined; onSave: (
   )
 }
 
-function EditFields({ block, editor, harnesses, onRemoved }: { block: Block; editor: Editor; harnesses?: HarnessInfo[]; onRemoved: () => void }) {
-  const set = (path: string, value: unknown) => { void editor.setField(block.id, path, value) }
+function EditFields({ block, editor, harnesses, note, canRemove = true, onRemoved }: {
+  block: Block; editor: Editor; harnesses?: HarnessInfo[]; note?: string; canRemove?: boolean; onRemoved: () => void
+}) {
+  const set = (path: string, value: unknown) => editor.setField(block.id, path, value)
   const allModels = stepHarnessOptions(undefined, harnesses).models
   const agentRun = block.kind === 'step' && block.run.kind === 'agent' ? block.run : undefined
   const stepOpts = stepHarnessOptions(agentRun?.harness, harnesses)
   const stepEfforts = agentRun?.effort && !stepOpts.efforts.includes(agentRun.effort)
     ? [...stepOpts.efforts, agentRun.effort]
     : stepOpts.efforts
+  // The step's harness decides which models and levels exist, so what the new one does not offer goes with the change.
+  const changeHarness = async (value: string) => {
+    if (!agentRun) return
+    const harness = (value || undefined) as Harness | undefined
+    const keep = reconcileStep(agentRun, harness, harnesses)
+    if (keep.model !== agentRun.model) await set('run.model', keep.model)
+    if (keep.effort !== agentRun.effort) await set('run.effort', keep.effort)
+    await set('run.harness', harness)
+  }
   return (
     <div className="insp-form">
+      {note && <p className="insp-note">{note}</p>}
       {allModels.length > 0 && (
         <datalist id="lattice-models">
           {allModels.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-        </datalist>
-      )}
-      {agentRun && stepOpts.models.length > 0 && (
-        <datalist id="lattice-step-models">
-          {stepOpts.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
         </datalist>
       )}
       <TextField label="Name" value={block.title ?? ''} onSave={(v) => set('title', v.trim() || undefined)} />
@@ -227,12 +254,18 @@ function EditFields({ block, editor, harnesses, onRemoved }: { block: Block; edi
           <div className="insp-row insp-harness-row">
             <label className="insp-field">
               <span>Harness</span>
-              <select value={agentRun.harness ?? ''} onChange={(e) => set('run.harness', e.target.value || undefined)}>
+              <select value={agentRun.harness ?? ''} onChange={(e) => void changeHarness(e.target.value)}>
                 <option value="">Run default</option>
                 {HARNESSES.map((id) => <option key={id} value={id}>{HARNESS_LABELS[id]}</option>)}
               </select>
             </label>
-            <TextField label="Model" value={agentRun.model ?? ''} mono list="lattice-step-models" onSave={(v) => set('run.model', v.trim() || undefined)} />
+            <label className="insp-field">
+              <span>Model</span>
+              <select value={agentRun.model ?? ''} onChange={(e) => set('run.model', e.target.value || undefined)}>
+                <option value="">Run default</option>
+                {modelOptions(withModel(stepOpts.models, agentRun.model))}
+              </select>
+            </label>
           </div>
           <NumberField label="Spending cap ($)" value={agentRun.budget?.usd} step={0.05} min={0.01} onSave={(v) => set('run.budget.usd', v)} />
           <MaxTurnsField value={agentRun.budget?.turns} onSave={(v) => set('run.budget.turns', v)} />
@@ -308,11 +341,13 @@ function EditFields({ block, editor, harnesses, onRemoved }: { block: Block; edi
 
       {editor.error && <p className="insp-issue" data-level="error" role="alert">{editor.error}</p>}
 
-      <div className="insp-actions">
-        <button className="btn danger" disabled={editor.saving} onClick={async () => { if (await editor.removeBlock(block.id)) onRemoved() }}>
-          Remove block
-        </button>
-      </div>
+      {canRemove && (
+        <div className="insp-actions">
+          <button className="btn danger" disabled={editor.saving} onClick={async () => { if (await editor.removeBlock(block.id)) onRemoved() }}>
+            Remove block
+          </button>
+        </div>
+      )}
     </div>
   )
 }

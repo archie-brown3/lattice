@@ -1,13 +1,14 @@
 // The Preflight sheet (CONTEXT.md): where a run goes, what each step runs on and what it may cost.
 // It only draws; Toolbar.tsx holds the choices, the target and the start.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { Harness, HarnessInfo, ModelOption, RoutineDetail, StartOptions } from '../api-types.ts'
+import type { Harness, HarnessInfo, RoutineDetail, StartOptions } from '../api-types.ts'
 import type { Effort, Routine } from '../core/model.ts'
 import { money } from '../graph.ts'
 import { BLOCK_ICONS, PLAY } from './blockIcons.tsx'
 import { harnessOptions, reconcileStart, reconcileTarget } from './client.ts'
 import { EFFORT_LABELS } from './inspect.ts'
 import { copyText } from './logs-view.ts'
+import { modelOptions } from './modelOptions.tsx'
 import { preflightRows, roundsLine, type PreflightRow } from './preflight.ts'
 import type { RunTargetOption, StepEdit } from './Toolbar.tsx'
 
@@ -16,17 +17,6 @@ const WARN_ABOVE_USD = 5 // graph's rule (src/node/cli.ts): look twice above thi
 const ICONS: Record<PreflightRow['icon'], ReactNode> = {
   agent: BLOCK_ICONS.agent, command: BLOCK_ICONS.command, person: BLOCK_ICONS.human, checkpoint: BLOCK_ICONS.gate,
   call: <svg viewBox="0 0 16 16" fill="none"><path d="M5 11l6-6M6 5h5v5" stroke="var(--t2)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>,
-}
-
-/** A harness's models as options, grouped by provider when it names one (pi does). */
-const modelOptions = (models: ModelOption[]) => {
-  const option = (m: ModelOption) => <option key={m.id} value={m.id}>{m.label}</option>
-  if (!models.some((m) => m.provider)) return models.map(option)
-  const byProvider = new Map<string, ModelOption[]>()
-  for (const m of models) byProvider.set(m.provider ?? '', [...(byProvider.get(m.provider ?? '') ?? []), m])
-  return [...byProvider].map(([provider, list]) => (provider
-    ? <optgroup key={provider} label={provider}>{list.map(option)}</optgroup>
-    : list.map(option)))
 }
 
 type Choice = { id: string; label: string; disabled?: boolean; title?: string }

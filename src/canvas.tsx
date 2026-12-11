@@ -9,9 +9,11 @@ import type { Live } from './demo.ts'
 import { describe, leaves, refsOf } from './core/conditions.ts'
 import { find } from './core/walk.ts'
 import type { Block, Join, Routine, RunState } from './core/model.ts'
+import type { HarnessInfo } from './api-types.ts'
 import type { Place } from './core/edit.ts'
 import type { PaletteKind } from './shell/blocks.ts'
 import { emptyCases, insertPoints, pointFor, type InsertPoint, type Rect } from './insert.ts'
+import { stepSettings } from './shell/inspect.ts'
 import { InsertMenu } from './InsertMenu.tsx'
 
 const none: Record<string, boolean> = {}
@@ -46,8 +48,10 @@ const summary = (o?: Record<string, unknown>) => o && Object.keys(o).length
 /** What the canvas shows and how it is driven: the scripted demo can be paused and restarted; a real run is only watched. */
 export type Source = { live: Live; runId?: string; paused?: boolean; waitingOn?: string | null; togglePause?: () => void; approve?: () => void; restart?: () => void }
 
-export function Canvas({ routine, source: demo, selected, onSelect, changed, onInsert, slashAt, insertError, children }: {
+export function Canvas({ routine, source: demo, selected, onSelect, changed, harnesses, onInsert, slashAt, insertError, children }: {
   routine: Routine; source: Source; selected?: string; onSelect?: (id: string | null) => void
+  /** What each harness offers, so an agent node says which model a step's id names. */
+  harnesses?: HarnessInfo[]
   /** Blocks the prompt bar just added or changed. */
   changed?: string[]
   /** Offered while the routine can take a new block: draws the "+" points. Answers the new block's id, or nothing if refused. */
@@ -114,6 +118,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, onI
         const child = live.calls[b.id]
         d[b.id] = {
           id: b.id, title: b.title ?? b.id, ...info, state, expanded,
+          settings: b.kind === 'step' && b.run.kind === 'agent' ? stepSettings(b.run, harnesses) : undefined,
           emptyCases: addCases ? emptyCases(b) : undefined,
           openCase: openId?.startsWith(`case:${b.id}:`) ? openId.slice(`case:${b.id}:`.length) : undefined,
           onAddCase: (key, button) => toggleCase(b.id, key, button),
@@ -186,7 +191,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, onI
       } satisfies LoopData
     }
     return d
-  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed, addCases, openId, toggleCase])
+  }, [routine, graph, live, open, lit, demo.waitingOn, demo.approve, onSize, elapsed, addCases, openId, toggleCase, harnesses])
 
   const frames = graph.order.flatMap((id) => graph.loops.find((l) => l.id === id) ?? graph.maps.find((m) => m.id === id) ?? [])
   const buildNodes = useCallback((): Node[] => [
