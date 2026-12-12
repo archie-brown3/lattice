@@ -289,3 +289,12 @@ test('a map item tags the line it happened in', () => {
   })
   assert.match(line.text, /step work \(fan\[0\]\/\) → running/)
 })
+
+test('Herdr hides changing Codex status lines but keeps messages about models', () => {
+  const entries = (message: string) => formatTranscriptEntries(JSON.stringify({ type: 'herdr', message }))
+  assert.deepEqual(entries('GPT-6-Luna medium · ~/.local/share/lattice/herdr-smoke-tests · Read and follow…'), [])
+  assert.deepEqual(entries('GPT-6-Sol low · /private/tmp/smoke · Complete verification task'), [])
+  for (const text of ['GPT-6-Luna medium passed', '• Compare GPT-6-Luna medium · /tmp/test', 'M1 Inventory']) {
+    assert.deepEqual(entries(text), [{ kind: 'system', text }])
+  }
+})

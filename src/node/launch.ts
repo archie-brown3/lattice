@@ -14,17 +14,20 @@ const SAFE = /^[A-Za-z0-9][\w.-]*$/ // a file or run id, never a path
 const tail = (s: string) => s.trim().split('\n').slice(-20).join('\n')
 
 /** `claudeBin`, `agyBin` and `piBin` point the run and the prompt agent at other binaries; tests use fakes. */
-export function createLauncher(o: { claudeBin?: string; agyBin?: string; piBin?: string } = {}): Launcher {
+export function createLauncher(o: { claudeBin?: string; agyBin?: string; piBin?: string; codexBin?: string; herdrBin?: string } = {}): Launcher {
   const claude = o.claudeBin ?? 'claude'
   return {
-    start(project, file, { harness, model, effort }) {
+    start(project, file, { harness, host, model, effort }) {
       if (!SAFE.test(file)) return Promise.reject(new Error(`"${file}" is not a routine file name`))
       const args = [
         CLI, 'run', path.join(project, '.lattice/routines', file), '--yes', '--json', '--inbox', '--harness', harness,
+        ...(host ? ['--host', host] : []),
         ...(model ? ['--model', model] : []),
         ...(effort ? ['--effort', effort] : []),
         ...(o.claudeBin ? ['--claude-bin', o.claudeBin] : []),
         ...(o.agyBin ? ['--agy-bin', o.agyBin] : []),
+        ...(o.codexBin ? ['--codex-bin', o.codexBin] : []),
+        ...(o.herdrBin ? ['--herdr-bin', o.herdrBin] : []),
         ...(o.piBin ? ['--pi-bin', o.piBin] : []),
       ]
       const child = spawn(process.execPath, args, { cwd: project, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })

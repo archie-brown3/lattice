@@ -5,11 +5,11 @@ description: Design, build, dry-run, run, and explain Lattice routines using the
 
 # Lattice (`graph` CLI)
 
-Lattice is an outer harness: you compose **routines** (nested trees of seven blocks) in plain `.json` files, and the **runner** steers inner-harness sessions (Claude Code, `agy`, `pi`, Codex in Herdr) within guardrails.
+Lattice is an outer harness: you compose **routines** (nested trees of seven blocks) in plain `.json` files, and the **runner** steers inner-harness sessions (Claude Code, `agy`, `pi`, Codex) within guardrails.
 
 Use this skill and its companion [patterns.md](patterns.md) together with the repo's [README.md](../../README.md) (`## Routine reference`) and [CONTEXT.md](../../CONTEXT.md) (domain terms). You do not need to read `src/` to design, build, run, or explain routines.
 
-**Codex in Herdr** runs interactively with full access (`--yolo`), including advisory review-only steps. Launch `graph ui` or `graph run` inside Herdr. Use `run.harness codex` or `--harness codex`, a Codex model or no model, fresh sessions and minute and iteration limits only. Use a headless run default for Lattice judges. Dollar totals exclude Codex. Test with `--herdr-bin "$(pwd)/src/node/fixtures/fake-herdr.mjs"`. This replaces only Herdr, so stub real command steps separately.
+**Session host** is independent of the harness. `--host headless` (default) and `--host herdr` support all four harnesses. An individual step can set `run.host`. Start inside Herdr for interactive runs. Herdr needs fresh sessions. Codex and Herdr need minute and iteration limits only. Codex workers run with full access in both modes. Judges stay headless. Replace every host used in a dry run, including `--codex-bin` for headless Codex and `--herdr-bin` for interactive agents. Command steps still execute.
 
 ## 1. Design workflow
 

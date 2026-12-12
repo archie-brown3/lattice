@@ -9,7 +9,7 @@ import path from 'node:path'
 import { finished } from 'node:stream/promises'
 import { leaves, resolve } from '../core/conditions.ts'
 import { classifyContractFailure, classifyHostFailure, type FailureInfo } from '../core/failures.ts'
-import type { AgentRun, Answer, Citation, Condition, Effort, Escalation, Loop, Result, Routine, Source, Step } from '../core/model.ts'
+import type { SessionHost, AgentRun, Answer, Citation, Condition, Effort, Escalation, Loop, Result, Routine, Source, Step } from '../core/model.ts'
 import { run, type Attempt, type Executor, type RunEvent } from '../core/run.ts'
 import { walk } from '../core/walk.ts'
 import type { Harness } from '../api-types.ts'
@@ -23,6 +23,8 @@ export type ExecutorDeps = {
   host: Host // fallback host (claude, agy or pi, or a single fake in tests)
   /** Optional per-harness hosts so each agent step routes to its resolved harness. */
   hosts?: Partial<Record<Harness, Host>>
+  sessionHost?: SessionHost
+  herdr?: (harness: Harness) => Host
   /** `at` is the block asking, so the question can be shown against it. */
   ask: (question: string, at?: string) => Promise<boolean>
   answer?: (q: { at: string; key?: string; reason: string; to: Escalation['to'] }) => Promise<Answer | undefined>
@@ -275,13 +277,15 @@ export function createExecutor(d: ExecutorDeps): Executor {
     const manifestFile = path.join(dir, 'manifest.json')
     // Step choices win over run-level defaults; each step routes to its resolved host.
     const stepHarness: Harness = a.harness ?? defaultHarness
-    const stepHost = hostFor(stepHarness)
+    const sessionHost = a.host ?? d.sessionHost ?? 'headless'
+    const stepHost = sessionHost === 'herdr' ? d.herdr?.(stepHarness) : hostFor(stepHarness)
+    if (!stepHost) throw new Error('Herdr session host unavailable')
     const model = a.model ?? d.model
     const effort = a.effort ?? d.effort
     let spent = 0 // a failed attempt still spent money, so its error carries it
 
     // Said before anything slow happens, so a live view can follow the attempt folder while it works.
-    ctx.emit?.({ type: 'attempt-start', step: s.id, n, dir: relDir, harness: stepHarness, ...(model ? { model } : {}) })
+    ctx.emit?.({ type: 'attempt-start', step: s.id, n, dir: relDir, harness: stepHarness, ...(sessionHost === 'herdr' ? { host: sessionHost } : {}), ...(model ? { model } : {}) })
 
     /** The failed attempt: its classifier's failure, the spend so far, and whether it left a stderr file. */
     const failed = (failure: FailureInfo, o: { session?: string; ended?: string; status?: Result['status']; stderr?: boolean } = {}) => {
@@ -317,7 +321,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     writeFileSync(path.join(dir, 'prompt.md'), prompt)
     const spec: SessionSpec = {
       cwd: d.repo, prompt, instructionsFile, settings,
-      ...(stepHarness === 'codex' && a.readonly ? { readonly: { deny: [] } } : {}),
+      ...((sessionHost === 'herdr' || stepHarness === 'codex') && a.readonly ? { readonly: { deny: [] } } : {}),
       pluginDir: settings === 'isolated' ? kit.pluginDir : undefined,
       hooks: settings === 'isolated' && Object.keys(kit.hooksJson).length > 0 ? kit.hooksJson : undefined,
       model, effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'),
@@ -344,7 +348,9 @@ export function createExecutor(d: ExecutorDeps): Executor {
 
     const baseManifest = {
       step: s.id, item: ctx.key || undefined, attempt: n, session: out.session, resumed: Boolean(prior), settings, harness: stepHarness,
-      ...(stepHarness === 'codex' ? { host: 'herdr', usageReported: false, permissionMode: 'yolo' } : {}),
+      host: sessionHost,
+      ...(sessionHost === 'herdr' || stepHarness === 'codex' ? { usageReported: false } : {}),
+      ...(stepHarness === 'codex' ? { permissionMode: 'yolo' } : {}),
       role: kit.name, pluginDir: spec.pluginDir, skills: kit.skills, hooks: kit.hooks,
       hookEvents: out.hooks ?? [], unexpected,
       instructionsFile: rel('instructions.md'), sources, cut,
@@ -456,7 +462,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
 
     // A judge's own model wins. Otherwise only a harness that cannot take the Claude `haiku` alias (pi drops it)
     // runs the run-level model. A judge gets no effort: it runs at the harness's default reasoning level.
-    const judgeModel = cond.model ?? ((defaultHarness === 'pi' || defaultHarness === 'agy' ? d.model : undefined) ?? JUDGE_MODEL)
+    const judgeModel = cond.model ?? ((defaultHarness !== 'claude' ? d.model : undefined) ?? JUDGE_MODEL)
     warnDropped(defaultHarness, cond.model ?? d.model)
     const out = await hostFor(defaultHarness).start({
       // A judge needs only what it inspects: safe mode drops the personal plugins, skills and MCP servers (a

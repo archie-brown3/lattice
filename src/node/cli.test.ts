@@ -1276,7 +1276,7 @@ const fakeHerdr = here('./fixtures/fake-herdr.mjs')
 test('Codex uses an interactive Herdr pane and the regular result file contract', () => {
   const t = repo()
   const log = path.join(t.dir, 'calls')
-  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--harness', 'codex', '--herdr-bin', fakeHerdr, '--model', 'test-model', '--effort', 'high'], { env: { FAKE_HERDR_LOG: log } })
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--harness', 'codex', '--host', 'herdr', '--herdr-bin', fakeHerdr, '--model', 'test-model', '--effort', 'high'], { env: { FAKE_HERDR_LOG: log } })
   assert.equal(r.code, 0, r.stderr + r.stdout)
   const calls = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   assert.ok(calls[0].includes('--no-focus'))
@@ -1297,7 +1297,7 @@ test('an idle Codex pane without a result, or a blocked pane, fails and closes',
   for (const state of ['idle', 'blocked', 'unknown']) {
     const t = repo()
     const log = path.join(t.dir, 'calls')
-    const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--harness', 'codex', '--herdr-bin', fakeHerdr], { env: { FAKE_HERDR_LOG: log, FAKE_HERDR_STATE: state } })
+    const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--harness', 'codex', '--host', 'herdr', '--herdr-bin', fakeHerdr], { env: { FAKE_HERDR_LOG: log, FAKE_HERDR_STATE: state } })
     assert.equal(r.code, 1)
     assert.match(readFileSync(log, 'utf8'), /"pane","close","w9:p91"/)
   }
@@ -1305,7 +1305,7 @@ test('an idle Codex pane without a result, or a blocked pane, fails and closes',
 
 test('Codex outside Herdr refuses before starting the run', () => {
   const t = repo()
-  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--harness', 'codex'], { env: { HERDR_ENV: '' } })
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--harness', 'codex', '--host', 'herdr'], { env: { HERDR_ENV: '' } })
   assert.equal(r.code, 1)
   assert.match(r.stderr, /inside a Herdr workspace/)
   assert.equal(existsSync(path.join(t.dir, '.lattice/runs')), false)
@@ -1314,7 +1314,7 @@ test('Codex outside Herdr refuses before starting the run', () => {
 test('Stop cancels the waiting prompt and closes its Herdr pane', async () => {
   const t = repo()
   const log = path.join(t.dir, 'calls')
-  const child = spawn('node', [cli, 'run', fixture('one-step'), '--yes', '--harness', 'codex', '--herdr-bin', fakeHerdr], {
+  const child = spawn('node', [cli, 'run', fixture('one-step'), '--yes', '--harness', 'codex', '--host', 'herdr', '--herdr-bin', fakeHerdr], {
     cwd: t.dir, env: { ...process.env, FAKE_HERDR_LOG: log, FAKE_HERDR_STATE: 'hang' },
   })
   const exit = new Promise(resolve => child.once('exit', resolve))
@@ -1325,4 +1325,41 @@ test('Stop cancels the waiting prompt and closes its Herdr pane', async () => {
   child.kill('SIGTERM')
   assert.equal(await exit, 1)
   assert.match(readFileSync(log, 'utf8'), /"prompt".*\n\["pane","close","w9:p91"\]/)
+})
+
+test('all harnesses can run in Herdr, preserving the harness and its model flag', () => {
+  for (const harness of ['claude', 'agy', 'pi', 'codex']) {
+    const t = repo()
+    const log = path.join(t.dir, 'calls')
+    const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--host', 'herdr', '--harness', harness,
+      '--herdr-bin', fakeHerdr, '--model', 'test-model', '--effort', 'medium'], { env: { FAKE_HERDR_LOG: log } })
+    assert.equal(r.code, 0, r.stderr)
+    const args = JSON.parse(readFileSync(log, 'utf8').split('\n')[1]!)
+    assert.equal(args[args.indexOf('--kind') + 1], harness)
+    assert.equal(args[args.indexOf(harness === 'codex' ? '-m' : '--model') + 1], 'test-model')
+    assert.ok(args.includes(harness === 'pi' ? '--thinking' : harness === 'codex' ? '-c' : '--effort'))
+  }
+})
+
+test('Codex defaults to headless and steps can override either host independently', () => {
+  const t = repo()
+  const file = path.join(t.dir, 'mixed.json')
+  writeFileSync(file, JSON.stringify({ name: 'mixed', trigger: { kind: 'manual' }, blocks: [
+    { kind: 'step', id: 'work', run: { kind: 'agent', role: 'example', host: 'headless' } },
+    { kind: 'step', id: 'check', run: { kind: 'agent', role: 'example', host: 'herdr', harness: 'pi' } },
+  ] }))
+  const argv = path.join(t.dir, 'argv')
+  const flags = ['--yes', '--json', '--harness', 'codex', '--codex-bin', here('./fixtures/fake-codex.mjs'), '--herdr-bin', fakeHerdr]
+  for (const args of [[fixture('one-step')], [file, '--host', 'herdr'], [file, '--host', 'headless']]) {
+    const r = t.cliRun(['run', ...args, ...flags], { env: { FAKE_ARGV: argv } })
+    assert.equal(r.code, 0, r.stderr + r.stdout)
+    const manifest = (id: string) => JSON.parse(readFileSync(path.join(t.runDir(r.stdout), id, '1/manifest.json'), 'utf8'))
+    assert.equal(manifest('work').host, 'headless')
+    assert.equal(manifest('work').session, 'thread-1')
+    assert.deepEqual(JSON.parse(readFileSync(argv, 'utf8')), ['exec', '--json', '--skip-git-repo-check', '--yolo', '-'])
+    if (args[0] === file) {
+      assert.equal(manifest('check').host, 'herdr')
+      assert.equal(manifest('check').harness, 'pi')
+    }
+  }
 })

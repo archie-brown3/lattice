@@ -34,7 +34,7 @@ export type RunEvent =
   | { type: 'iteration'; loop: string; n: number; item?: string }
   | { type: 'step'; id: string; state: RunState; item?: string }
   /** Emitted before a step's attempt starts, so a live view can follow its folder while it works. */
-  | { type: 'attempt-start'; step: string; n: number; dir: string; harness?: string; model?: string; item?: string }
+  | { type: 'attempt-start'; step: string; n: number; dir: string; harness?: string; host?: 'herdr' | 'headless'; model?: string; item?: string }
   | { type: 'attempt'; step: string; attempt: Attempt; item?: string }
   /** A plain-language message for the run's log: what the outer harness did or noticed. */
   | { type: 'system'; level: SystemLevel; message: string; code?: FailureCode; detail?: string; at?: string; item?: string }

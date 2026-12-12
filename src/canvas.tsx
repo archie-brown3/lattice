@@ -112,7 +112,9 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, har
         const attempt = live.attempts[b.id]
         const info = describeBlock(b)
         const agent = b.kind === 'step' && b.run.kind === 'agent'
-        const codex = live.runningAttempts[b.id]?.harness === 'codex' || (b.kind === 'step' && b.run.kind === 'agent' && b.run.harness === 'codex')
+        const running = live.runningAttempts[b.id]
+        const unmetered = running?.harness === 'codex' || running?.host === 'herdr' ||
+          (b.kind === 'step' && b.run.kind === 'agent' && (b.run.harness === 'codex' || b.run.host === 'herdr'))
         const expanded = open[b.id] ?? ((agent && state === 'running') || state === 'waiting')
         const route = live.routes[b.id]
         const took = b.kind !== 'branch' || route === undefined ? undefined : route === null ? `no case for ${live.routeValues[b.id] ?? 'nothing'}` : `took ${route}`
@@ -125,7 +127,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, har
           onAddCase: (key, button) => toggleCase(b.id, key, button),
           command: b.kind === 'step' && b.run.kind === 'command' ? b.run.command : undefined,
           cases: b.kind === 'branch' ? [...Object.keys(b.cases), ...(b.else ? ['else'] : [])] : undefined,
-          result: state === 'running' ? undefined : [attempt && (codex ? `#${attempt.n}` : `#${attempt.n} · ${money(attempt.usd)}`), summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
+          result: state === 'running' ? undefined : [attempt && (unmetered ? `#${attempt.n}` : `#${attempt.n} · ${money(attempt.usd)}`), summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
           reason: failureReason(live, b.id),
           // A parallel's or a map's verdicts are per candidate: its join node says what the judge saw.
           verdict: b.kind === 'gate' || b.kind === 'branch' ? judgeText(live.verdicts[b.id], conditionOf(b)) : undefined,
@@ -134,7 +136,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, har
           approve: demo.waitingOn === b.id ? demo.approve : undefined,
           escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
-          stats: agent ? [['spent', codex ? 'unavailable' : money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
+          stats: agent ? [['spent', unmetered ? 'unavailable' : money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
         } satisfies StepData
       } else if (n.kind === 'join' && n.block && (n.block.kind === 'parallel' || n.block.kind === 'map')) {
         const b = n.block

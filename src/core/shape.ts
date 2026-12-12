@@ -11,7 +11,7 @@ export const FIELDS: Record<string, string[]> = {
   branch: ['id', 'title', 'kind', 'on', 'cases', 'else'],
   map: ['id', 'title', 'kind', 'over', 'as', 'body', 'max', 'concurrency', 'join'],
   call: ['id', 'title', 'kind', 'routine', 'with'],
-  'run.agent': ['kind', 'role', 'prompt', 'harness', 'model', 'effort', 'context', 'session', 'budget', 'settings', 'readonly', 'workers'],
+  'run.agent': ['kind', 'role', 'prompt', 'harness', 'host', 'model', 'effort', 'context', 'session', 'budget', 'settings', 'readonly', 'workers'],
   'run.command': ['kind', 'command'],
   'run.human': ['kind', 'who', 'ask'],
   'condition.tests': ['kind', 'command', 'label'],
@@ -140,6 +140,7 @@ export function shapeIssues(r: unknown): Issue[] {
     const need = (field: string) => isStr(x[field]) || bad(field, 'a string')
     if (x.kind === 'agent') {
       need('role')
+      if (x.host !== undefined && x.host !== 'headless' && x.host !== 'herdr') bad('host', 'headless or herdr')
       if (x.harness !== undefined && (!isStr(x.harness) || !(HARNESSES as readonly string[]).includes(x.harness))) {
         bad('harness', `one of ${HARNESSES.join(', ')}`)
       }

@@ -9,7 +9,7 @@ import { conditionOf, failureReason, inspected, money } from '../graph.ts'
 export { money }
 
 export const EFFORT_LABELS: Record<Effort, string> = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
-export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi', codex: 'Codex (Herdr)' }
+export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi', codex: 'Codex' }
 
 export type Inspection = {
   summary: { kind: string; title: string; state?: RunState; line?: string; reason?: string }
@@ -63,7 +63,7 @@ function detailsOf(b: Block): [string, string][] {
     const r = b.run
     if (r.kind === 'agent') {
       const budget = [r.budget?.usd !== undefined && money(r.budget.usd), r.budget?.turns !== undefined && `${r.budget.turns} turns`, r.budget?.minutes !== undefined && `${r.budget.minutes} min`].filter(Boolean).join(', ')
-      rows.push(['Role', r.role], ['Harness', r.harness ?? 'run default'], ['Model', r.model ?? 'default'], ['Effort', r.effort ?? 'default'], ['Session', r.session ?? 'fresh'], ['Budget', budget || 'none'], ['Prompt', r.prompt ?? ''])
+      rows.push(['Role', r.role], ['Harness', r.harness ?? 'run default'], ['Session host', r.host ?? 'run default'], ['Model', r.model ?? 'default'], ['Effort', r.effort ?? 'default'], ['Session', r.session ?? 'fresh'], ['Budget', budget || 'none'], ['Prompt', r.prompt ?? ''])
     } else if (r.kind === 'command') rows.push(['Command', r.command])
     else rows.push(['Who', r.who], ['Asks', r.ask])
     rows.push(['Reads', (b.in ?? []).join(', ')], ['Writes', (b.out ?? []).join(', ')])
@@ -171,7 +171,7 @@ export function reconcileStep(run: Pick<AgentRun, 'model' | 'effort'>, harness: 
 /** What a step sets for itself — harness, model and reasoning — as one quiet line. Nothing when all three are run defaults. */
 export function stepSettings(run: AgentRun, harnesses?: HarnessInfo[]): string | undefined {
   const model = run.model && (harnesses?.flatMap((h) => h.models).find((m) => m.id === run.model)?.label ?? run.model)
-  const parts = [run.harness && HARNESS_LABELS[run.harness], model, run.effort && EFFORT_LABELS[run.effort]]
+  const parts = [run.harness && HARNESS_LABELS[run.harness], run.host && (run.host === 'herdr' ? 'Herdr' : 'Headless'), model, run.effort && EFFORT_LABELS[run.effort]]
   return parts.filter(Boolean).join(' · ') || undefined
 }
 

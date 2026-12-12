@@ -83,7 +83,7 @@ export async function listHarnesses(o: {
     { id: 'claude', label: 'Claude', efforts: STANDARD_EFFORTS, models: CLAUDE_MODELS },
     { id: 'agy', label: 'agy', efforts: STANDARD_EFFORTS, models: agyModels },
     { id: 'pi', label: 'pi', efforts: PI_EFFORTS, models: piModels },
-    { id: 'codex', label: 'Codex (Herdr)', efforts: STANDARD_EFFORTS, models: codexModels },
+    { id: 'codex', label: 'Codex', efforts: STANDARD_EFFORTS, models: codexModels },
   ]
   if (!o.bypassCache) cached = { at: now(), value }
   return value

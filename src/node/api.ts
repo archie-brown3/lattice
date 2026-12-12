@@ -293,6 +293,8 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
       const file = field(body, 'file')
       const harness = field(body, 'harness') ?? 'claude'
       const rawModel = field(body, 'model')
+      const host = field(body, 'host')
+      if (host !== undefined && host !== 'headless' && host !== 'herdr') throw bad('host must be headless or herdr')
       const rawEffort = field(body, 'effort')
       if (typeof file !== 'string') throw bad('file is required')
       if (typeof harness !== 'string' || !(HARNESSES as readonly string[]).includes(harness)) {
@@ -307,7 +309,7 @@ export function createApi(o: ApiOptions = {}): (req: IncomingMessage, res: Serve
       const dir = project()
       safe(file)
       if (!existsSync(path.join(dir, '.lattice', 'routines', file))) throw new HttpError(404, `no routine ${file} in ${dir}`)
-      return l.start(dir, file, { harness: harness as Harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
+      return l.start(dir, file, { harness: harness as Harness, ...(host ? { host } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
     }],
     ['POST', ['projects', ':p', 'runs', ':run', 'stop'], ({ project, run, params }) => {
       const l = needLauncher()

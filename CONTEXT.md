@@ -93,7 +93,7 @@ One conversation with an inner harness, with a recorded id. A step's attempt run
 _Avoid_: agent (for the running thing), thread, chat
 
 **Session host**:
-Where a step's agent session runs. Claude Code, agy and pi run headlessly. Codex runs interactively in a new Herdr tab per attempt.
+Where a step's agent session runs. Claude Code, agy, pi and Codex can each run headlessly or interactively in a Herdr tab. The run defaults to headless. A step can override its host independently of its harness.
 _Avoid_: runner (the core component), backend, environment
 
 **Orchestrator**:

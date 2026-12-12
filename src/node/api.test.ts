@@ -379,12 +379,12 @@ test('a run can start on pi with a model and reasoning level', async () => {
   const { dir, id } = project('options')
   fs.writeFileSync(path.join(dir, '.lattice/routines/tidy.json'), JSON.stringify(routine))
   calls.length = 0
-  const res = await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' })
+  const res = await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', harness: 'pi', host: 'herdr', model: 'openai/gpt-5.4', effort: 'high' })
   assert.equal(res.status, 200)
   assert.deepEqual(res.json(), { run: 'r1' })
   assert.equal((await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', effort: 'turbo' })).status, 400)
   assert.equal((await call('POST', `/api/projects/${id}/runs`, { file: 'tidy.json', model: 7 })).status, 400)
-  assert.deepEqual(calls, [['start', dir, 'tidy.json', { harness: 'pi', model: 'openai/gpt-5.4', effort: 'high' }]])
+  assert.deepEqual(calls, [['start', dir, 'tidy.json', { harness: 'pi', host: 'herdr', model: 'openai/gpt-5.4', effort: 'high' }]])
 })
 
 test('GET /api/info reports hostname, platform, and folder-picker capability', async () => {

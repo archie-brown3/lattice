@@ -23,7 +23,7 @@ import * as agyHost from './host-agy.ts'
 import * as claudeHost from './host-claude.ts'
 import * as herdrHost from './host-herdr.ts'
 import { walk } from '../core/walk.ts'
-import { leaves } from '../core/conditions.ts'
+import * as codexHost from './host-codex.ts'
 import * as piHost from './host-pi.ts'
 import type { Host } from './host-claude.ts'
 import { snapshotRoles } from './role-kit.ts'
@@ -42,8 +42,8 @@ const README_FILE = fileURLToPath(new URL('../../README.md', import.meta.url))
 const SKILL_FILE = fileURLToPath(new URL('../../skills/lattice/SKILL.md', import.meta.url))
 const USAGE =
   'usage: graph validate <file> [--json]\n' +
-  '       graph run <file> [--yes] [--json] [--inbox] [--verbose] [--harness claude|agy|pi|codex] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>] [--herdr-bin <path>]\n' +
-  '                 (any of --claude-bin, --agy-bin, --pi-bin or --herdr-bin marks the run dry)\n' +
+  '       graph run <file> [--yes] [--json] [--inbox] [--verbose] [--harness claude|agy|pi|codex] [--host headless|herdr] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>] [--codex-bin <path>] [--herdr-bin <path>]\n' +
+  '                 (any of --claude-bin, --agy-bin, --pi-bin, --codex-bin or --herdr-bin marks the run dry)\n' +
   '       graph ui [--port 4317] [--host 127.0.0.1] [--token <secret>] [--allow-host <host>]\n' +
   '       graph env list|add|rm|ping ...\n' +
   '       graph project list [--json]\n' +
@@ -212,6 +212,7 @@ function parse(argv: string[]) {
         'claude-bin': { type: 'string' },
         'agy-bin': { type: 'string' },
         'pi-bin': { type: 'string' },
+        'codex-bin': { type: 'string' },
         'herdr-bin': { type: 'string' },
       },
     })
@@ -219,7 +220,7 @@ function parse(argv: string[]) {
 }
 
 function pickHost(harness: Harness, bins: Partial<Record<Harness, string>>): Host {
-  const base = { claude: claudeHost, agy: agyHost, pi: piHost, codex: herdrHost }[harness]
+  const base = { claude: claudeHost, agy: agyHost, pi: piHost, codex: codexHost }[harness]
   const bin = bins[harness]
   return bin
     ? { start: (spec) => base.start({ ...spec, bin }), resume: (id, spec) => base.resume(id, { ...spec, bin }) }
@@ -545,25 +546,26 @@ async function main(argv: string[]): Promise<number> {
   if (!json) printIssues(issues)
 
   // Check before the first command, including costly evals and steps in child routines.
+  const sessionHost = args.values.host ?? 'headless'
+  if (sessionHost !== 'herdr' && sessionHost !== 'headless') { warn('Expected --host headless or herdr'); return 1 }
+  const herdrBin = args.values['herdr-bin']
   let usesHerdr = false
+  let unmetered = false
   for (const r of [routine, ...Object.values(calls)]) {
     for (const { block, parents } of walk(r.blocks)) {
-      if (harness === 'codex') {
-        const condition = block.kind === 'gate' ? block.pass : block.kind === 'loop' ? block.until
-          : block.kind === 'branch' && typeof block.on !== 'string' ? block.on
-          : (block.kind === 'map' || block.kind === 'parallel') && typeof block.join === 'object' ? block.join.best : undefined
-        if (condition && leaves(condition).some(c => c.kind === 'judge')) {
-          warn('Use a headless run harness for judges and select Codex on individual steps.')
-          return 1
-        }
-      }
-      if (block.kind !== 'step' || block.run.kind !== 'agent' || (block.run.harness ?? harness) !== 'codex') continue
-      usesHerdr = true
-      const unavailable = args.values['herdr-bin'] ? undefined : herdrHost.herdrUnavailable()
-      if (unavailable) { warn(unavailable); return 1 }
+      if (block.kind !== 'step' || block.run.kind !== 'agent') continue
       const a = block.run
-      if (a.session === 'resume' || a.budget?.turns !== undefined || a.budget?.usd !== undefined || parents.some(p => p.limits.usd !== undefined)) {
-        warn(`Codex in Herdr needs fresh sessions and time or iteration limits only. Check ${block.id}.`)
+      const interactive = (a.host ?? sessionHost) === 'herdr'
+      if (interactive) {
+        usesHerdr = true
+        const unavailable = herdrBin ? undefined : herdrHost.herdrUnavailable()
+        if (unavailable) { warn(unavailable); return 1 }
+        if (a.session === 'resume') { warn(`Herdr needs a fresh session for ${block.id}.`); return 1 }
+      }
+      if (!interactive && (a.harness ?? harness) !== 'codex') continue
+      unmetered = true
+      if (a.budget?.turns !== undefined || a.budget?.usd !== undefined || parents.some(p => p.limits.usd !== undefined)) {
+        warn(`Herdr and Codex support time and iteration limits only. Check ${block.id}.`)
         return 1
       }
     }
@@ -577,13 +579,16 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const folder = createRun(path.join(repo, '.lattice/runs'), routine)
-  const bins = { claude: args.values['claude-bin'], agy: args.values['agy-bin'], pi: args.values['pi-bin'], codex: args.values['herdr-bin'] }
+  const bins = { claude: args.values['claude-bin'], agy: args.values['agy-bin'], pi: args.values['pi-bin'], codex: args.values['codex-bin'] }
   const hosts: Record<Harness, Host> = {
     claude: pickHost('claude', bins),
     agy: pickHost('agy', bins),
     pi: pickHost('pi', bins),
     codex: pickHost('codex', bins),
   }
+  const herdr = (kind: Harness): Host => ({
+    start: spec => herdrHost.start({ ...spec, bin: herdrBin }, kind), resume: herdrHost.resume,
+  })
   const host = hosts[harness]
   const { ask, answer } = useInbox ? inbox(folder.dir) : terminalIo
   // Under --verbose the agent's and the commands' own output streams to the terminal, one formatted line at a time.
@@ -617,7 +622,7 @@ async function main(argv: string[]): Promise<number> {
   // Once per run, however many steps, judges and child runs hit it.
   let warned = false
   const warnOnce = (message: string) => { if (!warned) warn(message); warned = true }
-  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, hosts, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream, warn: warnOnce })
+  const inner = createExecutor({ repo, home: homedir(), run: folder, routine, host, hosts, sessionHost, herdr, ask, answer, harness, model, effort, judgeUsd: JUDGE_USD, calls, onStream, warn: warnOnce })
   // What the run has spent so far, failed attempts and judges included, so a Stop can still say it.
   let spent = 0
   const usdOf = (e: unknown) => (typeof (e as { usd?: unknown })?.usd === 'number' ? (e as { usd: number }).usd : 0)
@@ -670,7 +675,7 @@ async function main(argv: string[]): Promise<number> {
   }
   process.on('SIGTERM', requestStop)
   if (usesHerdr) process.on('SIGINT', requestStop)
-  record({ type: 'start', dry: Object.values(bins).some(Boolean) })
+  record({ type: 'start', dry: !!herdrBin || Object.values(bins).some(Boolean) })
   try {
     // The runner is the only writer of log.jsonl, through the run folder's one appender.
     const running = run(routine, executor, emit, { signal: stop.signal })
@@ -687,11 +692,11 @@ async function main(argv: string[]): Promise<number> {
     if (!result) return 1
     if (json) {
       say(JSON.stringify({
-        id: folder.id, dir: folder.dir, state: result.state, usd: result.usd, harness, ceiling: cost,
+        id: folder.id, dir: folder.dir, state: result.state, usd: result.usd, harness, host: sessionHost, ceiling: cost,
         ...(result.state === 'paused' && lastEscalation ? { paused: lastEscalation } : {}),
       }))
     } else {
-      say(`Run ${result.state}. Spent $${result.usd.toFixed(4)}.` + (usesHerdr ? ' Excludes Codex usage.' : ''))
+      say(`Run ${result.state}. Spent $${result.usd.toFixed(4)}.` + (unmetered ? ' Excludes Codex and Herdr usage.' : ''))
     }
     return EXIT[result.state]
   } catch (e) {

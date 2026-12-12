@@ -1,6 +1,6 @@
 // The HTTP JSON contract between the app and whatever serves it (ADR 0002). Types, plus the harness list re-exported from the model, so both sides import it
 // and a future daemon implements exactly this. No UI module imports `src/node/*`.
-import { HARNESSES, type Effort, type Escalation, type Harness, type Routine, type RunState } from './core/model.ts'
+import { HARNESSES, type Effort, type SessionHost, type Escalation, type Harness, type Routine, type RunState } from './core/model.ts'
 import type { FailureInfo } from './core/failures.ts'
 import type { Issue } from './core/validate.ts'
 
@@ -30,7 +30,7 @@ export type RoutineDetail = RoutineSummary & {
   roles?: string[]
 }
 export type RunStatus = 'running' | 'waiting-on-you' | 'done' | 'limit' | 'failed' | 'waiting' | 'paused' | 'stopped'
-export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; excludesCodex?: boolean; questions: number; failure?: FailureInfo }
+export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; partialSpend?: boolean; questions: number; failure?: FailureInfo }
 /** One block in one run, for its history. `dry` is absent on runs from before they were marked: neither dry nor real. */
 export type BlockRun = { run: string; started: string; state: RunState; attempts: number; failed: number; dry?: boolean; failure?: FailureInfo }
 /** One readable stream inside a run folder: the outer harness, an agent transcript or its stderr, a command's output, a judge. */
@@ -50,7 +50,7 @@ export type ApiError = { error: string }
 export { HARNESSES, type Harness }
 export type ModelOption = { id: string; label: string; provider?: string; thinking?: boolean }
 export type HarnessInfo = { id: Harness; label: string; efforts: Effort[]; models: ModelOption[] }
-export type StartOptions = { harness: Harness; model?: string; effort?: Effort }
+export type StartOptions = { harness: Harness; host?: SessionHost; model?: string; effort?: Effort }
 
 /** What the server needs to start, stop and prompt. Server-side only; here so the handler and the launcher share it without importing each other. */
 export type Launcher = {

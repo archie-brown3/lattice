@@ -55,7 +55,7 @@ test('listHarnesses returns all four harnesses and tolerates missing/failing CLI
     },
   })
   assert.deepEqual(list.map((h) => h.id), ['claude', 'agy', 'pi', 'codex'])
-  assert.deepEqual(list.map((h) => h.label), ['Claude', 'agy', 'pi', 'Codex (Herdr)'])
+  assert.deepEqual(list.map((h) => h.label), ['Claude', 'agy', 'pi', 'Codex'])
   assert.deepEqual(list[0]!.models.map((m) => m.id), ['haiku', 'sonnet', 'opus'])
   assert.deepEqual(list[0]!.models.map((m) => m.label), ['Haiku', 'Sonnet', 'Opus'])
   assert.deepEqual(list[1]!.models, [])

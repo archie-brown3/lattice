@@ -35,6 +35,7 @@ export type Step = Base & {
 }
 
 export const HARNESSES = ['claude', 'agy', 'pi', 'codex'] as const
+export type SessionHost = 'headless' | 'herdr'
 export type Harness = (typeof HARNESSES)[number]
 
 export const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -47,6 +48,7 @@ export type AgentRun = {
   prompt?: string
   /** Optional inner harness for this step; omits to use the run's default harness. */
   harness?: Harness
+  host?: SessionHost
   model?: string
   effort?: Effort
   /** Sources beyond the role, within a token budget. */

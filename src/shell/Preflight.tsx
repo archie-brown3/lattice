@@ -74,8 +74,10 @@ export function Preflight({ edit, routine, ceiling, start, harnesses, targets, t
   const usd = ceiling?.usd ?? null
   const set = (next: Partial<StartOptions>) => onChange({ ...reconcileTarget(start, harnesses), ...next })
   const codex = steps(routine).some(({ run }) => run.kind === 'agent' && (run.harness ?? start.harness) === 'codex')
+  const interactive = steps(routine).some(({ run }) => run.kind === 'agent' && (run.host ?? start.host) === 'herdr')
   const warnings = [
-    codex ? 'Codex runs in Herdr with full access and no approval prompts, including review steps. Use time limits only. Spend is unavailable.' : undefined,
+    interactive ? 'Herdr opens a tab per attempt. Use fresh sessions and time limits. Spend is unavailable.' : undefined,
+    codex ? 'Codex runs with full access, including review steps. Use time limits only.' : undefined,
     // A name-only match is never assumed to be the same project: say so before a run starts in it.
     remote && target?.nameOnly ? `Matched by name only: check the folder on ${target.name}.` : undefined,
     remote ? target?.warning : undefined,
@@ -95,7 +97,10 @@ export function Preflight({ edit, routine, ceiling, start, harnesses, targets, t
                 label: `${t.name}${!t.online ? ' (offline)' : !t.projectId ? ' (project not here)' : ''}`,
               }))} />
           )}
-          <Segmented label="Harness" value={start.harness}
+          <Segmented label="Session host" value={start.host ?? 'headless'}
+            onPick={id => set({ host: id === 'herdr' ? 'herdr' : 'headless' })}
+            choices={[{ id: 'headless', label: 'Headless' }, { id: 'herdr', label: 'Herdr' }]} />
+          <Segmented label="Harness"  value={start.harness}
             onPick={(id) => onChange(reconcileStart(reconcileTarget(start, harnesses), id as Harness, harnesses))}
             choices={harnessOptions(harnesses).map((h) => ({
               id: h.id, label: h.label, disabled: !h.available,

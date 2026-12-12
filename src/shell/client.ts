@@ -44,7 +44,7 @@ export function forEnv(env?: string) {
     start: (p: string, file: string, o: StartOptions | Harness = { harness: 'claude' }) => {
       const opts = typeof o === 'string' ? { harness: o } : o
       return call<{ run: string }>('POST', `${root(p, env)}/runs`, {
-        file, harness: opts.harness,
+        file, harness: opts.harness, ...(opts.host ? { host: opts.host } : {}),
         ...(opts.model ? { model: opts.model } : {}),
         ...(opts.effort ? { effort: opts.effort } : {}),
       })
@@ -129,10 +129,10 @@ export function reconcileStart(prev: StartOptions, nextHarness: Harness, harness
   if (prev.harness === nextHarness) return prev
   const info = harnesses?.find((h) => h.id === nextHarness)
   const keepEffort = prev.effort && (!info || info.efforts.includes(prev.effort)) ? prev.effort : undefined
-  return { harness: nextHarness, ...(keepEffort ? { effort: keepEffort } : {}) }
+  return { harness: nextHarness, ...(prev.host ? { host: prev.host } : {}), ...(keepEffort ? { effort: keepEffort } : {}) }
 }
 
-const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi', codex: 'Codex (Herdr)' }
+const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi', codex: 'Codex' }
 
 /** The harness picker's choices: every harness while the target has not said, else its list with the rest shown as unavailable. */
 export function harnessOptions(harnesses?: HarnessInfo[]): { id: Harness; label: string; available: boolean }[] {
@@ -147,7 +147,7 @@ export function reconcileTarget(prev: StartOptions, harnesses?: HarnessInfo[]): 
   const info = harnesses?.find((h) => h.id === harness)
   const keepModel = harness === prev.harness && prev.model && (!info || info.models.some((m) => m.id === prev.model)) ? prev.model : undefined
   const keepEffort = prev.effort && (!info || info.efforts.includes(prev.effort)) ? prev.effort : undefined
-  return { harness, ...(keepModel ? { model: keepModel } : {}), ...(keepEffort ? { effort: keepEffort } : {}) }
+  return { harness, ...(prev.host ? { host: prev.host } : {}), ...(keepModel ? { model: keepModel } : {}), ...(keepEffort ? { effort: keepEffort } : {}) }
 }
 
 /** A routine's file name without its extension: what the prompt bar and `graph` call it. */

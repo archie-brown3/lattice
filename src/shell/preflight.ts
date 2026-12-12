@@ -52,7 +52,7 @@ function stepRow(s: Step, start: StartOptions, harnesses?: HarnessInfo[]): Prefl
   const a = s.run
   if (a.kind === 'command') return { ...head, icon: 'command', sub: 'shell', right: { kind: 'note', text: 'no model' } }
   if (a.kind === 'human') return { ...head, icon: 'person', sub: a.who, right: { kind: 'note', text: 'waits for you' } }
-  const sub = [a.role, a.effort && EFFORT_LABELS[a.effort], a.harness && `on ${harnessName(a.harness)}`].filter(Boolean).join(' · ')
+  const sub = [a.role, a.effort && EFFORT_LABELS[a.effort], a.harness && `on ${harnessName(a.harness)}`, (a.host ?? start.host) === 'herdr' ? 'Herdr' : a.host && 'Headless'].filter(Boolean).join(' · ')
   return { ...head, icon: 'agent', sub, right: modelCell(head.title, a, start, harnesses) }
 }
 

@@ -79,6 +79,10 @@ function claudeToolResults(content: unknown): FormattedLine[] {
   return parts
 }
 
+// Codex redraws this status line whenever its session title changes.
+export const isCodexFooter = (line: string) =>
+  /^gpt-[\w.-]+\s+(?:minimal|low|medium|high|xhigh|max|ultra|persistent)\s+·\s+(?:[~/]|[a-z]:\\)/i.test(line)
+
 /**
  * One JSONL line from an inner-harness transcript, as full readable entries in their native order, with nothing cut.
  * Empty array: nothing worth showing (streaming deltas, turn bookkeeping, unknown events). Raw: not JSON, so stderr survives.
@@ -95,7 +99,16 @@ export function formatTranscriptEntries(rawLine: string): FormattedLine[] {
     return [{ kind: 'raw', text: trimmed }]
   }
 
-  if (m.type === 'herdr' && typeof m.message === 'string') return [{ kind: 'system', text: m.message }]
+  if (m.type === 'herdr' && typeof m.message === 'string') return isCodexFooter(m.message) ? [] : [{ kind: 'system', text: m.message }]
+
+  if (m.type === 'item.completed' || m.type === 'item.started') {
+    const item = m.item as Record<string, unknown> | undefined
+    if (item?.type === 'agent_message' && typeof item.text === 'string') return [{ kind: 'text', text: item.text }]
+    if (item?.type === 'command_execution') return [{ kind: 'tool', text: String(item.command) + (item.aggregated_output ? '\n→ ' + item.aggregated_output : '') }]
+    if (item?.type === 'mcp_tool_call' && m.type === 'item.started') return [{ kind: 'tool', text: `tool ${item.server}.${item.tool}` }]
+    if (item?.type === 'file_change') return [{ kind: 'tool', text: 'Files: ' + JSON.stringify(item.changes) }]
+  }
+  if (m.type === 'turn.failed') return [{ kind: 'error', text: String((m.error as {message?: string})?.message ?? 'Codex failed') }]
 
   // Claude Code stream-json
   if (m.type === 'system' && m.subtype === 'init') {
@@ -219,7 +232,7 @@ export function formatRunEventLine(entry: { at: string; event: RunEvent }): { le
     case 'step':
       return { level: e.state === 'failed' ? 'error' : 'info', text: `${t} step ${e.id}${tag} → ${e.state}` }
     case 'attempt-start':
-      return { level: 'info', text: `${t} start ${e.step} #${e.n}${tag}${e.harness ? ` [${e.harness}${e.model ? `/${e.model}` : ''}]` : ''}` }
+      return { level: 'info', text: `${t} start ${e.step} #${e.n}${tag}${e.harness ? ` [${e.harness}${e.model ? `/${e.model}` : ''}]` : ''}${e.host === 'herdr' ? ' in Herdr' : ''}` }
     case 'attempt':
       return {
         level: e.attempt.failure ? 'error' : 'info',

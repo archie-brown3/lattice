@@ -23,7 +23,7 @@ export type Live = {
   /** Every attempt, keyed `step#n`: when it started and ended (ms, when the log carries times), what it cost and how it ended. */
   timing: Record<string, { start?: number; end?: number; usd?: number; ended?: string; failure?: FailureInfo }>
   /** The attempt each step is working on right now, so a live view can follow its folder. */
-  runningAttempts: Record<string, { n: number; dir: string; harness?: string; model?: string }>
+  runningAttempts: Record<string, { n: number; dir: string; harness?: string; host?: string; model?: string }>
   /** Every failure the run reported, oldest first. */
   failures: FailureInfo[]
   /** What the outer harness said as it worked, oldest first. */
@@ -155,7 +155,7 @@ export function reduce(s: Live, a: Action): Live {
       timing: a.ts ? { ...s.timing, [`${a.step}#${a.n}`]: { start: a.ts } } : s.timing,
       runningAttempts: {
         ...s.runningAttempts,
-        [a.step]: { n: a.n, dir: a.dir, ...(a.harness ? { harness: a.harness } : {}), ...(a.model ? { model: a.model } : {}) },
+        [a.step]: { n: a.n, dir: a.dir, ...(a.harness ? { harness: a.harness } : {}), ...(a.host ? { host: a.host } : {}), ...(a.model ? { model: a.model } : {}) },
       },
     }
   }

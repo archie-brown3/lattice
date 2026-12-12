@@ -116,7 +116,7 @@ A routine is a plain `.json` file, or a TypeScript file whose default export is 
 
 ```bash
 npm run graph -- validate <routine.json|routine.ts> [--json]
-npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy|pi|codex] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>] [--herdr-bin <path>]
+npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy|pi|codex] [--host headless|herdr] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>] [--codex-bin <path>] [--herdr-bin <path>]
 ```
 
 - `validate` prints the validator's issues (including missing roles, skills, or hooks, and a `call`'s callees: `call-missing`, `call-cycle`, `call-inputs`, `call-invalid`) and exits 1 on any error. It ends with `Cost ceiling: …`, callees included. `--json` prints `{ ok, issues, ceiling }` as one object, for agents.
@@ -125,15 +125,24 @@ npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--har
 - Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 4 paused (unanswered escalation), 1 failed or refused.
 - A real run starts sessions in the chosen harness and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
 
-### Interactive Codex in Herdr
+### Session host and harness
 
-Start `graph ui` or `graph run` from a shell in the Herdr workspace where you want the agents to appear. Choose **Codex (Herdr)** in Preflight or on an agent step. The CLI equivalent is `--harness codex`. A step's own harness and model take priority. Remove stale provider-specific models when switching from pi. Lattice gets the model list from `codex debug models` and passes the selection to Codex at launch.
+In Preflight choose **Harness** (Claude, agy, pi or Codex) and **Session host** (Headless or Herdr). These choices are independent. Headless is the default. Each step can override either field in the Inspector. Choose **Run default** to inherit a field again.
 
-Each attempt opens a named tab without taking focus. **Codex runs with `--yolo`**, including review steps. It can change files and run commands without approval. Use trusted routines only. Review-only instructions are advisory. Codex uses its own configuration and receives Lattice's role instructions. Claude-specific hooks and plugin isolation do not apply.
+```sh
+graph run routine.json --harness codex --host headless
+graph run routine.json --harness pi --host herdr
+graph set routine.json review run.host herdr
+graph set routine.json review run.host --unset
+```
 
-Choose fresh sessions and minute or iteration limits. Codex usage is unavailable, so dollar figures exclude it. Dollar and turn caps on these steps are refused. For Lattice judge conditions, use a headless run default and select Codex on worker steps. Command-based checks work as usual.
+Start `graph ui` or `graph run` in the Herdr workspace where tabs should appear. Each interactive attempt opens a named tab without taking focus. Lattice samples visible text every two seconds and reads recent history at completion. This can miss lines or capture partial text. The pane closes on completion, failure or Stop. A valid `result.json` is still required. Headless Codex uses `codex exec --json`. Both modes pass the chosen model at launch.
 
-The Logs view samples visible terminal text every two seconds and reads recent history at completion. It can miss lines or show partial text. The runner still requires a valid `result.json`. The pane closes on completion, failure or Stop. Use `codex resume <session-id>` to inspect a saved session. For a fixture run, pass `--herdr-bin "$(pwd)/src/node/fixtures/fake-herdr.mjs"`. Command steps still execute.
+**Use trusted routines only.** Codex workers use `--yolo`, including review steps. Interactive Claude and agy bypass permission prompts and pi trusts local files. Review-only instructions are advisory in these modes. The agent receives role instructions and uses its own setup. Claude-specific plugin isolation and role hooks only apply on the headless Claude host.
+
+Herdr requires fresh sessions. Codex and Herdr support minute and iteration limits only. Remove unsupported dollar or turn caps before starting. Spend totals exclude sessions without cost data. Lattice judges use the run harness headlessly even when workers run in Herdr.
+
+For fixture runs use `--codex-bin "$(pwd)/src/node/fixtures/fake-codex.mjs"` for headless Codex or `--host herdr --herdr-bin "$(pwd)/src/node/fixtures/fake-herdr.mjs"` for Herdr. Command steps still execute, and mixed routines need fixtures for every host used.
 
 ## The app
 

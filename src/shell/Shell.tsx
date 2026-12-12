@@ -502,7 +502,7 @@ function RunView({ env, ssh, projectPath, project, run, summary, file, harnesses
 
   return (
     <>
-      <RunBar excludesCodex={summary?.excludesCodex} routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
+      <RunBar partialSpend={summary?.partialSpend} routine={name} runId={run} status={status} live={running} usd={Math.max(summary?.usd ?? 0, live.usd)} took={summary && !running ? duration(summary.started, summary.ended) : undefined}
         steps={found && 'routine' in found ? progress(found.routine, live) : undefined} ceilingUsd={current.data?.ceiling?.usd}
         tab={tab} onTab={onTab} errorCount={latestFailure ? Math.max(live.failures.length, 1) : 0}
         harnesses={harnesses}
