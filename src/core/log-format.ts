@@ -95,6 +95,8 @@ export function formatTranscriptEntries(rawLine: string): FormattedLine[] {
     return [{ kind: 'raw', text: trimmed }]
   }
 
+  if (m.type === 'herdr' && typeof m.message === 'string') return [{ kind: 'system', text: m.message }]
+
   // Claude Code stream-json
   if (m.type === 'system' && m.subtype === 'init') {
     return [{ kind: 'system', text: `init model=${String(m.model ?? 'default')} permission=${String(m.permissionMode ?? '')}` }]

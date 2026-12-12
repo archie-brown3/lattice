@@ -284,6 +284,7 @@ function summariseRun(project: string, id: string): RunSummary {
   // The end event carries the runner's total, judges included; a run still going (or killed) sums its attempts so far.
   const usd = end?.usd ?? events.reduce((sum, e) => sum + (e.type === 'attempt' ? e.attempt.usd : 0), 0)
   return { // an ended run waits on no one, whatever questions.jsonl still holds
+    ...(events.some(e => e.type === 'attempt-start' && e.harness === 'codex') ? { excludesCodex: true } : {}),
     id, routine, status, questions: end ? 0 : open, usd: Math.round(usd * 1e6) / 1e6,
     started: log[0]?.at ?? statSync(dir).birthtime.toISOString(),
     ...(end ? { ended: log.at(-1)!.at } : {}),

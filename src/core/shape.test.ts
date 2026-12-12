@@ -80,12 +80,12 @@ test('each block kind reports its own required fields', () => {
   assert.match(msgs({ kind: 'loop', id: 'l', body: [], limits: 3 }), /limits/)
 })
 
-test('run.harness accepts claude, agy, pi and rejects any other value', () => {
-  for (const harness of ['claude', 'agy', 'pi']) {
+test('run.harness accepts claude, agy, pi, codex and rejects any other value', () => {
+  for (const harness of ['claude', 'agy', 'pi', 'codex']) {
     const r = routine([{ kind: 'step', id: 's', run: { kind: 'agent', role: 'builder', harness } }])
     assert.deepEqual(validate(r), [], harness)
   }
-  for (const bad of ['codex', '', 42, null]) {
+  for (const bad of ['unknown', '', 42, null]) {
     const r = routine([{ kind: 'step', id: 's', run: { kind: 'agent', role: 'builder', harness: bad } }])
     const issues = validate(r)
     assert.equal(issues.length, 1, String(bad))

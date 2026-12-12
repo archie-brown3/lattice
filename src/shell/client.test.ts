@@ -71,11 +71,11 @@ test('reconcileStart resets model on harness switch and drops unsupported effort
 })
 
 test('harnessOptions offers every harness until the target says which it has', () => {
-  assert.deepEqual(harnessOptions(undefined).map((h) => [h.id, h.available]), [['claude', true], ['agy', true], ['pi', true]])
+  assert.deepEqual(harnessOptions(undefined).map((h) => [h.id, h.available]), [['claude', true], ['agy', true], ['pi', true], ['codex', true]])
   // An empty answer says nothing, so nothing is ruled out.
-  assert.deepEqual(harnessOptions([]).map((h) => h.available), [true, true, true])
+  assert.deepEqual(harnessOptions([]).map((h) => h.available), [true, true, true, true])
   const vps = [{ id: 'claude', label: 'Claude', efforts: [], models: [] }, { id: 'pi', label: 'pi', efforts: [], models: [] }]
-  assert.deepEqual(harnessOptions(vps as any).map((h) => [h.id, h.available]), [['claude', true], ['agy', false], ['pi', true]])
+  assert.deepEqual(harnessOptions(vps as any).map((h) => [h.id, h.available]), [['claude', true], ['agy', false], ['pi', true], ['codex', false]])
 })
 
 test('reconcileTarget keeps a model the new environment advertises and drops one it never listed', () => {

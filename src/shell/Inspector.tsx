@@ -269,8 +269,10 @@ function EditFields({ block, editor, harnesses, note, canRemove = true, onRemove
               </select>
             </label>
           </div>
-          <NumberField label="Spending cap ($)" value={agentRun.budget?.usd} step={0.05} min={0.01} onSave={(v) => set('run.budget.usd', v)} />
-          <MaxTurnsField value={agentRun.budget?.turns} onSave={(v) => set('run.budget.turns', v)} />
+          <NumberField label="Time limit (minutes)" value={agentRun.budget?.minutes} step={1} min={0.01} onSave={(v) => set('run.budget.minutes', v)} />
+          {agentRun.harness === 'codex' && <p className="insp-note">Herdr runs Codex with full access. Clear any spending or turn caps before starting.</p>}
+          {(agentRun.harness !== 'codex' || agentRun.budget?.usd !== undefined) && <NumberField label="Spending cap ($)" value={agentRun.budget?.usd} step={0.05} min={0.01} onSave={(v) => set('run.budget.usd', v)} />}
+          {(agentRun.harness !== 'codex' || agentRun.budget?.turns !== undefined) && <MaxTurnsField value={agentRun.budget?.turns} onSave={(v) => set('run.budget.turns', v)} />}
           <TextField label="Instructions" value={agentRun.prompt ?? ''} multi onSave={(v) => set('run.prompt', v)} />
         </>
       )}

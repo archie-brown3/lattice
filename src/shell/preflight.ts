@@ -21,7 +21,7 @@ export type PreflightRow = {
 
 // The hosts' rule (src/node/host-pi.ts, host-agy.ts), which the app may not import: pi and agy drop these.
 const CLAUDE_ALIASES = ['haiku', 'sonnet', 'opus']
-const dropsAliases = (h: Harness) => h === 'pi' || h === 'agy'
+const dropsAliases = (h: Harness) => h !== 'claude'
 
 const harnessName = (h: Harness) => harnessOptions().find((o) => o.id === h)?.label ?? h
 const titleOf = (b: Block) => b.title ?? b.id

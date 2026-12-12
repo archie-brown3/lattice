@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Harness, HarnessInfo, RoutineDetail, StartOptions } from '../api-types.ts'
 import type { Effort, Routine } from '../core/model.ts'
+import { steps } from '../core/walk.ts'
 import { money } from '../graph.ts'
 import { BLOCK_ICONS, PLAY } from './blockIcons.tsx'
 import { harnessOptions, reconcileStart, reconcileTarget } from './client.ts'
@@ -72,7 +73,9 @@ export function Preflight({ edit, routine, ceiling, start, harnesses, targets, t
   const rounds = roundsLine(routine)
   const usd = ceiling?.usd ?? null
   const set = (next: Partial<StartOptions>) => onChange({ ...reconcileTarget(start, harnesses), ...next })
+  const codex = steps(routine).some(({ run }) => run.kind === 'agent' && (run.harness ?? start.harness) === 'codex')
   const warnings = [
+    codex ? 'Codex runs in Herdr with full access and no approval prompts, including review steps. Use time limits only. Spend is unavailable.' : undefined,
     // A name-only match is never assumed to be the same project: say so before a run starts in it.
     remote && target?.nameOnly ? `Matched by name only: check the folder on ${target.name}.` : undefined,
     remote ? target?.warning : undefined,

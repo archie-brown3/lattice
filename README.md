@@ -54,7 +54,7 @@ Early prototype, December 2026. Nothing here is stable.
 | --- | --- |
 | Core model (`src/core`) | Built and tested. All seven blocks are typed; the runner runs step, loop, gate, parallel, branch, map and call, with the joins all, any, first and best by, pinning, escalation (pause default) and citation-checked judge verdicts. |
 | Run shell (`src/node`) | Built and tested against fakes and real runs. One Node process per run: run folder and run log, role snapshots (`role-kit.ts`), headless Claude Code, `agy` CLI and `pi -p --mode json` hosts, the guardrailed executor, the project registry and the local HTTP API (`api.ts`). |
-| CLI (`graph`) | Project registry (`project list\|add\|rm`), routine file CRUD (`ls`, `new`, `delete`), `validate` (including role/skill/hook checks), `run` (with `--harness claude\|agy\|pi`, `--model`, `--effort`, `--pi-bin`, terminal approvals and escalations, exit code 4 on pause), block editing on plain JSON (`show`, `add`, `wrap`, `set`, `rm`), and `graph ui`. |
+| CLI (`graph`) | Project registry (`project list\|add\|rm`), routine file CRUD (`ls`, `new`, `delete`), `validate` (including role/skill/hook checks), `run` (with `--harness claude\|agy\|pi\|codex`, `--model`, `--effort`, `--pi-bin`, terminal approvals and escalations, exit code 4 on pause), block editing on plain JSON (`show`, `add`, `wrap`, `set`, `rm`), and `graph ui`. |
 | App (`src/shell`, `src/canvas.tsx`) | Working. Projects (native macOS folder picker + paste fallback), routines and runs; Design and Runs views; `+` insert points on the canvas and `/` to add a block after the selection; distinct block silhouettes; plain-English Node Inspector with inline field, condition, and branch-case editing + Undo; start, stop, approve and answer escalations; and an NL prompt bar backed by `graph`. |
 | Routine files | Plain JSON (`.lattice/routines/*.json`) for CLI- and UI-editable routines; hand-written TypeScript files (`.ts`) with a default `Routine` export are also runnable. |
 | Real agents | Proven on Haiku: loops that stop at their limit, pinned files that pause a run, escalations answered in the app, judges that must cite, and an agent building a routine through `graph` alone. |
@@ -116,14 +116,24 @@ A routine is a plain `.json` file, or a TypeScript file whose default export is 
 
 ```bash
 npm run graph -- validate <routine.json|routine.ts> [--json]
-npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy|pi] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>]
+npm run graph -- run <routine.json|routine.ts> [--yes] [--json] [--inbox] [--harness claude|agy|pi|codex] [--model <model>] [--effort off|minimal|low|medium|high|xhigh|max] [--claude-bin <path>] [--agy-bin <path>] [--pi-bin <path>] [--herdr-bin <path>]
 ```
 
 - `validate` prints the validator's issues (including missing roles, skills, or hooks, and a `call`'s callees: `call-missing`, `call-cycle`, `call-inputs`, `call-invalid`) and exits 1 on any error. It ends with `Cost ceiling: …`, callees included. `--json` prints `{ ok, issues, ceiling }` as one object, for agents.
-- `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness claude|agy|pi`, `--model` and `--effort` set run-level defaults for agent steps that don't specify their own `run.harness`, `run.model` or `run.effort` (a step's own fields win, and each step routes to its own host; judges keep their own model, falling back to `haiku` on `claude` or the run-level model on `pi`/`agy`, with no run-level effort); `--claude-bin`, `--agy-bin` and `--pi-bin` replace the host binary; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
+- `run` validates, shows the cost ceiling, runs the routine in the current directory's project folder (git optional), and prints the run folder and the canvas URL, `http://localhost:5173/?run=<id>`. `--harness claude|agy|pi|codex`, `--model` and `--effort` set run-level defaults for agent steps that don't specify their own `run.harness`, `run.model` or `run.effort` (a step's own fields win, and each step routes to its own host; judges keep their own model, falling back to `haiku` on `claude` or the run-level model on `pi`/`agy`, with no run-level effort); `--claude-bin`, `--agy-bin` and `--pi-bin` replace the host binary; `--yes` skips the cost confirmation (approvals and escalations still ask). `--json` prints the run id, folder, state, harness, ceiling, and `paused` details if paused.
 - Free dry run: point a host at a fixture, e.g. `--pi-bin "$(pwd)/src/node/fixtures/fake-pi-agent.mjs"` (or `fake-agent.mjs`, `fake-agy-agent.mjs`). Absolute paths only: sessions spawn in the attempt directory. `FAKE_RESULT` overrides what the fake agent reports.
 - Exit codes: 0 done, 2 stopped at a limit, 3 waiting, 4 paused (unanswered escalation), 1 failed or refused.
-- A real run starts headless sessions in the chosen harness and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
+- A real run starts sessions in the chosen harness and spends money. Only the cost ceiling and the step budgets stand between a routine and your bill.
+
+### Interactive Codex in Herdr
+
+Start `graph ui` or `graph run` from a shell in the Herdr workspace where you want the agents to appear. Choose **Codex (Herdr)** in Preflight or on an agent step. The CLI equivalent is `--harness codex`. A step's own harness and model take priority. Remove stale provider-specific models when switching from pi. Lattice gets the model list from `codex debug models` and passes the selection to Codex at launch.
+
+Each attempt opens a named tab without taking focus. **Codex runs with `--yolo`**, including review steps. It can change files and run commands without approval. Use trusted routines only. Review-only instructions are advisory. Codex uses its own configuration and receives Lattice's role instructions. Claude-specific hooks and plugin isolation do not apply.
+
+Choose fresh sessions and minute or iteration limits. Codex usage is unavailable, so dollar figures exclude it. Dollar and turn caps on these steps are refused. For Lattice judge conditions, use a headless run default and select Codex on worker steps. Command-based checks work as usual.
+
+The Logs view samples visible terminal text every two seconds and reads recent history at completion. It can miss lines or show partial text. The runner still requires a valid `result.json`. The pane closes on completion, failure or Stop. Use `codex resume <session-id>` to inspect a saved session. For a fixture run, pass `--herdr-bin "$(pwd)/src/node/fixtures/fake-herdr.mjs"`. Command steps still execute.
 
 ## The app
 
@@ -210,7 +220,7 @@ A routine is `{ "name", "trigger": { "kind": "manual" }, "blocks": [...] }`, whi
 
 The examples below build one routine: each can be added with `graph add` in this order, and later ones read earlier ones by `"<id>.<field>"`. They use the roles `builder`, `writer` and `judge`.
 
-**Step, agent.** `out` names the fields it must report; `in` reads earlier outputs. Also: `harness` (`claude`, `agy` or `pi`; omits to use the run default), `effort`, `readonly` (reports only), `session` (`fresh` or `resume`), `settings`, `context`.
+**Step, agent.** `out` names the fields it must report; `in` reads earlier outputs. Also: `harness` (`claude`, `agy`, `pi` or `codex`; omits to use the run default), `effort`, `readonly` (reports only), `session` (`fresh` or `resume`), `settings`, `context`.
 
 ```json
 { "kind": "step", "id": "plan", "out": ["kind", "files"],

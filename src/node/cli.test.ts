@@ -1271,3 +1271,58 @@ test('a missing result blames the turns cap only when the session reached it', (
   assert.doesNotMatch(hintFor(40), /budget\.turns/)
   assert.match(hintFor(3), /budget\.turns cap of 3/)
 })
+
+const fakeHerdr = here('./fixtures/fake-herdr.mjs')
+test('Codex uses an interactive Herdr pane and the regular result file contract', () => {
+  const t = repo()
+  const log = path.join(t.dir, 'calls')
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--harness', 'codex', '--herdr-bin', fakeHerdr, '--model', 'test-model', '--effort', 'high'], { env: { FAKE_HERDR_LOG: log } })
+  assert.equal(r.code, 0, r.stderr + r.stdout)
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(calls[0].includes('--no-focus'))
+  assert.deepEqual(calls[1].slice(3), ['--kind', 'codex', '--pane', 'w9:p91', '--', '--yolo', '-m', 'test-model', '-c', 'model_reasoning_effort=high'])
+  assert.equal(calls[2][2], calls[1][2])
+  assert.equal(calls[2].at(-1), '--wait')
+  assert.deepEqual(calls.at(-1), ['pane', 'close', 'w9:p91'])
+  assert.deepEqual(readLog(t.runDir(r.stdout))[0]!.event, { type: 'start', dry: true })
+  const manifest = JSON.parse(readFileSync(path.join(t.runDir(r.stdout), 'work/1/manifest.json'), 'utf8'))
+  assert.equal(manifest.permissionMode, 'yolo')
+  assert.equal(manifest.session, 'fixture-id')
+  assert.match(readFileSync(path.join(t.runDir(r.stdout), 'work/1/transcript.jsonl'), 'utf8'), /fixture output/)
+  assert.equal(manifest.host, 'herdr')
+  assert.equal(manifest.harness, 'codex')
+})
+
+test('an idle Codex pane without a result, or a blocked pane, fails and closes', () => {
+  for (const state of ['idle', 'blocked', 'unknown']) {
+    const t = repo()
+    const log = path.join(t.dir, 'calls')
+    const r = t.cliRun(['run', fixture('one-step'), '--yes', '--json', '--harness', 'codex', '--herdr-bin', fakeHerdr], { env: { FAKE_HERDR_LOG: log, FAKE_HERDR_STATE: state } })
+    assert.equal(r.code, 1)
+    assert.match(readFileSync(log, 'utf8'), /"pane","close","w9:p91"/)
+  }
+})
+
+test('Codex outside Herdr refuses before starting the run', () => {
+  const t = repo()
+  const r = t.cliRun(['run', fixture('one-step'), '--yes', '--harness', 'codex'], { env: { HERDR_ENV: '' } })
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /inside a Herdr workspace/)
+  assert.equal(existsSync(path.join(t.dir, '.lattice/runs')), false)
+})
+
+test('Stop cancels the waiting prompt and closes its Herdr pane', async () => {
+  const t = repo()
+  const log = path.join(t.dir, 'calls')
+  const child = spawn('node', [cli, 'run', fixture('one-step'), '--yes', '--harness', 'codex', '--herdr-bin', fakeHerdr], {
+    cwd: t.dir, env: { ...process.env, FAKE_HERDR_LOG: log, FAKE_HERDR_STATE: 'hang' },
+  })
+  const exit = new Promise(resolve => child.once('exit', resolve))
+  for (let n = 0; n < 200; n++) {
+    if (existsSync(log) && readFileSync(log, 'utf8').includes('"prompt"')) break
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  child.kill('SIGTERM')
+  assert.equal(await exit, 1)
+  assert.match(readFileSync(log, 'utf8'), /"prompt".*\n\["pane","close","w9:p91"\]/)
+})

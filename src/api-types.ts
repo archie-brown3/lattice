@@ -30,7 +30,7 @@ export type RoutineDetail = RoutineSummary & {
   roles?: string[]
 }
 export type RunStatus = 'running' | 'waiting-on-you' | 'done' | 'limit' | 'failed' | 'waiting' | 'paused' | 'stopped'
-export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; questions: number; failure?: FailureInfo }
+export type RunSummary = { id: string; routine: string; status: RunStatus; started: string; ended?: string; usd: number; excludesCodex?: boolean; questions: number; failure?: FailureInfo }
 /** One block in one run, for its history. `dry` is absent on runs from before they were marked: neither dry nor real. */
 export type BlockRun = { run: string; started: string; state: RunState; attempts: number; failed: number; dry?: boolean; failure?: FailureInfo }
 /** One readable stream inside a run folder: the outer harness, an agent transcript or its stderr, a command's output, a judge. */

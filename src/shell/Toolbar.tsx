@@ -183,8 +183,8 @@ export type Again = {
 }
 
 /** The run's toolbar: where it is; the Canvas | Logs switch; Stop while it is live (unless the question strip has its own); after, Run again. */
-export function RunBar({ routine, runId, status, live, usd, took, steps, ceilingUsd, tab, onTab, errorCount, again, harnesses, activeEnv, onStop }: {
-  routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; usd: number; took?: string
+export function RunBar({ excludesCodex, routine, runId, status, live, usd, took, steps, ceilingUsd, tab, onTab, errorCount, again, harnesses, activeEnv, onStop }: {
+  routine: string; runId: string; status: { text: string; state: RunState }; live: boolean; usd: number; excludesCodex?: boolean; took?: string
   steps?: ReturnType<typeof progress>; ceilingUsd?: number | null
   tab: 'canvas' | 'logs'; onTab: (tab: 'canvas' | 'logs') => void; errorCount?: number
   again?: Again; harnesses?: HarnessInfo[]; activeEnv?: string; onStop?: () => Promise<string | undefined>
@@ -213,7 +213,7 @@ export function RunBar({ routine, runId, status, live, usd, took, steps, ceiling
           {steps.running && <span className="where">{steps.running}</span>}
         </>
       )}
-      <span className="ceiling" title="Spent so far, judges included once the run ends">{live && ceilingUsd != null ? `${money(usd)} of ${money(ceilingUsd)}` : `Spent ${money(usd)}`}{took && ` · took ${took}`}</span>
+      <span className="ceiling" title="Spent so far, judges included once the run ends">{excludesCodex ? usd ? `${money(usd)} + Codex` : 'Codex spend unavailable' : live && ceilingUsd != null ? `${money(usd)} of ${money(ceilingUsd)}` : `Spent ${money(usd)}`}{took && ` · took ${took}`}</span>
       {note && <span className="note" role="status">{note}</span>}
       {!live && again && (
         <>

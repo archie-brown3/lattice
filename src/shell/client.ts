@@ -132,7 +132,7 @@ export function reconcileStart(prev: StartOptions, nextHarness: Harness, harness
   return { harness: nextHarness, ...(keepEffort ? { effort: keepEffort } : {}) }
 }
 
-const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
+const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi', codex: 'Codex (Herdr)' }
 
 /** The harness picker's choices: every harness while the target has not said, else its list with the rest shown as unavailable. */
 export function harnessOptions(harnesses?: HarnessInfo[]): { id: Harness; label: string; available: boolean }[] {

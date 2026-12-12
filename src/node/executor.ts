@@ -317,6 +317,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
     writeFileSync(path.join(dir, 'prompt.md'), prompt)
     const spec: SessionSpec = {
       cwd: d.repo, prompt, instructionsFile, settings,
+      ...(stepHarness === 'codex' && a.readonly ? { readonly: { deny: [] } } : {}),
       pluginDir: settings === 'isolated' ? kit.pluginDir : undefined,
       hooks: settings === 'isolated' && Object.keys(kit.hooksJson).length > 0 ? kit.hooksJson : undefined,
       model, effort, budget: a.budget, transcript: path.join(dir, 'transcript.jsonl'),
@@ -343,6 +344,7 @@ export function createExecutor(d: ExecutorDeps): Executor {
 
     const baseManifest = {
       step: s.id, item: ctx.key || undefined, attempt: n, session: out.session, resumed: Boolean(prior), settings, harness: stepHarness,
+      ...(stepHarness === 'codex' ? { host: 'herdr', usageReported: false, permissionMode: 'yolo' } : {}),
       role: kit.name, pluginDir: spec.pluginDir, skills: kit.skills, hooks: kit.hooks,
       hookEvents: out.hooks ?? [], unexpected,
       instructionsFile: rel('instructions.md'), sources, cut,

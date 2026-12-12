@@ -9,7 +9,7 @@ import { conditionOf, failureReason, inspected, money } from '../graph.ts'
 export { money }
 
 export const EFFORT_LABELS: Record<Effort, string> = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
-export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi' }
+export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', agy: 'agy', pi: 'pi', codex: 'Codex (Herdr)' }
 
 export type Inspection = {
   summary: { kind: string; title: string; state?: RunState; line?: string; reason?: string }
@@ -131,6 +131,7 @@ export function resumeCommand(manifest: unknown, session?: string): string | und
   const m = manifest as { harness?: unknown; session?: unknown } | null | undefined
   const sid = session ?? (typeof m?.session === 'string' ? m.session : undefined)
   if (!sid) return undefined
+  if (m?.harness === 'codex') return /^[a-z0-9-]+$/i.test(sid) ? `codex resume ${sid}` : undefined
   if (m?.harness === 'pi') return `pi --session ${sid}`
   if (m?.harness === 'agy') return `agy --resume ${sid}`
   return `claude --resume ${sid}`

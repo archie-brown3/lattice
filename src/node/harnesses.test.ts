@@ -41,18 +41,21 @@ test('parseAgyModels ignores blank or malformed tab lines', () => {
   assert.deepEqual(parseAgyModels(out), [{ id: 'valid-id', label: 'Valid Label' }])
 })
 
-test('listHarnesses returns all three harnesses and tolerates missing/failing CLIs', async () => {
+test('listHarnesses returns all four harnesses and tolerates missing/failing CLIs', async () => {
   const calls: Array<[string, string[]]> = []
   const list = await listHarnesses({
     bypassCache: true,
     exec: async (bin, args) => {
       calls.push([bin, args])
+      if (bin === 'codex') return JSON.stringify({ models: [
+        { slug: 'model-a', display_name: 'A', visibility: 'list' }, { slug: 'internal', visibility: 'hide' },
+      ] })
       if (bin === 'pi') return 'provider model context max-out thinking images\nopenai gpt-5.4 272K 128K yes yes\n'
       throw new Error('ENOENT')
     },
   })
-  assert.deepEqual(list.map((h) => h.id), ['claude', 'agy', 'pi'])
-  assert.deepEqual(list.map((h) => h.label), ['Claude', 'agy', 'pi'])
+  assert.deepEqual(list.map((h) => h.id), ['claude', 'agy', 'pi', 'codex'])
+  assert.deepEqual(list.map((h) => h.label), ['Claude', 'agy', 'pi', 'Codex (Herdr)'])
   assert.deepEqual(list[0]!.models.map((m) => m.id), ['haiku', 'sonnet', 'opus'])
   assert.deepEqual(list[0]!.models.map((m) => m.label), ['Haiku', 'Sonnet', 'Opus'])
   assert.deepEqual(list[1]!.models, [])
@@ -60,9 +63,11 @@ test('listHarnesses returns all three harnesses and tolerates missing/failing CL
   assert.deepEqual(list[0]!.efforts, ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(list[1]!.efforts, ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(list[2]!.efforts, ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(list[3]!.models, [{ id: 'model-a', label: 'A' }])
   assert.deepEqual(calls, [
     ['agy', ['models']],
     ['pi', ['--list-models']],
+    ['codex', ['debug', 'models']],
   ])
 })
 
@@ -76,26 +81,26 @@ test('listHarnesses caches within TTL and refreshes after expiry', async () => {
   }
 
   const first = await listHarnesses({ exec, now: () => clock, ttlMs: 5_000 })
-  assert.equal(execCount, 2)
+  assert.equal(execCount, 3)
   assert.equal(first[1]!.models[0]?.id, 'agy-m-1')
 
   clock = 4_000
   const second = await listHarnesses({ exec, now: () => clock, ttlMs: 5_000 })
-  assert.equal(execCount, 2)
+  assert.equal(execCount, 3)
   assert.equal(second, first)
 
   // bypassCache ignores and does not overwrite the cached entry
   const bypassed = await listHarnesses({ exec, now: () => clock, ttlMs: 5_000, bypassCache: true })
-  assert.equal(execCount, 4)
-  assert.equal(bypassed[1]!.models[0]?.id, 'agy-m-3')
+  assert.equal(execCount, 6)
+  assert.equal(bypassed[1]!.models[0]?.id, 'agy-m-4')
 
   const stillCached = await listHarnesses({ exec, now: () => clock, ttlMs: 5_000 })
-  assert.equal(execCount, 4)
+  assert.equal(execCount, 6)
   assert.equal(stillCached, first)
 
   // Advancing past TTL triggers refresh
   clock = 6_000
   const refreshed = await listHarnesses({ exec, now: () => clock, ttlMs: 5_000 })
-  assert.equal(execCount, 6)
-  assert.equal(refreshed[1]!.models[0]?.id, 'agy-m-5')
+  assert.equal(execCount, 9)
+  assert.equal(refreshed[1]!.models[0]?.id, 'agy-m-7')
 })

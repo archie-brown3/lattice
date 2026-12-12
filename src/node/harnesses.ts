@@ -4,6 +4,12 @@ import { execFile } from 'node:child_process'
 import type { HarnessInfo, ModelOption } from '../api-types.ts'
 import type { Effort } from '../core/model.ts'
 
+export function parseCodexModels(stdout: string): ModelOption[] {
+  const { models } = JSON.parse(stdout)
+  return models.flatMap((m: { slug?: string; visibility?: string; display_name?: string }) =>
+    m.visibility === 'list' && typeof m.slug === 'string' ? [{ id: m.slug, label: m.display_name || m.slug }] : [])
+}
+
 const CLAUDE_MODELS: ModelOption[] = [
   { id: 'haiku', label: 'Haiku' },
   { id: 'sonnet', label: 'Sonnet' },
@@ -67,15 +73,17 @@ export async function listHarnesses(o: {
   if (!o.bypassCache && cached && now() - cached.at < ttlMs) return cached.value
 
   const exec = o.exec ?? runCli
-  const [agyModels, piModels] = await Promise.all([
+  const [agyModels, piModels, codexModels] = await Promise.all([
     exec('agy', ['models']).then(parseAgyModels).catch(() => [] as ModelOption[]),
     exec('pi', ['--list-models']).then(parsePiModels).catch(() => [] as ModelOption[]),
+    exec('codex', ['debug', 'models']).then(parseCodexModels).catch(() => [] as ModelOption[]),
   ])
 
   const value: HarnessInfo[] = [
     { id: 'claude', label: 'Claude', efforts: STANDARD_EFFORTS, models: CLAUDE_MODELS },
     { id: 'agy', label: 'agy', efforts: STANDARD_EFFORTS, models: agyModels },
     { id: 'pi', label: 'pi', efforts: PI_EFFORTS, models: piModels },
+    { id: 'codex', label: 'Codex (Herdr)', efforts: STANDARD_EFFORTS, models: codexModels },
   ]
   if (!o.bypassCache) cached = { at: now(), value }
   return value

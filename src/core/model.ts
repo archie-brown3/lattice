@@ -34,7 +34,7 @@ export type Step = Base & {
   out?: string[]
 }
 
-export const HARNESSES = ['claude', 'agy', 'pi'] as const
+export const HARNESSES = ['claude', 'agy', 'pi', 'codex'] as const
 export type Harness = (typeof HARNESSES)[number]
 
 export const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const

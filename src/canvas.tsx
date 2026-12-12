@@ -36,7 +36,7 @@ function describeBlock(b: Block): { kind: string; meta: string; params: [string,
   const r = b.run
   if (r.kind === 'agent') return {
     kind: 'Agent', meta: r.role,
-    params: [['Role', r.role], ['Session', r.session ?? 'fresh'], ['Budget', r.budget?.usd ? money(r.budget.usd) : 'none'], ['Max turns', String(r.budget?.turns ?? '')], ['Reads', (b.in ?? []).join(', ')]],
+    params: [['Role', r.role], ['Session', r.session ?? 'fresh'], ['Budget', [r.budget?.usd && money(r.budget.usd), r.budget?.minutes && `${r.budget.minutes} min`].filter(Boolean).join(', ') || 'none'], ['Max turns', String(r.budget?.turns ?? '')], ['Reads', (b.in ?? []).join(', ')]],
   }
   if (r.kind === 'command') return { kind: 'Command', meta: 'deterministic', params: [['Command', r.command], ['Outputs', (b.out ?? []).join(', ')]] }
   return { kind: 'Person', meta: r.who, params: [['Who', r.who], ['Asks', r.ask]] }
@@ -112,6 +112,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, har
         const attempt = live.attempts[b.id]
         const info = describeBlock(b)
         const agent = b.kind === 'step' && b.run.kind === 'agent'
+        const codex = live.runningAttempts[b.id]?.harness === 'codex' || (b.kind === 'step' && b.run.kind === 'agent' && b.run.harness === 'codex')
         const expanded = open[b.id] ?? ((agent && state === 'running') || state === 'waiting')
         const route = live.routes[b.id]
         const took = b.kind !== 'branch' || route === undefined ? undefined : route === null ? `no case for ${live.routeValues[b.id] ?? 'nothing'}` : `took ${route}`
@@ -124,7 +125,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, har
           onAddCase: (key, button) => toggleCase(b.id, key, button),
           command: b.kind === 'step' && b.run.kind === 'command' ? b.run.command : undefined,
           cases: b.kind === 'branch' ? [...Object.keys(b.cases), ...(b.else ? ['else'] : [])] : undefined,
-          result: state === 'running' ? undefined : [attempt && `#${attempt.n} · ${money(attempt.usd)}`, summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
+          result: state === 'running' ? undefined : [attempt && (codex ? `#${attempt.n}` : `#${attempt.n} · ${money(attempt.usd)}`), summary(live.outputs[b.id]), took].filter(Boolean).join(' · ') || undefined,
           reason: failureReason(live, b.id),
           // A parallel's or a map's verdicts are per candidate: its join node says what the judge saw.
           verdict: b.kind === 'gate' || b.kind === 'branch' ? judgeText(live.verdicts[b.id], conditionOf(b)) : undefined,
@@ -133,7 +134,7 @@ export function Canvas({ routine, source: demo, selected, onSelect, changed, har
           approve: demo.waitingOn === b.id ? demo.approve : undefined,
           escalation: live.escalations[b.id],
           log: agent ? live.log : undefined,
-          stats: agent ? [['spent', money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
+          stats: agent ? [['spent', codex ? 'unavailable' : money(live.usd)], ['round', String(live.iterations[graph.parentOf[b.id] ?? ''] ?? 1)]] : undefined,
         } satisfies StepData
       } else if (n.kind === 'join' && n.block && (n.block.kind === 'parallel' || n.block.kind === 'map')) {
         const b = n.block
